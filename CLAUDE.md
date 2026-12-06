@@ -286,8 +286,9 @@ every structure's size to what the C compiler that built the library makes of
 it, because working them out by hand got two of them wrong; `plotcore` is the
 safe wrapper, whose readers and text measure are boxed and handed to the C side
 as contexts it gives back; `plotcore-egui` paints a scene as plotcore's
-triangles or as feathered polylines, a scatter's image from a texture kept from
-frame to frame (`Pictures`), and hands egui's raw input events over as
+triangles or as feathered polylines, asking only for the forms it paints, a
+scatter's image from a texture kept from frame to frame (`Pictures`), and hands
+egui's raw input events over as
 gestures; `egui-demo` walks every feature, and its `--self-test` drives egui
 headless, so `cargo test` needs no display. `plotcore-sys` reaches `cpp/src/`
 and `c/` through links beside its manifest, which is how a packaged crate

@@ -30,7 +30,10 @@ use egui::{
     Rect, Response, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureId, TextureOptions, Ui,
     Vec2,
 };
-use plotcore::{Align, Button, Figure, Image, Mark, MarkKind, Modifiers, Rgba, Scene, TextRole};
+use plotcore::{
+    Align, Button, Figure, Image, Mark, MarkKind, Modifiers, Rgba, Scene, SceneRequest, TextRole,
+    FORM_BARS, FORM_IMAGE, FORM_RUNS, FORM_TRIANGLES,
+};
 
 /// The textures a scene's images are painted from, kept from frame to frame:
 /// a scatter's image is uploaded into the texture it had last frame rather than
@@ -264,7 +267,8 @@ impl PlotView {
             }
         }
 
-        if let Ok(scene) = self.figure.scene() {
+        let request = SceneRequest { forms: forms(self.strokes), ..SceneRequest::default() };
+        if let Ok(scene) = self.figure.scene_for(&request) {
             let fonts = TextRole::ALL.map(|role| self.font(role));
             paint_scene(
                 &ui.painter_at(rect),
@@ -278,6 +282,24 @@ impl PlotView {
         }
         response
     }
+}
+
+/// The forms of a line a view asks plotcore for: what it paints, and the runs.
+///
+/// Each form is the whole of every line again, and a scene is made in every
+/// frame a view is shown. Asked for all of them, a frame of 200 lines of 500
+/// points cost 13.7 ms of plotcore's time, more than an 8 ms frame, a third of
+/// it on strips and values that nothing here paints; asked for these, 8.4 ms
+/// with triangles and 0.8 ms feathered, where the triangles are not wanted.
+/// The runs are kept whichever way a line is painted: a host's tests read them
+/// from [`last_scene`](PlotView::last_scene) to click on a line, and they cost
+/// a tenth of the triangles.
+fn forms(strokes: Strokes) -> i32 {
+    let stroke = match strokes {
+        Strokes::Triangles => FORM_TRIANGLES,
+        Strokes::Feathered => 0,
+    };
+    FORM_RUNS | FORM_BARS | FORM_IMAGE | stroke
 }
 
 fn pos(offset: Vec2, x: f64, y: f64) -> Pos2 {
@@ -568,6 +590,22 @@ mod tests {
         assert_eq!(meshes, 1, "the line is plotcore's own triangles");
         // egui measured the numbers: the left gutter is as wide as they are.
         assert!(scene.area.x > 0.0 && scene.texts().next().is_some());
+    }
+
+    #[test]
+    fn a_view_asks_plotcore_only_for_the_forms_it_paints() {
+        let ctx = egui::Context::default();
+        let mut view = view_of(&[(0..1_000).map(|i| (i as f64 / 50.0).sin()).collect()]);
+        frame(&ctx, &mut view, vec![]);
+        let line = &view.last_scene().expect("a frame was painted").lines[0];
+        assert!(!line.triangles.is_empty() && !line.runs.is_empty());
+        assert_eq!((line.strips.len(), line.values.len()), (0, 0), "nothing here paints them");
+
+        view.strokes = Strokes::Feathered;
+        frame(&ctx, &mut view, vec![]);
+        let line = &view.last_scene().expect("a frame was painted").lines[0];
+        assert!(!line.runs.is_empty(), "a feathered line is its runs");
+        assert_eq!(line.triangles.len(), 0, "and has no use for plotcore's triangles");
     }
 
     #[test]
