@@ -157,7 +157,7 @@ Value pair(double first, double second)
 /// allowed to round its last bit the other way, which on MSVC moves a few of
 /// the fractions an ulp or five. A label rounded from such a number would
 /// show it, and a label is held exactly.
-bool same(const Value& recorded, const Value& answer, std::string& why)
+bool same(const Value& recorded, const Value& answer, std::string& why, double tolerance = 1e-9)
 {
     if (answer.kind == Value::Kind::Number) {
         const double was = numberOf(recorded);
@@ -166,7 +166,7 @@ bool same(const Value& recorded, const Value& answer, std::string& why)
             (std::isnan(was) && std::isnan(is)) ||
             (was == is && std::signbit(was) == std::signbit(is)) ||
             (std::isfinite(was) && std::isfinite(is) &&
-             std::abs(was - is) <= 1e-9 * std::max({std::abs(was), std::abs(is), 1e-300}));
+             std::abs(was - is) <= tolerance * std::max({std::abs(was), std::abs(is), 1e-300}));
         if (!equal) {
             why = recorded.text + " against " + toPrecision(is, 17);
         }
@@ -193,7 +193,7 @@ bool same(const Value& recorded, const Value& answer, std::string& why)
             return false;
         }
         for (std::size_t i = 0; i < answer.items.size(); ++i) {
-            if (!same(recorded.items[i], answer.items[i], why)) {
+            if (!same(recorded.items[i], answer.items[i], why, tolerance)) {
                 why = "[" + std::to_string(i) + "] " + why;
                 return false;
             }
@@ -203,7 +203,7 @@ bool same(const Value& recorded, const Value& answer, std::string& why)
     if (answer.kind == Value::Kind::Object) {
         for (const auto& [key, member] : answer.members) {
             const Value* found = recorded.find(key);
-            if (found == nullptr || !same(*found, member, why)) {
+            if (found == nullptr || !same(*found, member, why, tolerance)) {
                 why = key + ": " + (found == nullptr ? std::string("missing") : why);
                 return false;
             }
@@ -394,7 +394,14 @@ TEST_CASE("every question the viewer's parity suite asked has the answer it was 
         }
         ++asked[f];
         std::string why;
-        if (!same(*record->find("r"), answer(f, a.items, colours), why)) {
+        // logZoomCeiling bisects the width of a window, a difference of two
+        // powers of the base that are both near one when the narrowest
+        // window is a nanometre: a last place of pow is a part in ten
+        // million of that difference, and macOS's pow is not glibc's or
+        // MSVC's in the last place. Its answer moved four parts in a
+        // thousand million there, which is a zoom ceiling no one can see.
+        const double tolerance = f == "logZoomCeiling" ? 1e-6 : 1e-9;
+        if (!same(*record->find("r"), answer(f, a.items, colours), why, tolerance)) {
             ++failures;
             if (failures <= 20) {
                 failed += f + json::write(a) + ": " + why + "\n";
