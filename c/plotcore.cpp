@@ -284,6 +284,8 @@ const Field<double FigureStyle::*> kStyle[] = {
     {"dashLength", &FigureStyle::dashLength},
     {"dashGap", &FigureStyle::dashGap},
     {"dotGap", &FigureStyle::dotGap},
+    {"legendWidth", &FigureStyle::legendWidth},
+    {"legendHeight", &FigureStyle::legendHeight},
     {"radius", &FigureStyle::radius},
     {"pointerSize", &FigureStyle::pointerSize},
     {"legendSwatch", &FigureStyle::legendSwatch},
@@ -1157,6 +1159,12 @@ plotcore_status plotcore_get_number(const plotcore_figure* figure, const char* n
     else if (key == "legendRows") {
         answer = figure->figure.style().legendRows;
     }
+    else if (key == "legendReach") {
+        answer = figure->figure.style().legendReach ? 1.0 : 0.0;
+    }
+    else if (key == "legendUnits") {
+        answer = figure->figure.style().legendUnits ? 1.0 : 0.0;
+    }
     else {
         return noSetting(name);
     }
@@ -1424,7 +1432,13 @@ plotcore_status plotcore_set_style(plotcore_figure* figure, const char* name, do
             style.denseFactor = std::max(1, static_cast<int>(value));
         }
         else if (key == "legendRows") {
-            style.legendRows = std::max(1, static_cast<int>(value));
+            style.legendRows = static_cast<int>(std::min(value, 1e6));
+        }
+        else if (key == "legendReach") {
+            style.legendReach = value != 0.0;
+        }
+        else if (key == "legendUnits") {
+            style.legendUnits = value != 0.0;
         }
         else {
             return noSetting(name);

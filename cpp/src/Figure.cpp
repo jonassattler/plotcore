@@ -2611,28 +2611,53 @@ Scene Figure::compose(const SceneRequest& request)
     // of what is in it. No wider than half the pane, with a name too long for
     // it cut in the middle, where a path keeps its two ends.
     if (settings_.legend && !scene.legend.empty()) {
-        const auto named = std::min<std::size_t>(
-            scene.legend.size(), static_cast<std::size_t>(std::max(s.legendRows, 0)));
-        const std::size_t unnamed = scene.legend.size() - named;
+        // As many rows as the style names, or as fit when it names none; and
+        // never more than the height it may take holds, the last of those
+        // then the count of the rest.
+        const double row = std::ceil(measure_.height(TextRole::Legend)) + s.gapXS;
+        const double tallest = s.legendHeight > 0.0 ? s.legendHeight * a.height
+                               : s.legendRows <= 0  ? a.height - s.gapM * 2.0
+                                                    : kInfinity;
+        const std::size_t total = scene.legend.size();
+        const std::size_t fit = std::isfinite(tallest)
+                                    ? static_cast<std::size_t>(
+                                          std::max(0.0, std::floor((tallest - s.gapS * 2.0) / row)))
+                                    : total + 1;
+        std::size_t named =
+            s.legendRows > 0 ? std::min(total, static_cast<std::size_t>(s.legendRows)) : total;
+        if (named + (named < total ? 1 : 0) > fit) {
+            named = fit > 0 ? fit - 1 : 0;
+        }
+        const std::size_t unnamed = total - named;
         std::string longest;
         for (std::size_t i = 0; i < named; ++i) {
             if (textLength(scene.legend[i].name) > textLength(longest)) {
                 longest = scene.legend[i].name;
             }
         }
-        const double row = std::ceil(measure_.height(TextRole::Legend)) + s.gapXS;
         const double wanted = s.gapM * 2.0 + s.legendSwatch + s.gapS +
                               std::ceil(measure_.width(longest, TextRole::Legend));
-        const double width = std::min(wanted, std::max(0.0, a.width * 0.5));
+        // Reaching, a share of the figure, as far as from its left edge to the
+        // pane's right: it reaches left, over the numbers, and never over the
+        // pane's right edge.
+        const double across = s.legendReach
+                                  ? std::min(width_ * s.legendWidth, a.x + a.width - s.gapM * 2.0)
+                                  : a.width * s.legendWidth;
+        const double width = std::min(wanted, std::max(0.0, across));
         const double rows = static_cast<double>(named) + (unnamed > 0 ? 1.0 : 0.0);
         const double height = row * rows + s.gapS * 2.0;
         const bool atLeft = settings_.legendCorner == Corner::TopLeft ||
                             settings_.legendCorner == Corner::BottomLeft;
         const bool atTop =
             settings_.legendCorner == Corner::TopLeft || settings_.legendCorner == Corner::TopRight;
+        // In the pane's corner -- or, reaching, as far left over the gutter as
+        // a legend wider than the pane needs, and no further than the figure.
+        double x = atLeft ? a.x + s.gapM : a.x + a.width - width - s.gapM;
+        if (s.legendReach) {
+            x = std::max(s.gapM, std::min(x, a.x + a.width - width - s.gapM));
+        }
         scene.legendRect =
-            PaneRect{atLeft ? a.x + s.gapM : a.x + a.width - width - s.gapM,
-                     atTop ? a.y + s.gapM : a.y + a.height - height - s.gapM, width, height};
+            PaneRect{x, atTop ? a.y + s.gapM : a.y + a.height - height - s.gapM, width, height};
         const PaneRect& box = scene.legendRect;
         scene.over.push_back(
             boxed(box, chrome.veil, chrome.legendEdge, hairline, Mark::Layer::Frame, s.radius));
@@ -2682,7 +2707,9 @@ Scene Figure::compose(const SceneRequest& request)
                 }
             }
             TextItem name;
-            name.text = name.base = elided(entry.name, room, TextRole::Legend, true);
+            name.text = name.base = s.legendUnits
+                                        ? elidedKeepingUnits(entry.name, room, TextRole::Legend)
+                                        : elided(entry.name, room, TextRole::Legend, true);
             name.at = entry.textAt;
             name.down = TextItem::Align::Middle;
             name.role = TextRole::Legend;
@@ -3054,6 +3081,24 @@ std::string Figure::elided(const std::string& text, double width, TextRole role,
         }
     }
     return keep(low);
+}
+
+std::string Figure::elidedKeepingUnits(const std::string& text, double width, TextRole role) const
+{
+    // A name is what tells two hundred runs apart, and its units are what
+    // tells what it is: `run_0001 [m]` cut in the middle to `run…[m]` keeps
+    // both ends and loses both.
+    const std::size_t open = text.rfind(" [");
+    if (measure_.width(text, role) <= width || text.empty() || text.back() != ']' ||
+        open == std::string::npos || open == 0) {
+        return elided(text, width, role, true);
+    }
+    const std::string units = text.substr(open);
+    const double room = width - measure_.width(units, role);
+    if (measure_.width(units, role) > width / 2.0 || room <= 0.0) {
+        return elided(text, width, role, true);
+    }
+    return elided(text.substr(0, open), room, role, true) + units;
 }
 
 std::vector<std::string> Figure::wrapped(const std::string& text, double width, TextRole role) const

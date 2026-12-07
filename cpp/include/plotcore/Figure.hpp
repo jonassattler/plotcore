@@ -161,7 +161,22 @@ struct FigureStyle
     /// picture replaced by a list of what is in it. Twelve is about a third of
     /// a pane at the viewer's row height, which is as much of the drawing as
     /// a caption may take.
+    ///
+    /// Nought is as many as fit: in legendHeight, or in the pane.
     int legendRows = 12;
+    /// How much of the pane's width the legend may take across, and with
+    /// legendReach, of the figure's instead, up to the pane's right edge --
+    /// reaching left over the gutter of the axes of lines of their own when
+    /// the pane is narrow, as a host with names like `run_0001 [m]` wants.
+    double legendWidth = 0.5;
+    bool legendReach = false;
+    /// How much of the pane's height it may take down, its rows cut to what
+    /// fits and the rest counted; nought is as tall as its rows.
+    double legendHeight = 0.0;
+    /// Whether a name cut to fit keeps a trailing ` [units]` whole, cutting
+    /// the rest of it in the middle -- unless the units alone would take half
+    /// the room.
+    bool legendUnits = false;
     /// How far the pointer travels, across or down, before a press becomes a
     /// drag: QStyleHints::startDragDistance, which a host sets from its
     /// platform. A band is drawn, and the crosshair put away for it, only
@@ -703,7 +718,9 @@ struct Scene
     /// What is painted over them, in order: everything else.
     std::vector<Mark> over;
     /// The legend's rows and where they were laid out, for a host or a test
-    /// that asks which line is which; `over` paints them.
+    /// that asks which line is which; `over` paints them. Only the rows it
+    /// had room for (FigureStyle::legendRows, legendHeight) are here; the
+    /// legend's last row counts the rest.
     std::vector<LegendEntry> legend;
     PaneRect legendRect;
     Reading reading;
@@ -1022,6 +1039,10 @@ private:
     void bandReadout(Scene& scene, const Layout& layout) const;
     /// `text` cut to `width` in `role`'s face, with an ellipsis at its end
     /// or, `middle`, in its middle -- as Qt elides a Text.
+    /// `elided`, cut in the middle, keeping a trailing ` [units]` whole while
+    /// they take no more than half of `width`.
+    [[nodiscard]] std::string elidedKeepingUnits(const std::string& text, double width,
+                                                 TextRole role) const;
     [[nodiscard]] std::string elided(const std::string& text, double width, TextRole role,
                                      bool middle = false) const;
     /// `text` broken into lines no wider than `width` in `role`'s face.

@@ -4790,3 +4790,156 @@ TEST_CASE("a line can have no legend row, and the lines of a group share one", "
     REQUIRE(again.lineSettings(3).legendGroup == "model");
     REQUIRE_FALSE(again.lineSettings(2).legend);
 }
+
+namespace {
+
+std::size_t laidOut(const Scene& scene)
+{
+    return static_cast<std::size_t>(
+        std::count_if(scene.legend.begin(), scene.legend.end(),
+                      [](const LegendEntry& entry) { return entry.textAt.x() > 0.0; }));
+}
+
+bool says(const Scene& scene, const std::string& text)
+{
+    const std::vector<TextItem> texts = scene.texts();
+    return std::any_of(texts.begin(), texts.end(),
+                       [&](const TextItem& item) { return item.text == text; });
+}
+
+} // namespace
+
+TEST_CASE("a legend takes as many rows as fit, or a share of the pane's height, and counts the "
+          "rest",
+          "[figure][legend]")
+{
+    std::vector<std::vector<double>> lines;
+    for (int i = 0; i < 60; ++i) {
+        lines.push_back(ramp(20, i, 1.0));
+    }
+    Figure figure = figureOf(lines);
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene twelve = figure.scene();
+    REQUIRE(laidOut(twelve) == 12);
+    REQUIRE(says(twelve, "+48 more"));
+
+    FigureStyle style = figure.style();
+    style.legendRows = 0;
+    figure.setStyle(style);
+    const Scene all = figure.scene();
+    const std::size_t fit = laidOut(all);
+    REQUIRE(fit > 12);
+    REQUIRE(fit < 60);
+    REQUIRE(says(all, "+" + std::to_string(60 - fit) + " more"));
+    REQUIRE(all.legendRect.height <= all.area.height - 2.0 * style.gapM);
+
+    style.legendHeight = 0.25;
+    figure.setStyle(style);
+    const Scene quarter = figure.scene();
+    REQUIRE(laidOut(quarter) > 0);
+    REQUIRE(laidOut(quarter) < fit);
+    REQUIRE(quarter.legendRect.height <= quarter.area.height * 0.25);
+    REQUIRE(says(quarter, "+" + std::to_string(60 - laidOut(quarter)) + " more"));
+
+    // Lines enough for the room are all named, and nothing is counted.
+    Figure few = figureOf({ramp(20, 0, 1), ramp(20, 1, 1), ramp(20, 2, 1)});
+    few.setSettings(settings);
+    style.legendHeight = 0.0;
+    few.setStyle(style);
+    REQUIRE(laidOut(few.scene()) == 3);
+}
+
+TEST_CASE("a legend may take more of the width, reach over the gutter, and keep a name's units",
+          "[figure][legend]")
+{
+    Figure figure;
+    const std::vector<double> values = ramp(20, 0.0, 1.0);
+    const std::string name = "run_0001 of the long campaign of the early morning [m]";
+    (void)figure.plot().addLine(values.data(), 20, name);
+    (void)figure.plot().addLine(values.data(), 20, "run_0002 [m]");
+    figure.setSize(400.0, 300.0);
+    const Scene plain = figure.scene();
+    REQUIRE(plain.legendRect.width <= plain.area.width * 0.5);
+    REQUIRE_FALSE(says(plain, name));
+
+    FigureStyle style = figure.style();
+    style.legendWidth = 0.75;
+    figure.setStyle(style);
+    const Scene wider = figure.scene();
+    REQUIRE(wider.legendRect.width > plain.legendRect.width);
+    REQUIRE(wider.legendRect.width <= wider.area.width * 0.75);
+
+    // Reaching, it takes a share of the figure and moves left over the
+    // numbers, and no further than the figure's edge.
+    style.legendWidth = 1.0;
+    style.legendReach = true;
+    figure.setStyle(style);
+    const Scene reach = figure.scene();
+    REQUIRE(reach.legendRect.width > reach.area.width);
+    REQUIRE(reach.legendRect.x < reach.area.x);
+    REQUIRE(reach.legendRect.x >= style.gapM);
+    REQUIRE(reach.legendRect.x + reach.legendRect.width <=
+            reach.area.x + reach.area.width - style.gapM + 1e-9);
+
+    // Cut in the middle, a name keeps its last half, and with it units
+    // shorter than that; the units are kept whole up to half the room only
+    // when asked. A measure of ten pixels a code point makes the two differ
+    // exactly: with a room of 2n code points the middle keeps n - 1 of the
+    // end, and units of n are half the room.
+    Figure fixed;
+    fixed.setMeasure(TextMeasure{
+        [](const std::string& text, TextRole) {
+            return 10.0 * static_cast<double>(std::count_if(text.begin(), text.end(), [](char c) {
+                       return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+                   }));
+        },
+        [](TextRole) { return 12.0; }});
+    fixed.setSize(400.0, 300.0);
+    FigureStyle units = fixed.style();
+    const std::string probe(80, 'b');
+    (void)fixed.plot().addLine(values.data(), 20, probe);
+    const auto roomOf = [&] {
+        const Scene scene = fixed.scene();
+        return scene.legendRect.width - units.gapM * 2.0 - units.legendSwatch - units.gapS;
+    };
+    if (static_cast<long long>(std::floor(roomOf() / 10.0)) % 2 != 0) {
+        units.legendSwatch += 10.0;
+        fixed.setStyle(units);
+    }
+    const auto half = static_cast<std::size_t>(std::floor(roomOf() / 10.0)) / 2;
+    const std::string tail = " [" + std::string(half - 3, 'u') + "]";
+    fixed.plot().clear();
+    (void)fixed.plot().addLine(values.data(), 20, std::string(80, 'b') + tail);
+    const auto row = [&] {
+        for (const TextItem& item : fixed.scene().texts()) {
+            if (item.text.rfind("bbb", 0) == 0) {
+                return item.text;
+            }
+        }
+        return std::string();
+    };
+    const std::string middle = row();
+    REQUIRE(middle.find("\xE2\x80\xA6") != std::string::npos);
+    REQUIRE(middle.find(tail) == std::string::npos);
+    units.legendUnits = true;
+    fixed.setStyle(units);
+    const std::string kept = row();
+    REQUIRE(kept.find("\xE2\x80\xA6") != std::string::npos);
+    REQUIRE(kept.size() > tail.size());
+    REQUIRE(kept.substr(kept.size() - tail.size()) == tail);
+    REQUIRE(says(figure.scene(), "run_0002 [m]"));
+    // Units that would take more than half the room are cut with the rest.
+    Figure longer;
+    (void)longer.plot().addLine(values.data(), 20,
+                                "a name [in units of measure far longer than the name itself]");
+    longer.setSize(400.0, 300.0);
+    longer.setStyle(units);
+    const std::vector<TextItem> texts = longer.scene().texts();
+    REQUIRE(std::any_of(texts.begin(), texts.end(), [](const TextItem& item) {
+        return item.text.rfind("a name", 0) == 0 &&
+               item.text.find("\xE2\x80\xA6") != std::string::npos &&
+               item.text.find(" [in units") == std::string::npos;
+    }));
+}

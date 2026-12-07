@@ -422,3 +422,41 @@ line_text 1 legendGroup model
 line_text 3 legendGroup model
 line_bool 2 legend 0
 scene
+
+# --- a legend that uses its room: rows, height, width, reach, units -----------
+clear
+set_bool legend 1
+line ramp 30 0 1 run_0001 of the long campaign [m]
+line ramp 30 1 1 run_0002 of the long campaign [m]
+line ramp 30 2 1 run_0003 of the long campaign [m]
+line ramp 30 3 1 run_0004 of the long campaign [m]
+line ramp 30 4 1 run_0005 of the long campaign [m]
+line ramp 30 5 1 run_0006 of the long campaign [m]
+line ramp 30 6 1 run_0007 of the long campaign [m]
+line ramp 30 7 1 run_0008 of the long campaign [m]
+line ramp 30 8 1 run_0009 of the long campaign [m]
+line ramp 30 9 1 run_0010 of the long campaign [m]
+line ramp 30 10 1 run_0011 of the long campaign [m]
+line ramp 30 11 1 run_0012 of the long campaign [m]
+line ramp 30 12 1 run_0013 of the long campaign [m]
+line ramp 30 13 1 run_0014 of the long campaign [m]
+line ramp 30 14 1 run_0015 of the long campaign [m]
+line ramp 30 15 1 run_0016 of the long campaign [m]
+scene
+style legendRows 0
+style legendHeight 0.3
+style legendWidth 0.75
+style legendUnits 1
+scene
+size 360 300 1
+style legendWidth 0.5
+scene
+style legendReach 1
+style legendWidth 1
+scene
+size 800 500 1
+style legendRows 12
+style legendHeight 0
+style legendWidth 0.5
+style legendUnits 0
+style legendReach 0

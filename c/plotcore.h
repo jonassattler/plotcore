@@ -523,8 +523,13 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * The frame's measurements, every one a number: tickPixels tickMinorPixels
  *   titlePixels axisNamePixels legendPixels notePixels gapXS gapS gapM gapL
  *   s3 s9 labelMargin accentWidth ruleWidth tickLength exponentRaise
- *   lineWidth markerSize dashLength dashGap dotGap radius pointerSize legendSwatch legendRows
+ *   lineWidth markerSize dashLength dashGap dotGap radius pointerSize legendSwatch
  *   dragDistance tickTarget denseFactor
+ * and the legend's: legendRows (0: as many as fit), legendWidth (the share of
+ *   the pane's width it may take, 0.5), legendReach (1: of the figure's,
+ *   reaching left over the gutter), legendHeight (the share of the pane's
+ *   height, 0 for as tall as its rows) and legendUnits (1: a name cut to fit
+ *   keeps its trailing " [units]" whole).
  *
  * Four of the plot's settings are a host's to decline: `readout` writes the
  * reading under the pointer in the pane, `bandReadout` writes a band's

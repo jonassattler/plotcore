@@ -96,6 +96,20 @@ def test_an_axis_left_out_and_a_bare_frame_keep_the_grid_and_number_nothing():
         assert any(line.get_visible() for line in axis.get_gridlines())
 
 
+def test_the_legend_names_the_rows_plotcore_had_room_for():
+    figure = plotcore.Figure()
+    for i in range(30):
+        figure.add_line(np.arange(20.0) + i, f"run_{i:04d}")
+    figure.settings["legend"] = True
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    labels = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert labels == [f"run_{i:04d}" for i in range(12)]
+    figure.style["legendHeight"] = 0.25
+    figure.style["legendRows"] = 0
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    assert 1 < len(ax.get_legend().get_texts()) < 12
+
+
 def test_a_dashed_line_is_its_dashes_and_its_swatch_says_so():
     figure = plotcore.Figure()
     figure.add_line(np.arange(200.0), "model")
