@@ -883,6 +883,13 @@ struct SceneRequest
     std::optional<PinnedSample> reading;
 };
 
+/// One of the two common axes.
+enum class FigureAxis
+{
+    X,
+    Y,
+};
+
 /// How far each axis is zoomed in from the whole of what it spans: 1 is not at
 /// all.
 struct ViewZoom
@@ -990,6 +997,16 @@ public:
     /// when the data under a zoomed x changes, without drawing a scene to learn
     /// the new y first. y is left as it was when nothing lies in the window.
     void setXView(double x0, double x1);
+
+    /// Number an axis with the host's words instead of its own: a tick and a
+    /// grid rule at each value in view, written as its label -- the parallel
+    /// coordinates' axis per parameter at x = 0, 1, 2. Nothing between them is
+    /// numbered or ruled. No values put the axis's own numbers back. Like a
+    /// reference, it is the host's and not a view's state.
+    ///
+    /// Throws std::invalid_argument when there are not as many labels as
+    /// values, or a value is not finite.
+    void setTicks(FigureAxis axis, std::vector<double> values, std::vector<std::string> labels);
     /// How far the view is zoomed in on each axis.
     [[nodiscard]] ViewZoom zoom() const { return {camera_.x.view.zoom, camera_.y.view.zoom}; }
 
@@ -1190,6 +1207,17 @@ private:
     /// The references by number, in the order they were added.
     std::vector<std::pair<int, Reference>> references_;
     int nextReference_ = 0;
+    /// The host's ticks for x and for y, by FigureAxis; none for the axis's own.
+    struct NamedTicks
+    {
+        std::vector<double> values;
+        std::vector<std::string> labels;
+    };
+    std::optional<NamedTicks> namedTicks_[2];
+    /// The ticks for one common axis: the host's, when it named them, or the
+    /// axis's own over `extent` pixels.
+    [[nodiscard]] TickSet ticksOn(FigureAxis axis, double extent, bool up,
+                                  const TickStyle& style) const;
     Camera camera_;
     FigureSettings settings_;
     std::vector<LineSettings> lines_;

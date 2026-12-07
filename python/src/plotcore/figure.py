@@ -335,6 +335,8 @@ class Figure:
             raise MemoryError("plotcore could not make a figure")
         self._handle = handle
         self._measure = None
+        # The ticks the host named, by axis, for a host whose axes are its own.
+        self._ticks = {}
         self.settings = _Named(self)
         self.style = _Style(self)
 
@@ -565,6 +567,21 @@ class Figure:
         array = np.ascontiguousarray(np.asarray(flags, dtype=bool).ravel(), dtype=np.uint8)
         _check(_lib.plotcore_set_line_dashed(
             self._handle, line, array.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), array.size))
+
+    def set_ticks(self, axis, values=(), labels=()) -> None:
+        """Number axis "x" or "y" with the host's words instead of its own: a
+        tick and a grid rule at each value in view, written as its label --
+        the parallel coordinates' axis per parameter. No values put the
+        axis's own numbers back."""
+        index = {"x": 0, "y": 1}.get(axis, axis)
+        array = _array(values)
+        words = [_encode(label) for label in labels]
+        if len(words) != array.size:
+            raise ValueError("an axis's ticks need a label each")
+        said = (ctypes.c_char_p * max(1, len(words)))(*words)
+        _check(_lib.plotcore_set_ticks(self._handle, int(index), _pointer(array), said,
+                                       array.size))
+        self._ticks["xy"[int(index)]] = (array.tolist(), list(labels)) if array.size else None
 
     # --- references, in the data's units ---------------------------------------
 

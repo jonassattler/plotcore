@@ -1413,6 +1413,32 @@ bool alignOf(std::string_view name, TextItem::Align& out)
 
 } // namespace
 
+plotcore_status plotcore_set_ticks(plotcore_figure* figure, int32_t axis, const double* values,
+                                   const char* const* labels, int64_t count)
+{
+    PLOTCORE_NEED(figure)
+    if (axis != 0 && axis != 1) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "ticks are on axis 0, x, or 1, y");
+    }
+    if (count < 0 || (count > 0 && (values == nullptr || labels == nullptr))) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no ticks");
+    }
+    std::vector<double> at(values, values + count);
+    if (std::any_of(at.begin(), at.end(), [](double v) { return !std::isfinite(v); })) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "an axis's ticks are finite");
+    }
+    std::vector<std::string> said;
+    said.reserve(static_cast<std::size_t>(count));
+    for (int64_t i = 0; i < count; ++i) {
+        said.emplace_back(labels[i] != nullptr ? labels[i] : "");
+    }
+    return guarded([&] {
+        figure->figure.setTicks(axis == 0 ? FigureAxis::X : FigureAxis::Y, std::move(at),
+                                std::move(said));
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_add_rule(plotcore_figure* figure, int32_t axis, double value,
                                   const char* label, int32_t* id)
 {

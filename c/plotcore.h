@@ -612,6 +612,14 @@ PLOTCORE_API plotcore_status plotcore_set_text_measure(plotcore_figure* figure,
                                                        plotcore_text_width width,
                                                        plotcore_text_height height, void* context);
 
+/* Number axis 0 (x) or 1 (y) with the host's words instead of its own: a tick
+ * and a grid rule at each of `count` values in view, written as its label --
+ * the parallel coordinates' axis per parameter. A count of 0 puts the axis's
+ * own numbers back. Like a reference, it is no part of a view's state. */
+PLOTCORE_API plotcore_status plotcore_set_ticks(plotcore_figure* figure, int32_t axis,
+                                                const double* values, const char* const* labels,
+                                                int64_t count);
+
 /* --- references, in the data's units -------------------------------------------------------- */
 
 /* Something drawn in the data's units that is no line: no legend row, no

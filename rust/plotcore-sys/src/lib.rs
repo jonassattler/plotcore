@@ -429,6 +429,13 @@ unsafe extern "C" {
         flags: *const u8,
         count: i64,
     ) -> plotcore_status;
+    pub fn plotcore_set_ticks(
+        figure: *mut plotcore_figure,
+        axis: i32,
+        values: *const c_double,
+        labels: *const *const c_char,
+        count: i64,
+    ) -> plotcore_status;
     pub fn plotcore_add_rule(
         figure: *mut plotcore_figure,
         axis: i32,

@@ -531,3 +531,28 @@ remove_reference 2
 scene
 clear_references
 scene
+
+# --- an axis the host names -----------------------------------------------------
+# Parallel coordinates: an axis per parameter at x = 0, 1, 2, 3, no y numbers,
+# ruled where it is named and nowhere else.
+clear
+line ramp 4 0 1 a
+line ramp 4 3 -1 b
+ticks 0 0:mass 1:speed 2:drag 3:cost
+set_bool yAxis 0
+set_text grid none
+scene
+set_text grid dense
+ticks 1 0:low 3:high
+scene
+view 0.5 2.5 0 3
+scene
+set_bool flipped 1
+scene
+set_bool flipped 0
+reset
+ticks 0
+ticks 1
+set_bool yAxis 1
+set_text grid loose
+scene

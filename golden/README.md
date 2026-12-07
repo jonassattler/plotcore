@@ -39,6 +39,7 @@ title, a mode) is the rest of the line.
 | `rule AXIS V LABEL`, `slope X Y S LABEL`, `box X0 X1 Y0 Y1 LABEL`, `text X Y TEXT` | a reference, numbered from 0 in the order added; `AXIS` is 0 for x, 1 for y, and a box's corner may be `-inf` or `inf` |
 | `reference_bool I K V`, `reference_number I K V`, `reference_text I K TEXT`, `reference_colour I K R G B A` | reference `I`'s setting |
 | `remove_reference I` / `clear_references` | the same names |
+| `ticks AXIS V:LABEL...` | number `AXIS` (0 x, 1 y) with these labels at these values; with none, its own numbers again |
 | `wheel X Y DELTA MODS` | `wheel(X, Y, DELTA, MODS)` |
 | `press X Y BUTTON MODS`, `move X Y MODS`, `release X Y BUTTON MODS` | the pointer |
 | `double X Y BUTTON`, `hover X Y`, `leave`, `reset` | the same names |

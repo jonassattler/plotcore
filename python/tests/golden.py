@@ -284,6 +284,9 @@ def run(script: Path) -> List[str]:
             figure.set_line_dashed(int(w[1]), flags if count > 0 else None)
         elif command == "line_time":
             figure.set_line_time(int(w[1]), generate(w[2:])[0])
+        elif command == "ticks":
+            pairs = [word.split(":", 1) for word in w[2:]]
+            figure.set_ticks(int(w[1]), [float(v) for v, _ in pairs], [t for _, t in pairs])
         elif command == "rule":
             figure.add_rule(int(w[1]), float(w[2]), _rest(line, 3))
         elif command == "slope":

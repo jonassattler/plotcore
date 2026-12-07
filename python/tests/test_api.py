@@ -446,3 +446,21 @@ def test_a_reference_is_drawn_in_the_data_s_units_and_is_no_line():
     assert texts == ["parity", "a note"]
     figure.clear_references()
     assert not [m for m in figure.scene().under if m.layer == plotcore.Layer.DATA]
+
+
+def test_an_axis_the_host_names_is_numbered_and_ruled_with_its_words():
+    figure = plotcore.Figure()
+    figure.add_line(np.array([0.2, 0.9, 0.4, 0.6]), "run")
+    figure.set_size(640, 400)
+    figure.set_ticks("x", [0, 1, 2, 3], ["mass", "speed", "drag", "cost"])
+
+    def written():
+        return {m.text for m in figure.scene().over if m.kind == plotcore.MarkKind.TEXT}
+
+    assert {"mass", "speed", "drag", "cost"} <= written()
+    with pytest.raises(ValueError):
+        figure.set_ticks("y", [1, 2], ["one"])
+    with pytest.raises(plotcore.Error):
+        figure.set_ticks("y", [math.nan], ["nan"])
+    figure.set_ticks("x")
+    assert "mass" not in written()

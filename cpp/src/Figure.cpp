@@ -784,6 +784,52 @@ Figure::LineWindow Figure::windowOf(int position, bool always) const
 
 // --- the frame ----------------------------------------------------------------
 
+void Figure::setTicks(FigureAxis axis, std::vector<double> values, std::vector<std::string> labels)
+{
+    if (values.size() != labels.size()) {
+        throw std::invalid_argument("an axis's ticks need a label each");
+    }
+    if (std::any_of(values.begin(), values.end(), [](double v) { return !std::isfinite(v); })) {
+        throw std::invalid_argument("an axis's ticks are finite");
+    }
+    auto& named = namedTicks_[axis == FigureAxis::X ? 0 : 1];
+    if (values.empty()) {
+        named.reset();
+        return;
+    }
+    named = NamedTicks{std::move(values), std::move(labels)};
+}
+
+TickSet Figure::ticksOn(FigureAxis axis, double extent, bool up, const TickStyle& style) const
+{
+    const CameraAxis& camera = axis == FigureAxis::X ? camera_.x : camera_.y;
+    const auto& named = namedTicks_[axis == FigureAxis::X ? 0 : 1];
+    if (!named) {
+        return tickValues(camera.viewLow(), camera.viewHigh(), camera.logarithmic, camera.base,
+                          extent, up, style);
+    }
+    // The host's, where the view shows them; and only those, so nothing
+    // between them is numbered, ruled or subdivided. Logarithmic as the axis
+    // is, which is what the crosshair writes its reading by.
+    TickSet out;
+    out.logarithmic = camera.logarithmic;
+    const double low = std::min(camera.viewLow(), camera.viewHigh());
+    const double high = std::max(camera.viewLow(), camera.viewHigh());
+    const double slack = (high - low) * 1e-9;
+    for (std::size_t i = 0; i < named->values.size(); ++i) {
+        const double v = named->values[i];
+        if (v < low - slack || v > high + slack || (camera.logarithmic && !(v > 0.0))) {
+            continue;
+        }
+        out.values.push_back(v);
+        out.ticks.push_back(v);
+        TickLabel label;
+        label.base = label.text = named->labels[i];
+        out.texts.push_back(std::move(label));
+    }
+    return out;
+}
+
 Figure::Layout Figure::layout() const
 {
     Layout lay;
@@ -862,16 +908,13 @@ Figure::Layout Figure::layout() const
 
     // The numbers up the side, measured up the pane -- PlotFrame.xValuesUp and
     // yValuesUp, which are what keep the left gutter out of a cycle with them.
-    const CameraAxis& x = camera_.x;
     const CameraAxis& y = camera_.y;
     // Ruled whether or not they are numbered: the grid is drawn at them.
     if (flipped) {
-        lay.xTicks =
-            tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, areaHeight, true, ticks);
+        lay.xTicks = ticksOn(FigureAxis::X, areaHeight, true, ticks);
     }
     else if (lay.common) {
-        lay.yTicks =
-            tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base, areaHeight, true, ticks);
+        lay.yTicks = ticksOn(FigureAxis::Y, areaHeight, true, ticks);
     }
     if (leftNumbered) {
         lay.leftTicks = flipped ? lay.xTicks : lay.yTicks;
@@ -938,8 +981,7 @@ Figure::Layout Figure::layout() const
     // The numbers along the foot, measured across it.
     if (flipped) {
         if (lay.common) {
-            lay.yTicks = tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base,
-                                    lay.area.width, false, ticks);
+            lay.yTicks = ticksOn(FigureAxis::Y, lay.area.width, false, ticks);
         }
         for (Layout::Side& side : lay.sides) {
             side.ticks = tickValues(side.window.low, side.window.high, side.window.logarithmic,
@@ -947,8 +989,7 @@ Figure::Layout Figure::layout() const
         }
     }
     else {
-        lay.xTicks = tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, lay.area.width,
-                                false, ticks);
+        lay.xTicks = ticksOn(FigureAxis::X, lay.area.width, false, ticks);
     }
     if (footNumbered) {
         lay.footTicks = flipped ? lay.yTicks : lay.xTicks;
@@ -2256,12 +2297,20 @@ Scene Figure::compose(const SceneRequest& request)
     tickStyle.target = s.tickTarget;
     tickStyle.fontPixels = s.tickPixels;
     tickStyle.denseFactor = s.denseFactor;
-    const std::vector<double> xGrid = gridValues(settings_.grid, cx.viewLow(), cx.viewHigh(),
-                                                 settings_.gridStepX, lay.xTicks, tickStyle);
-    const std::vector<double> yGrid = lay.common
-                                          ? gridValues(settings_.grid, cy.viewLow(), cy.viewHigh(),
-                                                       settings_.gridStepY, lay.yTicks, tickStyle)
-                                          : std::vector<double>{};
+    // An axis the host numbered is ruled where it is numbered and nowhere
+    // else: a rule between two parameters' axes would be a value of neither.
+    const auto ruled = [&](FigureAxis axis, const CameraAxis& camera, double step,
+                           const TickSet& found) {
+        if (namedTicks_[axis == FigureAxis::X ? 0 : 1]) {
+            return settings_.grid == GridMode::None ? std::vector<double>{} : found.values;
+        }
+        return gridValues(settings_.grid, camera.viewLow(), camera.viewHigh(), step, found,
+                          tickStyle);
+    };
+    const std::vector<double> xGrid = ruled(FigureAxis::X, cx, settings_.gridStepX, lay.xTicks);
+    const std::vector<double> yGrid =
+        lay.common ? ruled(FigureAxis::Y, cy, settings_.gridStepY, lay.yTicks)
+                   : std::vector<double>{};
     // PlotFrame.acrossRules and downRules: a hairline the width or the height
     // of the pane, at the rule's place rounded to a pixel.
     const auto rule = [&](double fraction, bool ofX, bool major) {
@@ -2396,10 +2445,14 @@ Scene Figure::compose(const SceneRequest& request)
     };
     // By axis rather than by side, so that the scene can say which are x's:
     // the axis numbered up the left is y's, or x's when the plot is flipped.
-    scene.xAxis.minor =
-        minors(xGrid, lay.xTicks, cx, settings_.flipped, settings_.flipped ? a.height : a.width);
-    scene.yAxis.minor =
-        minors(yGrid, lay.yTicks, cy, !settings_.flipped, settings_.flipped ? a.width : a.height);
+    if (!namedTicks_[0]) {
+        scene.xAxis.minor = minors(xGrid, lay.xTicks, cx, settings_.flipped,
+                                   settings_.flipped ? a.height : a.width);
+    }
+    if (!namedTicks_[1]) {
+        scene.yAxis.minor = minors(yGrid, lay.yTicks, cy, !settings_.flipped,
+                                   settings_.flipped ? a.width : a.height);
+    }
     const std::vector<MinorNumber>& leftMinor =
         settings_.flipped ? scene.xAxis.minor : scene.yAxis.minor;
     const std::vector<MinorNumber>& footMinor =

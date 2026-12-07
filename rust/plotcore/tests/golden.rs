@@ -485,6 +485,19 @@ fn run(script: &str) -> Vec<String> {
                 let flags: Vec<bool> = (0..count).map(|i| i >= first && i < last).collect();
                 figure.set_line_dashed(index(w[1]), (count > 0).then_some(&flags[..]))
             }
+            "ticks" => {
+                let axis = if w[1] == "0" { Axis::X } else { Axis::Y };
+                let pairs: Vec<(f64, &str)> = w[2..]
+                    .iter()
+                    .map(|word| {
+                        let (v, t) = word.split_once(':').unwrap();
+                        (number(v), t)
+                    })
+                    .collect();
+                let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                let labels: Vec<&str> = pairs.iter().map(|p| p.1).collect();
+                figure.set_ticks(axis, &values, &labels)
+            }
             "rule" => {
                 let axis = if w[1] == "0" { Axis::X } else { Axis::Y };
                 figure.add_rule(axis, number(w[2]), rest(line, 3)).map(drop)

@@ -5350,3 +5350,55 @@ TEST_CASE("removing a reference leaves every other its number", "[figure][refere
     CHECK(figure.referenceIds().empty());
     CHECK(figure.addReference(Reference{}) > c);
 }
+
+TEST_CASE("an axis the host names is numbered and ruled at its values and nowhere else",
+          "[figure][ticks]")
+{
+    Figure figure = figureOf({ramp(4, 0.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.grid = GridMode::Dense;
+    figure.setSettings(settings);
+    const Scene own = figure.scene();
+    REQUIRE(own.xAxis.ticks.values.size() > 4);
+
+    figure.setTicks(FigureAxis::X, {0.0, 1.0, 2.0, 3.0}, {"mass", "speed", "drag", "cost"});
+    const Scene named = figure.scene();
+    CHECK(named.xAxis.ticks.values == std::vector<double>{0.0, 1.0, 2.0, 3.0});
+    REQUIRE(named.xAxis.ticks.texts.size() == 4);
+    CHECK(named.xAxis.ticks.texts[2].text == "drag");
+    CHECK(named.xAxis.grid.size() == 4);
+    CHECK(named.xAxis.minor.empty());
+    const std::vector<TextItem> texts = named.texts();
+    CHECK(std::count_if(texts.begin(), texts.end(),
+                        [](const TextItem& t) { return t.text == "cost"; }) == 1);
+    // y is its own still.
+    CHECK(named.yAxis.ticks.texts.size() == own.yAxis.ticks.texts.size());
+
+    SECTION("a zoom numbers only what it shows")
+    {
+        figure.setViewRange(0.5, 2.5, 0.0, 3.0);
+        const Scene zoomed = figure.scene();
+        CHECK(zoomed.xAxis.ticks.values == std::vector<double>{1.0, 2.0});
+    }
+
+    SECTION("no values put the axis's own numbers back")
+    {
+        figure.setTicks(FigureAxis::X, {}, {});
+        CHECK(figure.scene().xAxis.ticks.values == own.xAxis.ticks.values);
+    }
+
+    SECTION("a label is owed to every value")
+    {
+        CHECK_THROWS_AS(figure.setTicks(FigureAxis::Y, {1.0, 2.0}, {"one"}), std::invalid_argument);
+        CHECK_THROWS_AS(figure.setTicks(FigureAxis::Y, {NAN}, {"nan"}), std::invalid_argument);
+    }
+
+    SECTION("with no grid there are no rules, and the numbers stay")
+    {
+        settings.grid = GridMode::None;
+        figure.setSettings(settings);
+        const Scene bare = figure.scene();
+        CHECK(bare.xAxis.grid.empty());
+        CHECK(bare.xAxis.ticks.values.size() == 4);
+    }
+}

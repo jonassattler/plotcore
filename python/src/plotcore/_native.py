@@ -217,6 +217,10 @@ _DECLARATIONS = {
     "plotcore_set_line_time": (_status, [_figure, c_int32, _doubles, c_int64]),
     "plotcore_set_line_dashed": (_status, [_figure, c_int32, _bytes, c_int64]),
     "plotcore_set_line_index_axis": (_status, [_figure, c_int32, c_double, c_double]),
+    "plotcore_set_ticks": (
+        _status,
+        [_figure, c_int32, _doubles, POINTER(c_char_p), c_int64],
+    ),
     "plotcore_add_rule": (_status, [_figure, c_int32, c_double, c_char_p, POINTER(c_int32)]),
     "plotcore_add_slope": (
         _status,

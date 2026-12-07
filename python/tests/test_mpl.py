@@ -133,6 +133,17 @@ def test_a_reference_is_painted_under_the_lines_and_its_label_with_it():
     assert [t.get_text() for t in ax.texts] == ["nominal"]
 
 
+def test_an_axis_the_host_names_is_numbered_with_its_words():
+    figure = plotcore.Figure()
+    figure.add_line(np.array([0.2, 0.9, 0.4, 0.6]), "run")
+    figure.set_ticks("x", [0, 1, 2, 3], ["mass", "speed", "drag", "cost"])
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["mass", "speed", "drag", "cost"]
+    figure.set_ticks("x")
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    assert "mass" not in [t.get_text() for t in ax.get_xticklabels()]
+
+
 def test_an_axis_of_its_own_is_a_twin_with_that_window():
     figure = plotcore.Figure()
     figure.add_line(np.arange(1000.0), "common")

@@ -38,7 +38,7 @@ try:
     from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
-    from matplotlib.ticker import MultipleLocator
+    from matplotlib.ticker import MultipleLocator, NullLocator
 except ImportError as error:  # pragma: no cover
     raise ImportError("plotcore.mpl needs matplotlib: pip install plotcore[matplotlib]") from error
 
@@ -145,6 +145,13 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                                (settings["gridStepY"], ax.xaxis if flipped else ax.yaxis)):
                 if step > 0 and axis.get_scale() == "linear":
                     axis.set_major_locator(MultipleLocator(step))
+    # An axis the host named: its ticks and its words, and nothing between.
+    for name, axis in (("x", ax.yaxis if flipped else ax.xaxis),
+                       ("y", ax.xaxis if flipped else ax.yaxis)):
+        named = figure._ticks.get(name)
+        if named:
+            axis.set_ticks(named[0], named[1])
+            axis.set_minor_locator(NullLocator())
 
     handles = []
     slot = 0

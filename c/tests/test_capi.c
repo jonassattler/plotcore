@@ -178,6 +178,17 @@ static void contract(void)
         CHECK(plotcore_clear_references(figure) == PLOTCORE_OK);
         CHECK(plotcore_remove_reference(figure, box) == PLOTCORE_ERROR_RANGE);
     }
+    /* An axis the host names, and its own again. */
+    {
+        const double at[] = {0.0, 500.0, 999.0};
+        const char* said[] = {"first", "middle", "last"};
+        const double nowhere[] = {NAN};
+        CHECK(plotcore_set_ticks(figure, 2, at, said, 3) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_ticks(figure, 0, NULL, said, 3) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_ticks(figure, 0, nowhere, said, 1) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_ticks(figure, 0, at, said, 3) == PLOTCORE_OK);
+        CHECK(plotcore_set_ticks(figure, 0, NULL, NULL, 0) == PLOTCORE_OK);
+    }
 
     /* A line that does not exist is a range, a setting that does not exist an
      * argument, and a call out of order a state. */
@@ -1102,6 +1113,19 @@ static int runScript(const char* path, Out* out)
             status =
                 plotcore_set_line_dashed(figure, atoi(words[1]), count > 0 ? flags : NULL, count);
             free(flags);
+        }
+        else if (strcmp(command, "ticks") == 0) {
+            /* ticks AXIS V:LABEL...; none puts the axis's own back. */
+            double at[64];
+            const char* said[64];
+            int n = 0;
+            for (int i = 2; i < count; ++i, ++n) {
+                char* colon = strchr(words[i], ':');
+                *colon = '\0';
+                at[n] = atof(words[i]);
+                said[n] = colon + 1;
+            }
+            status = plotcore_set_ticks(figure, atoi(words[1]), at, said, n);
         }
         else if (strcmp(command, "rule") == 0) {
             /* rule AXIS VALUE [LABEL]; references are numbered from 0 as added. */

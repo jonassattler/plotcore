@@ -1236,6 +1236,36 @@ impl Figure {
         check(unsafe { sys::plotcore_set_line_index_axis(self.raw(), line, start, step) })
     }
 
+    /// Number an axis with the host's words instead of its own: a tick and a
+    /// grid rule at each value in view, written as its label -- the parallel
+    /// coordinates' axis per parameter. No values put the axis's own numbers
+    /// back.
+    pub fn set_ticks(&mut self, axis: Axis, values: &[f64], labels: &[&str]) -> Result<()> {
+        if values.len() != labels.len() {
+            return Err(Error {
+                status: Status::Argument,
+                message: "an axis's ticks need a label each".into(),
+            });
+        }
+        let kept = labels.iter().map(|label| c_string(label)).collect::<Result<Vec<_>>>()?;
+        let pointers: Vec<*const c_char> = kept.iter().map(|label| label.as_ptr()).collect();
+        let axis = match axis {
+            Axis::X => 0,
+            Axis::Y => 1,
+        };
+        // SAFETY: the values and labels are read for this call only, and the
+        // labels outlive it in `kept`.
+        check(unsafe {
+            sys::plotcore_set_ticks(
+                self.raw(),
+                axis,
+                values.as_ptr(),
+                pointers.as_ptr(),
+                values.len() as i64,
+            )
+        })
+    }
+
     // --- references, in the data's units ------------------------------------
 
     /// A rule across the pane at `value` on `axis`, at any zoom, on a
@@ -1956,6 +1986,21 @@ mod tests {
         assert!(figure.remove_reference(upper).is_err());
         figure.clear_references().unwrap();
         assert_eq!(data(&figure.scene().unwrap()), 0);
+    }
+
+    #[test]
+    fn an_axis_the_host_names_is_numbered_with_its_words() {
+        let mut figure = figure_of(&[vec![0.2, 0.9, 0.4, 0.6]]);
+        let said = ["mass", "speed", "drag", "cost"];
+        figure.set_ticks(Axis::X, &[0.0, 1.0, 2.0, 3.0], &said).unwrap();
+        let written = |figure: &mut Figure| -> Vec<String> {
+            figure.scene().unwrap().over.iter().map(|m| m.text.clone()).collect()
+        };
+        assert!(said.iter().all(|word| written(&mut figure).iter().any(|t| t == word)));
+        assert!(figure.set_ticks(Axis::Y, &[1.0, 2.0], &["one"]).is_err());
+        assert!(figure.set_ticks(Axis::Y, &[f64::NAN], &["nan"]).is_err());
+        figure.set_ticks(Axis::X, &[], &[]).unwrap();
+        assert!(!written(&mut figure).iter().any(|t| t == "mass"));
     }
 
     #[test]
