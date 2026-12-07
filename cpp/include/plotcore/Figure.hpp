@@ -425,6 +425,13 @@ struct LineSettings
     /// line of two samples drawn as a bound has no samples worth a marker on a
     /// plot whose values have.
     std::optional<bool> markers;
+    /// Whether it has a row in the legend: off for a line that is a part of
+    /// something rather than a thing -- a contour, a piece of a model.
+    bool legend = true;
+    /// Lines of one group share a row, named for the group, its swatch the
+    /// first's: a model drawn in pieces, five runs of fading colour. None
+    /// when empty.
+    std::string legendGroup;
     /// Whether the pointer finds it: off, it is drawn and nothing else -- not
     /// read, picked, selected or moved -- and drawn over the lines that are,
     /// as a preview over what it previews.

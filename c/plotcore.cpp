@@ -239,10 +239,9 @@ const Field<std::string FigureSettings::*> kTexts[] = {
 
 // One line's settings, by the names a saved view writes for each line.
 const Field<bool LineSettings::*> kLineBools[] = {
-    {"visible", &LineSettings::visible},
-    {"ownAxis", &LineSettings::ownAxis},
-    {"axisFixed", &LineSettings::axisFixed},
-    {"pickable", &LineSettings::pickable},
+    {"visible", &LineSettings::visible},     {"ownAxis", &LineSettings::ownAxis},
+    {"axisFixed", &LineSettings::axisFixed}, {"pickable", &LineSettings::pickable},
+    {"legend", &LineSettings::legend},
 };
 
 const Field<double LineSettings::*> kLineNumbers[] = {
@@ -253,6 +252,7 @@ const Field<double LineSettings::*> kLineNumbers[] = {
 
 const Field<std::string LineSettings::*> kLineTexts[] = {
     {"axisLabel", &LineSettings::axisLabel},
+    {"legendGroup", &LineSettings::legendGroup},
 };
 
 const Field<Rgba LineColours::*> kColours[] = {

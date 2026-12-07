@@ -514,9 +514,9 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *   colour  colours.single colours.rangeFrom colours.rangeTo
  *
  * One line:
- *   bool    visible ownAxis axisFixed pickable
+ *   bool    visible ownAxis axisFixed pickable legend
  *   number  scale shift width (0: the style's lineWidth)
- *   text    axisLabel markers ("" the figure's, "on" "off")
+ *   text    axisLabel legendGroup markers ("" the figure's, "on" "off")
  *           dash ("solid" "dashed" "dotted")
  *   colour  colour (cleared with plotcore_clear_line_colour)
  *

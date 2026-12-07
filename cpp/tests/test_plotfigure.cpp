@@ -4757,3 +4757,36 @@ TEST_CASE("a dashed line's swatch is dashes, and a wide line's is as wide", "[fi
     REQUIRE(cut == 3);
     REQUIRE(cutHeight == 5.0);
 }
+
+TEST_CASE("a line can have no legend row, and the lines of a group share one", "[figure][legend]")
+{
+    Figure figure =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 5.0, 1.0), ramp(50, 9.0, 1.0), ramp(50, 2.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    REQUIRE(figure.scene().legend.size() == 4);
+    LineSettings piece;
+    piece.legendGroup = "model";
+    figure.setLineSettings(1, piece);
+    figure.setLineSettings(3, piece);
+    LineSettings part;
+    part.legend = false;
+    figure.setLineSettings(2, part);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.legend.size() == 2);
+    REQUIRE(scene.legend[0].line == 0);
+    REQUIRE(scene.legend[0].name == "line 0");
+    REQUIRE(scene.legend[1].line == 1);
+    REQUIRE(scene.legend[1].name == "model");
+    REQUIRE(scene.lines.size() == 4); // drawn all the same
+    const std::vector<TextItem> texts = scene.texts();
+    REQUIRE(std::count_if(texts.begin(), texts.end(),
+                          [](const TextItem& t) { return t.text == "model"; }) == 1);
+
+    Figure again =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 5.0, 1.0), ramp(50, 9.0, 1.0), ramp(50, 2.0, 1.0)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.lineSettings(3).legendGroup == "model");
+    REQUIRE_FALSE(again.lineSettings(2).legend);
+}

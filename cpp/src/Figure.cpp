@@ -2098,6 +2098,28 @@ Scene Figure::compose(const SceneRequest& request)
         scene.legend.push_back(
             LegendEntry{index, LineKind::Line, source().name(index), colour, {}, {}, {}});
     }
+    // The legend's rows: a line without one has none, and the lines of a group
+    // share the first's, named for the group.
+    {
+        std::vector<LegendEntry> rows;
+        rows.reserve(scene.legend.size());
+        std::vector<std::string> groups;
+        for (LegendEntry& entry : scene.legend) {
+            const LineSettings own = lineSettings(entry.line);
+            if (!own.legend) {
+                continue;
+            }
+            if (!own.legendGroup.empty()) {
+                if (std::find(groups.begin(), groups.end(), own.legendGroup) != groups.end()) {
+                    continue;
+                }
+                groups.push_back(own.legendGroup);
+                entry.name = own.legendGroup;
+            }
+            rows.push_back(std::move(entry));
+        }
+        scene.legend = std::move(rows);
+    }
     // A line the pointer does not find is drawn over the lines it does: a
     // preview over what it previews. The legend keeps the lines' order.
     (void)std::stable_partition(scene.lines.begin(), scene.lines.end(), [&](const DrawnLine& line) {
@@ -3531,6 +3553,8 @@ std::string Figure::state(bool withLines) const
             .set("pickable", Value::of(line.pickable))
             .set("width", Value::of(line.width))
             .set("dash", Value::of(std::string(dashName(line.dash))))
+            .set("legend", Value::of(line.legend))
+            .set("legendGroup", Value::of(line.legendGroup))
             .set("markers", line.markers.has_value() ? Value::of(*line.markers) : Value());
         lines.items.push_back(std::move(one));
     }
@@ -3701,6 +3725,8 @@ bool Figure::restore(const std::string& text)
             line.pickable = one.boolOr("pickable", line.pickable);
             line.width = std::max(0.0, one.numberOr("width", line.width));
             (void)dashOf(one.textOr("dash", dashName(line.dash)), line.dash);
+            line.legend = one.boolOr("legend", line.legend);
+            line.legendGroup = one.textOr("legendGroup", line.legendGroup);
             if (const json::Value* marks = one.find("markers"); marks != nullptr) {
                 line.markers = marks->kind == json::Value::Kind::Bool
                                    ? std::optional<bool>(marks->boolean)

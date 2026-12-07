@@ -410,3 +410,15 @@ line_dashed 0 0 0 0
 line_text 0 dash solid
 line_text 1 dash solid
 line_number 1 width 0
+
+# --- legend rows: none, and one a group ---------------------------------------
+clear
+set_bool legend 1
+line ramp 50 0 1 data
+line ramp 50 5 1 piece a
+line ramp 50 9 1 contour
+line ramp 50 2 1 piece b
+line_text 1 legendGroup model
+line_text 3 legendGroup model
+line_bool 2 legend 0
+scene
