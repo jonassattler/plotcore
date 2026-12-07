@@ -49,6 +49,9 @@ title, a mode) is the rest of the line.
 | `click_point I K MODS` | press and release the left button on marker `K` of scatter `I`, as the last scene drew it |
 | `pick X Y` | `point_at(X, Y, 12)`, written as `pick FOUND LINE ELEMENT X Y` |
 | `state` | write the state down, and keep it |
+| `view_state` | write the state down without the lines' settings, and keep it |
+| `x_view X0 X1` | `set_x_view`: a window of x, y fitted to what lies in it |
+| `zoom` | write down the zoom of each axis |
 | `restore` | restore the state that was kept |
 | `scene` | digest a scene |
 
@@ -105,7 +108,8 @@ relative 1e-9, everything after a `|` character for character.
     band PRESENT X Y W H
     selection LINE COUNT SUM_ELEMENTS
 
-A `state` command writes `state |JSON`.
+A `state` command writes `state |JSON`, and `view_state` writes
+`view_state |JSON`. `zoom` writes `zoom X Y`.
 
 `WHERE` is `under`, for the marks painted under the lines, and then `over`,
 for those painted over them. The segments of each layer that has any are one

@@ -313,6 +313,11 @@ def run(script: Path) -> List[str]:
             figure.reset_view()
         elif command == "view":
             figure.set_view(*(float(v) for v in w[1:5]))
+        elif command == "x_view":
+            figure.set_x_view(float(w[1]), float(w[2]))
+        elif command == "zoom":
+            x, y = figure.zoom
+            out.append(f"zoom {_g(x)} {_g(y)}")
         elif command in ("press_line", "wheel_line", "click_line"):
             pointer = list(sample(int(w[1]), int(w[2])))
             if command == "press_line":
@@ -327,9 +332,9 @@ def run(script: Path) -> List[str]:
             figure.move(pointer[0], pointer[1], _modifiers(w[3]))
         elif command == "release_here":
             figure.release(pointer[0], pointer[1], _button(w[1]), _modifiers(w[2]))
-        elif command == "state":
-            kept = figure.state()
-            out.append(f"state |{kept}")
+        elif command in ("state", "view_state"):
+            kept = figure.state(lines=command == "state")
+            out.append(f"{command} |{kept}")
         elif command == "restore":
             figure.restore(kept or "")
         elif command == "scene":

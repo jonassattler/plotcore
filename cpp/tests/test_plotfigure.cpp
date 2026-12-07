@@ -4050,3 +4050,96 @@ TEST_CASE("a pan of a scatter walks only what it uncovers", "[points][figure]")
     CHECK(panned.lines.front().image->rgba == expected.lines.front().image->rgba);
     (void)before;
 }
+
+// --- what a host asks of the view ----------------------------------------------
+
+TEST_CASE("a view written without its lines leaves the lines as they were", "[figure][view]")
+{
+    const std::vector<double> a = walk(5000);
+    Figure figure = figureOf({a, a});
+    LineSettings own;
+    own.ownAxis = true;
+    own.axisLabel = "volts";
+    figure.setLineSettings(1, own);
+    FigureSettings settings = figure.settings();
+    settings.title = "remembered";
+    figure.setSettings(settings);
+    const Scene first = figure.scene();
+    figure.wheel(first.area.x + 100.0, first.area.y + 100.0, 240.0, {});
+    const Scene zoomed = figure.scene();
+    const std::string view = figure.state(false);
+    REQUIRE(view.find("\"lines\"") == std::string::npos);
+    REQUIRE(figure.state().find("\"lines\"") != std::string::npos);
+
+    Figure other = figureOf({a, a});
+    LineSettings coloured;
+    coloured.colour = Rgba::of(1.0, 0.0, 0.0);
+    other.setLineSettings(1, coloured);
+    REQUIRE(other.restore(view));
+    REQUIRE(other.settings().title == "remembered");
+    REQUIRE(other.lineSettings(1).colour.has_value());
+    REQUIRE_FALSE(other.lineSettings(1).ownAxis);
+    const Scene restored = other.scene();
+    REQUIRE(restored.x.low == zoomed.x.low);
+    REQUIRE(restored.x.high == zoomed.x.high);
+}
+
+TEST_CASE("the zoom of each axis is what the gestures made it", "[figure][view]")
+{
+    Figure figure = figureOf({walk(5000)});
+    const Scene first = figure.scene();
+    REQUIRE(figure.zoom().x == 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+    figure.wheel(first.area.x + 100.0, first.area.y + 100.0, 240.0, Modifiers{true, false, false});
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+    figure.resetView();
+    REQUIRE(figure.zoom().x == 1.0);
+}
+
+TEST_CASE("a window of x is set with y fitted to what the lines hold inside it", "[figure][view]")
+{
+    // y = x, so the y inside [100, 200] is [100, 200], padded as a fit pads.
+    Figure figure = figureOf({ramp(1000, 0.0, 1.0)});
+    // A line of its own axis is no part of the common y.
+    figure.plot().addLine(ramp(1000, 1e6, 1.0).data(), 1000, "own");
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(1, own);
+    (void)figure.scene();
+    figure.setXView(100.0, 200.0);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.x.low == Approx(100.0));
+    REQUIRE(scene.x.high == Approx(200.0));
+    const Span expected = padded(100.0, 200.0, false, 10.0);
+    REQUIRE(scene.y.low == Approx(expected.low));
+    REQUIRE(scene.y.high == Approx(expected.high));
+    REQUIRE(figure.zoom().y > 1.0);
+
+    SECTION("a scatter answers by what lies in the window, and nothing there keeps y")
+    {
+        Figure points;
+        points.setSize(800.0, 500.0);
+        std::vector<double> x;
+        std::vector<double> y;
+        for (int i = 0; i <= 100; ++i) {
+            if (i > 10 && i < 90) {
+                continue;
+            }
+            x.push_back(i);
+            y.push_back(2.0 * i);
+        }
+        points.plot().addPoints(x.data(), y.data(), static_cast<long long>(x.size()), "points");
+        (void)points.scene();
+        points.setXView(0.0, 10.0);
+        Scene fitted = points.scene();
+        const Span twice = padded(0.0, 20.0, false, 10.0);
+        REQUIRE(fitted.y.low == Approx(twice.low));
+        REQUIRE(fitted.y.high == Approx(twice.high));
+        points.setXView(40.0, 60.0);
+        const Scene empty = points.scene();
+        REQUIRE(empty.x.low == Approx(40.0));
+        REQUIRE(empty.y.low == fitted.y.low);
+        REQUIRE(empty.y.high == fitted.y.high);
+    }
+}

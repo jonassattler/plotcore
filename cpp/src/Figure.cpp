@@ -430,6 +430,65 @@ void Figure::setViewRange(double x0, double x1, double y0, double y1)
     camera_.setViewRange(x0, x1, y0, y1);
 }
 
+void Figure::setXView(double x0, double x1)
+{
+    refresh();
+    const Layout lay = layout();
+    camera_.area = lay.area;
+    // The window as the axis clips it first: y is fitted to what is drawn,
+    // not to what was asked for past the end of the lines.
+    camera_.setViewRange(x0, x1, camera_.viewMinY(), camera_.viewMaxY());
+    const double low = camera_.viewMinX();
+    const double high = camera_.viewMaxX();
+    LineSource& lines = source();
+    lines.setPaneColumns(
+        columnsOf((settings_.flipped ? lay.area.height : lay.area.width) * pixelRatio_));
+    lines.setView(low, high, settings_.xLog);
+
+    // What each line on the common window holds between the two: a line's
+    // fold of the window, whose every value is an element at an x of its own,
+    // and a scatter's tree, by its nodes' boxes. A line on a window of its own
+    // is no part of the common y, here as in the fit.
+    double yMin = kInfinity;
+    double yMax = -kInfinity;
+    const auto take = [&](double v) {
+        if (std::isfinite(v) && (!settings_.yLog || v > 0.0)) {
+            yMin = std::min(yMin, v);
+            yMax = std::max(yMax, v);
+        }
+    };
+    for (std::size_t k = 0; k < drawn_.size(); ++k) {
+        if (!commonLine(static_cast<int>(k))) {
+            continue;
+        }
+        const int index = drawn_[k].line;
+        if (drawn_[k].kind == LineKind::Points) {
+            const PointTree* tree = lines.drawPoints(index, settings_.xLog, settings_.yLog);
+            double from = 0.0;
+            double to = 0.0;
+            if (tree != nullptr && yRangeWithin(*tree, pointPosition(low, settings_.xLog),
+                                                pointPosition(high, settings_.xLog), from, to)) {
+                take(settings_.yLog ? std::pow(10.0, from) : from);
+                take(settings_.yLog ? std::pow(10.0, to) : to);
+            }
+            continue;
+        }
+        const PlotLine line = lines.drawLine(index);
+        const PlotAxis axis = lines.drawAxis(index);
+        for (long long i = 0; i < line.count; ++i) {
+            const double x = xOf(line, axis, i);
+            if (x >= low && x <= high) {
+                take(line.values[i]);
+            }
+        }
+    }
+    if (!(yMax >= yMin)) {
+        return;
+    }
+    const Span y = padded(yMin, yMax, settings_.yLog, settings_.yLogBase);
+    camera_.setViewRange(low, high, y.low, y.high);
+}
+
 void Figure::removeLine(int line)
 {
     if (source_ == nullptr) {
@@ -3092,7 +3151,7 @@ void Figure::leave()
 
 // --- state ------------------------------------------------------------------------
 
-std::string Figure::state() const
+std::string Figure::state(bool withLines) const
 {
     using json::Value;
     Value colours = Value::object();
@@ -3106,6 +3165,9 @@ std::string Figure::state() const
         .set("custom", Value::of(settings_.colours.custom));
     Value lines = Value::array();
     for (const LineSettings& line : lines_) {
+        if (!withLines) {
+            break;
+        }
         Value one = Value::object();
         one.set("visible", Value::of(line.visible))
             .set("colour", line.colour.has_value() ? Value::of(hexOf(*line.colour)) : Value{})
@@ -3159,9 +3221,11 @@ std::string Figure::state() const
         .set("bundle", Value::of(settings_.bundle))
         .set("dark", Value::of(settings_.dark))
         .set("paper", Value::of(settings_.paper))
-        .set("stacked", Value::of(settings_.stacked))
-        .set("lines", std::move(lines))
-        .set("view", std::move(view));
+        .set("stacked", Value::of(settings_.stacked));
+    if (withLines) {
+        root.set("lines", std::move(lines));
+    }
+    root.set("view", std::move(view));
     return json::write(root);
 }
 

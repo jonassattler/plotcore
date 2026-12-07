@@ -585,15 +585,30 @@ class Figure:
         _check(_lib.plotcore_view(self._handle, *(ctypes.byref(v) for v in values)))
         return tuple(v.value for v in values)  # type: ignore[return-value]
 
+    def set_x_view(self, x0: float, x1: float) -> None:
+        """A window of x, with y fitted to what the lines on the common axis
+        hold inside it; y is left as it was when nothing lies there."""
+        _check(_lib.plotcore_set_x_view(self._handle, float(x0), float(x1)))
+
+    @property
+    def zoom(self) -> Tuple[float, float]:
+        """How far the view is zoomed in on x and on y: 1 is not at all."""
+        values = [ctypes.c_double() for _ in range(2)]
+        _check(_lib.plotcore_zoom(self._handle, *(ctypes.byref(v) for v in values)))
+        return (values[0].value, values[1].value)
+
     def line_at(self, x: float, y: float, reach: float = 12.0) -> Optional[int]:
         found = _lib.plotcore_line_at(self._handle, float(x), float(y), float(reach))
         return None if found < 0 else int(found)
 
     # --- a view, written down ------------------------------------------------------
 
-    def state(self) -> str:
-        """The settings, every line's settings and the window, as JSON."""
-        return _copied(lambda b, c, n: _lib.plotcore_state(self._handle, b, c, n))
+    def state(self, lines: bool = True) -> str:
+        """The settings, every line's settings and the window, as JSON; without
+        `lines`, the settings and the window alone, which restore() then puts
+        back leaving every line's settings as they are."""
+        call = _lib.plotcore_state if lines else _lib.plotcore_state_without_lines
+        return _copied(lambda b, c, n: call(self._handle, b, c, n))
 
     def restore(self, state: str) -> None:
         """Put back what state() wrote. A setting this build does not know is

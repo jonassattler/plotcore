@@ -1426,6 +1426,31 @@ plotcore_status plotcore_set_view(plotcore_figure* figure, double x0, double x1,
     });
 }
 
+plotcore_status plotcore_set_x_view(plotcore_figure* figure, double x0, double x1)
+{
+    PLOTCORE_NEED(figure)
+    if (!std::isfinite(x0) || !std::isfinite(x1)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a window is finite");
+    }
+    return guarded([&] {
+        figure->figure.setXView(x0, x1);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_zoom(const plotcore_figure* figure, double* x, double* y)
+{
+    PLOTCORE_NEED(figure)
+    const ViewZoom zoom = figure->figure.zoom();
+    if (x != nullptr) {
+        *x = zoom.x;
+    }
+    if (y != nullptr) {
+        *y = zoom.y;
+    }
+    return PLOTCORE_OK;
+}
+
 plotcore_status plotcore_view(const plotcore_figure* figure, double* x0, double* x1, double* y0,
                               double* y1)
 {
@@ -1467,6 +1492,13 @@ plotcore_status plotcore_state(const plotcore_figure* figure, char* buffer, int6
 {
     PLOTCORE_NEED(figure)
     return guarded([&] { return copyText(figure->figure.state(), buffer, capacity, length); });
+}
+
+plotcore_status plotcore_state_without_lines(const plotcore_figure* figure, char* buffer,
+                                             int64_t capacity, int64_t* length)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] { return copyText(figure->figure.state(false), buffer, capacity, length); });
 }
 
 plotcore_status plotcore_restore(plotcore_figure* figure, const char* json)

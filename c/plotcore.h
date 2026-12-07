@@ -603,6 +603,13 @@ PLOTCORE_API plotcore_status plotcore_set_view(plotcore_figure* figure, double x
                                                double y0, double y1);
 PLOTCORE_API plotcore_status plotcore_view(const plotcore_figure* figure, double* x0, double* x1,
                                            double* y0, double* y1);
+/* A window of x, with y fitted to what the lines on the common axis hold
+ * inside it, as a fit fits y to the whole of them: the view a host keeps when
+ * the data under a zoomed x changes. y is left as it was when nothing lies in
+ * the window. */
+PLOTCORE_API plotcore_status plotcore_set_x_view(plotcore_figure* figure, double x0, double x1);
+/* How far the view is zoomed in on each axis: 1 is not at all. */
+PLOTCORE_API plotcore_status plotcore_zoom(const plotcore_figure* figure, double* x, double* y);
 /* The line drawn nearest (px, py) within `reach` pixels, or -1. */
 PLOTCORE_API int32_t plotcore_line_at(plotcore_figure* figure, double px, double py, double reach);
 
@@ -612,6 +619,12 @@ PLOTCORE_API int32_t plotcore_line_at(plotcore_figure* figure, double px, double
  * plotcore_get_text does. */
 PLOTCORE_API plotcore_status plotcore_state(const plotcore_figure* figure, char* buffer,
                                             int64_t capacity, int64_t* length);
+/* The same without the lines' settings: the settings and the window, which a
+ * host remembers apart from the lines it will make again. plotcore_restore
+ * leaves every line's settings as they are when handed one. */
+PLOTCORE_API plotcore_status plotcore_state_without_lines(const plotcore_figure* figure,
+                                                          char* buffer, int64_t capacity,
+                                                          int64_t* length);
 /* Put back what plotcore_state wrote. A setting this build does not know is
  * passed over; PLOTCORE_ERROR_ARGUMENT when `json` is not a view at all. */
 PLOTCORE_API plotcore_status plotcore_restore(plotcore_figure* figure, const char* json);

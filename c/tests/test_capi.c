@@ -285,6 +285,22 @@ static void contract(void)
     CHECK(plotcore_restore(figure, "{]") == PLOTCORE_ERROR_ARGUMENT);
     free(state);
 
+    /* The view without the lines' settings, the zoom of each axis, and a
+     * window of x with y fitted to what lies in it. */
+    CHECK(plotcore_state_without_lines(figure, NULL, 0, &length) == PLOTCORE_OK && length > 0);
+    state = malloc((size_t)length + 1);
+    CHECK(plotcore_state_without_lines(figure, state, length + 1, NULL) == PLOTCORE_OK);
+    CHECK(strstr(state, "\"lines\"") == NULL && strstr(state, "\"view\"") != NULL);
+    free(state);
+    double zoomX = 0;
+    double zoomY = 0;
+    CHECK(plotcore_zoom(figure, &zoomX, &zoomY) == PLOTCORE_OK && zoomX > 1.0 && zoomY == 1.0);
+    CHECK(plotcore_set_x_view(figure, 100, 200) == PLOTCORE_OK);
+    CHECK(plotcore_view(figure, &x0, &x1, &y0, &again) == PLOTCORE_OK);
+    CHECK(fabs(x0 - 100) < 1e-6 && fabs(x1 - 200) < 1e-6 && y0 < 0.0 && again > 99.0);
+    CHECK(plotcore_set_x_view(figure, 0, NAN) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_reset_view(figure) == PLOTCORE_OK);
+
     plotcore_figure_free(figure);
 
     /* A scatter: points in, values and colours on them, markers or an image
@@ -1032,6 +1048,15 @@ static int runScript(const char* path, Out* out)
             status = plotcore_set_view(figure, atof(words[1]), atof(words[2]), atof(words[3]),
                                        atof(words[4]));
         }
+        else if (strcmp(command, "x_view") == 0) {
+            status = plotcore_set_x_view(figure, atof(words[1]), atof(words[2]));
+        }
+        else if (strcmp(command, "zoom") == 0) {
+            double zoomX = 0;
+            double zoomY = 0;
+            status = plotcore_zoom(figure, &zoomX, &zoomY);
+            put(out, "zoom " G " " G "\n", zoomX, zoomY);
+        }
         else if (strcmp(command, "press_line") == 0 || strcmp(command, "wheel_line") == 0 ||
                  strcmp(command, "click_line") == 0) {
             if (!sampleAt(last, atoi(words[1]), atoll(words[2]), &pointerX, &pointerY)) {
@@ -1063,15 +1088,17 @@ static int runScript(const char* path, Out* out)
             status = plotcore_release(figure, pointerX, pointerY, buttonOf(words[1]),
                                       modifiersOf(words[2]));
         }
-        else if (strcmp(command, "state") == 0) {
+        else if (strcmp(command, "state") == 0 || strcmp(command, "view_state") == 0) {
+            plotcore_status (*const written)(const plotcore_figure*, char*, int64_t, int64_t*) =
+                command[0] == 's' ? plotcore_state : plotcore_state_without_lines;
             int64_t length = 0;
-            status = plotcore_state(figure, NULL, 0, &length);
+            status = written(figure, NULL, 0, &length);
             free(kept);
             kept = malloc((size_t)length + 1);
             if (status == PLOTCORE_OK) {
-                status = plotcore_state(figure, kept, length + 1, NULL);
+                status = written(figure, kept, length + 1, NULL);
             }
-            put(out, "state |%s\n", kept);
+            put(out, "%s |%s\n", command, kept);
         }
         else if (strcmp(command, "restore") == 0) {
             status = kept != NULL ? plotcore_restore(figure, kept) : PLOTCORE_ERROR_STATE;

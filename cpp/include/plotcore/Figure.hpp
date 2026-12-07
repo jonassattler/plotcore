@@ -668,6 +668,14 @@ struct SceneRequest
     std::optional<PinnedSample> reading;
 };
 
+/// How far each axis is zoomed in from the whole of what it spans: 1 is not at
+/// all.
+struct ViewZoom
+{
+    double x = 1.0;
+    double y = 1.0;
+};
+
 /// A point or a sample under the pointer, named.
 struct Picked
 {
@@ -750,6 +758,13 @@ public:
     /// The window named in values -- the viewer's four boxes -- clipped to
     /// what the axes can draw.
     void setViewRange(double x0, double x1, double y0, double y1);
+    /// A window of x, with y fitted to what the lines on the common axis hold
+    /// inside it, as a fit fits y to the whole of them: the view a host keeps
+    /// when the data under a zoomed x changes, without drawing a scene to learn
+    /// the new y first. y is left as it was when nothing lies in the window.
+    void setXView(double x0, double x1);
+    /// How far the view is zoomed in on each axis.
+    [[nodiscard]] ViewZoom zoom() const { return {camera_.x.view.zoom, camera_.y.view.zoom}; }
 
     // --- the picture -------------------------------------------------------
     [[nodiscard]] Scene scene() { return scene(SceneRequest{}); }
@@ -787,8 +802,11 @@ public:
     [[nodiscard]] const PointWalk& pointsWalked() const { return pointsWalked_; }
 
     // --- a view, written down ------------------------------------------------
-    /// The settings, every line's settings and the window, as JSON.
-    [[nodiscard]] std::string state() const;
+    /// The settings, every line's settings and the window, as JSON -- or,
+    /// without `lines`, the settings and the window alone: the view of a
+    /// quantity a host remembers apart from the lines it will make again,
+    /// which restore() then leaves as they are.
+    [[nodiscard]] std::string state(bool lines = true) const;
     /// Put back what state() wrote. A setting this build does not know is
     /// passed over and costs that setting, not the view. False when `json` is
     /// not a view at all.

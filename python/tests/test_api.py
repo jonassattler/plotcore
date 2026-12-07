@@ -186,6 +186,24 @@ def test_a_view_written_down_reads_back():
         figure.restore("not a view")
 
 
+def test_a_view_without_its_lines_a_zoom_and_a_window_of_x_with_y_fitted():
+    figure = figure_of(np.arange(1000.0), np.arange(1000.0) + 1e6)
+    figure.line(1).settings["ownAxis"] = True
+    assert figure.zoom == (1.0, 1.0)
+    figure.set_x_view(100, 200)
+    x0, x1, y0, y1 = figure.view
+    assert (x0, x1) == pytest.approx((100, 200))
+    assert 90 < y0 < 100 and 200 < y1 < 210
+    assert figure.zoom[0] > 1 and figure.zoom[1] > 1
+    view = figure.state(lines=False)
+    assert '"lines"' not in view and '"lines"' in figure.state()
+    figure.reset_view()
+    figure.line(1).settings["ownAxis"] = False
+    figure.restore(view)
+    assert figure.view[0] == pytest.approx(100)
+    assert figure.line(1).settings["ownAxis"] is False
+
+
 def test_a_dense_line_can_be_drawn_as_a_bar_a_column():
     with plotcore.Figure() as figure:
         figure.add_line(np.arange(200_000) % 977, "dense")

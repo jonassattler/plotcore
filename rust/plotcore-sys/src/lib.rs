@@ -580,6 +580,16 @@ unsafe extern "C" {
         y0: *mut c_double,
         y1: *mut c_double,
     ) -> plotcore_status;
+    pub fn plotcore_set_x_view(
+        figure: *mut plotcore_figure,
+        x0: c_double,
+        x1: c_double,
+    ) -> plotcore_status;
+    pub fn plotcore_zoom(
+        figure: *const plotcore_figure,
+        x: *mut c_double,
+        y: *mut c_double,
+    ) -> plotcore_status;
     pub fn plotcore_line_at(
         figure: *mut plotcore_figure,
         px: c_double,
@@ -589,6 +599,12 @@ unsafe extern "C" {
 
     // --- a view, written down
     pub fn plotcore_state(
+        figure: *const plotcore_figure,
+        buffer: *mut c_char,
+        capacity: i64,
+        length: *mut i64,
+    ) -> plotcore_status;
+    pub fn plotcore_state_without_lines(
         figure: *const plotcore_figure,
         buffer: *mut c_char,
         capacity: i64,

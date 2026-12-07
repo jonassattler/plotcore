@@ -1102,6 +1102,53 @@ long long pointsInside(const PointTree& tree, double xLow, double xHigh, double 
     return found;
 }
 
+bool yRangeWithin(const PointTree& tree, double xLow, double xHigh, double& yLow, double& yHigh)
+{
+    if (tree.empty()) {
+        return false;
+    }
+    if (xLow > xHigh) {
+        std::swap(xLow, xHigh);
+    }
+    double low = std::numeric_limits<double>::infinity();
+    double high = -std::numeric_limits<double>::infinity();
+    std::vector<std::uint32_t> stack{0};
+    while (!stack.empty()) {
+        const PointNode& node = tree.nodes[stack.back()];
+        stack.pop_back();
+        // Outside the window, or nothing in it that could widen what is found.
+        if (node.count == 0 || node.xHigh < xLow || node.xLow > xHigh ||
+            (node.yLow >= low && node.yHigh <= high)) {
+            continue;
+        }
+        if (node.xLow >= xLow && node.xHigh <= xHigh) {
+            low = std::min(low, node.yLow);
+            high = std::max(high, node.yHigh);
+            continue;
+        }
+        if (node.children() == 0) {
+            for (std::uint32_t s = node.first; s < node.first + node.count; ++s) {
+                const double x = pointPosition(tree.x[s], tree.xLog);
+                const double y = pointPosition(tree.y[s], tree.yLog);
+                if (x >= xLow && x <= xHigh && std::isfinite(y)) {
+                    low = std::min(low, y);
+                    high = std::max(high, y);
+                }
+            }
+            continue;
+        }
+        for (std::uint32_t c = node.child(); c < node.child() + node.children(); ++c) {
+            stack.push_back(c);
+        }
+    }
+    if (!(high >= low)) {
+        return false;
+    }
+    yLow = low;
+    yHigh = high;
+    return true;
+}
+
 void paintDiscs(std::span<const Point> centres, std::span<const Rgba> colours, double radius,
                 int width, int height, std::vector<std::uint8_t>& out)
 {

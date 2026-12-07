@@ -1440,6 +1440,22 @@ impl Figure {
         v
     }
 
+    /// A window of x, with y fitted to what the lines on the common axis hold
+    /// inside it; y is left as it was when nothing lies there.
+    pub fn set_x_view(&mut self, x0: f64, x1: f64) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_x_view(self.raw(), x0, x1) })
+    }
+
+    /// How far the view is zoomed in on x and on y: 1 is not at all.
+    pub fn zoom(&self) -> [f64; 2] {
+        let mut v = [1.0; 2];
+        let [x, y] = &mut v;
+        // SAFETY: two out-parameters.
+        unsafe { sys::plotcore_zoom(self.raw(), x, y) };
+        v
+    }
+
     /// The line drawn nearest (x, y) within `reach` pixels.
     pub fn line_at(&mut self, x: f64, y: f64, reach: f64) -> Option<i32> {
         // SAFETY: plain arguments.
@@ -1454,6 +1470,16 @@ impl Figure {
         // SAFETY: the buffer is the length copied asks for.
         copied(|buffer, capacity, length| unsafe {
             sys::plotcore_state(self.raw(), buffer, capacity, length)
+        })
+    }
+
+    /// The settings and the window without the lines' settings: the view a
+    /// host remembers apart from the lines it will make again, which restore()
+    /// puts back leaving every line's settings as they are.
+    pub fn state_without_lines(&self) -> Result<String> {
+        // SAFETY: the buffer is the length copied asks for.
+        copied(|buffer, capacity, length| unsafe {
+            sys::plotcore_state_without_lines(self.raw(), buffer, capacity, length)
         })
     }
 
@@ -1641,6 +1667,25 @@ mod tests {
         assert_eq!(figure.view(), view);
         assert!(figure.line_bool(1, "ownAxis").unwrap());
         assert_eq!(figure.restore("{]").unwrap_err().status, Status::Argument);
+    }
+
+    #[test]
+    fn a_view_without_its_lines_a_zoom_and_a_window_of_x_with_y_fitted() {
+        let mut figure = figure_of(&[ramp(1000, 0.0, 1.0), ramp(1000, 1e6, 1.0)]);
+        figure.set_line_bool(1, "ownAxis", true).unwrap();
+        assert_eq!(figure.zoom(), [1.0, 1.0]);
+        figure.set_x_view(100.0, 200.0).unwrap();
+        let [x0, x1, y0, y1] = figure.view();
+        assert!((x0 - 100.0).abs() < 1e-9 && (x1 - 200.0).abs() < 1e-9);
+        assert!(90.0 < y0 && y0 < 100.0 && 200.0 < y1 && y1 < 210.0);
+        assert!(figure.zoom()[0] > 1.0 && figure.zoom()[1] > 1.0);
+        let view = figure.state_without_lines().unwrap();
+        assert!(!view.contains("\"lines\"") && figure.state().unwrap().contains("\"lines\""));
+        figure.reset_view().unwrap();
+        figure.set_line_bool(1, "ownAxis", false).unwrap();
+        figure.restore(&view).unwrap();
+        assert!((figure.view()[0] - 100.0).abs() < 1e-9);
+        assert!(!figure.line_bool(1, "ownAxis").unwrap());
     }
 
     #[test]

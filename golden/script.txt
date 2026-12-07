@@ -289,3 +289,18 @@ select 2 5 50 500 5000 39999
 scene
 set_bool legend 1
 scene
+
+# --- what a host asks of the view ----------------------------------------------
+clear
+set_bool legend 0
+line walk 50000 777 walk
+line_bool 0 ownAxis 0
+scene
+zoom
+x_view 10000 20000
+zoom
+scene
+view_state
+reset
+restore
+scene

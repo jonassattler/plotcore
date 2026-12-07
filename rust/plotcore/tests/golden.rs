@@ -505,6 +505,12 @@ fn run(script: &str) -> Vec<String> {
             "leave" => figure.leave(),
             "reset" => figure.reset_view(),
             "view" => figure.set_view(number(w[1]), number(w[2]), number(w[3]), number(w[4])),
+            "x_view" => figure.set_x_view(number(w[1]), number(w[2])),
+            "zoom" => {
+                let [x, y] = figure.zoom();
+                out.push(format!("zoom {} {}", g(x), g(y)));
+                Ok(())
+            }
             "press_line" => {
                 pointer = sample(&last, index(w[1]), w[2].parse().unwrap());
                 figure.press(pointer[0], pointer[1], Button::Left, modifiers(w[3]))
@@ -524,9 +530,13 @@ fn run(script: &str) -> Vec<String> {
                 figure.move_to(pointer[0], pointer[1], modifiers(w[3]))
             }
             "release_here" => figure.release(pointer[0], pointer[1], button(w[1]), modifiers(w[2])),
-            "state" => {
-                let state = figure.state().unwrap();
-                out.push(format!("state |{state}"));
+            "state" | "view_state" => {
+                let state = if w[0] == "state" {
+                    figure.state().unwrap()
+                } else {
+                    figure.state_without_lines().unwrap()
+                };
+                out.push(format!("{} |{state}", w[0]));
                 kept = Some(state);
                 Ok(())
             }
