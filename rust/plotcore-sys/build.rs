@@ -14,6 +14,7 @@ const SOURCES: &[&str] = &[
     "cpp/src/Format.cpp",
     "cpp/src/Json.cpp",
     "cpp/src/Levels.cpp",
+    "cpp/src/Numbers.cpp",
     "cpp/src/Palettes.cpp",
     "cpp/src/Parallel.cpp",
     "cpp/src/Plot.cpp",
@@ -49,6 +50,22 @@ fn main() {
     if build.get_compiler().is_like_msvc() {
         build.flag("/utf-8");
     }
+    // Apple's libc++ writes a double with std::to_chars (Format.cpp) from macOS
+    // 13.3, and refuses to compile the call for anything older -- which is
+    // rustc's default target for every Mac. A build that names a target of its
+    // own keeps it; one that names none, or an older one, is built for 13.3.
+    let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target == "macos" {
+        let named = std::env::var("MACOSX_DEPLOYMENT_TARGET").ok();
+        let recent = named.as_deref().is_some_and(|v| {
+            let mut parts = v.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+            let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+            (major, minor) >= (13, 3)
+        });
+        if !recent {
+            build.flag("-mmacosx-version-min=13.3");
+        }
+    }
     for source in SOURCES {
         let path = root.join(source);
         println!("cargo:rerun-if-changed={}", path.display());
@@ -58,6 +75,7 @@ fn main() {
     // checked-in bindings to.
     let sizes = manifest.join("csrc/sizes.cpp");
     println!("cargo:rerun-if-changed={}", sizes.display());
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     build.file(sizes);
     for header in ["cpp/include/plotcore", "c"] {
         println!("cargo:rerun-if-changed={}", root.join(header).display());
@@ -65,7 +83,6 @@ fn main() {
     build.compile("plotcore");
 
     // The pool's threads.
-    let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target == "linux" {
         println!("cargo:rustc-link-lib=pthread");
     }

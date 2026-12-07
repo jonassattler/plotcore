@@ -22,6 +22,15 @@
 # installed.
 
 cmake_minimum_required(VERSION 3.26)
+
+# On macOS, the oldest system whose C++ library writes a double with
+# std::to_chars (Format.cpp): Apple's libc++ has it from 13.3, and a build for
+# anything older is refused where it is called. Read before project(), which
+# is where CMake takes it; a value the builder chose is left alone.
+if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3 CACHE STRING "The oldest macOS plotcore is built for")
+endif()
+
 project(plotcore VERSION 0.3.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)

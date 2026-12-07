@@ -12,10 +12,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace plotcore::json {
+
+struct Member;
 
 struct Value
 {
@@ -34,7 +35,10 @@ struct Value
     double number = 0.0;
     std::string text;
     std::vector<Value> items;
-    std::vector<std::pair<std::string, Value>> members;
+    // A member of an object, which is a Value; a std::pair of a Value inside
+    // Value is a pair of an incomplete type, which clang refuses where libstdc++
+    // looks inside it and libc++ may anywhere.
+    std::vector<Member> members;
 
     [[nodiscard]] static Value of(bool value);
     [[nodiscard]] static Value of(double value);
@@ -53,6 +57,12 @@ struct Value
     [[nodiscard]] double numberOr(std::string_view key, double fallback) const;
     [[nodiscard]] bool boolOr(std::string_view key, bool fallback) const;
     [[nodiscard]] std::string textOr(std::string_view key, std::string fallback) const;
+};
+
+struct Member
+{
+    std::string key;
+    Value value;
 };
 
 /// One line of JSON. A number that is not finite is written as null.

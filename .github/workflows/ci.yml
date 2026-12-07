@@ -25,13 +25,17 @@ jobs:
   # installed package -- one in C++ and one in C -- because a package that
   # only works from inside its own build tree is not one. The install is the
   # artefact: headers, the static core, the C library and the CMake package.
+  #
+  # macOS too, for the C++ and the Rust and nothing packaged: what kept the
+  # applications drawing with plotcore off it was a call Apple's libc++ did
+  # not have (src/Numbers.hpp), and this is what keeps it built there.
   cpp:
     name: C++ and C (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -132,6 +136,7 @@ jobs:
           cmake --build "$RUNNER_TEMP/cconsumer/build" --config Release
           export PATH="$RUNNER_TEMP/plotcore/bin:$PATH"
           export LD_LIBRARY_PATH="$RUNNER_TEMP/plotcore/lib:$RUNNER_TEMP/plotcore/lib64"
+          export DYLD_LIBRARY_PATH="$RUNNER_TEMP/plotcore/lib"
           if [ -x "$RUNNER_TEMP/cconsumer/build/cconsumer" ]; then
             "$RUNNER_TEMP/cconsumer/build/cconsumer"
           else
@@ -247,7 +252,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     defaults:
       run:
         working-directory: rust
