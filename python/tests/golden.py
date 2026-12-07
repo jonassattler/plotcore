@@ -258,6 +258,11 @@ def run(script: Path) -> List[str]:
             pointer = list(marker(int(w[1]), int(w[2])))
             figure.press(pointer[0], pointer[1], Button.LEFT, _modifiers(w[3]))
             figure.release(pointer[0], pointer[1], Button.LEFT, _modifiers(w[3]))
+        elif command == "points_in":
+            held = figure.points_in(*(float(v) for v in w[1:5]))
+            weights = np.arange(len(held)) % 7 + 1
+            total = int(np.sum(held[:, 0] * 1000003 + held[:, 1] * weights)) if len(held) else 0
+            out.append(f"points_in {len(held)} {total}")
         elif command == "pick":
             found = figure.point_at(float(w[1]), float(w[2]), 12.0)
             if found is None:

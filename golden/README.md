@@ -47,6 +47,7 @@ title, a mode) is the rest of the line.
 | `point_colours I SEED` | scatter `I`'s own colours: the walk's stream a byte at a time for red, green and blue, and 255 for alpha |
 | `select I E...` / `clear_selection` | `set_selection(I, [E...])` / `clear_selection()` |
 | `click_point I K MODS` | press and release the left button on marker `K` of scatter `I`, as the last scene drew it |
+| `points_in X0 Y0 X1 Y1` | `points_in`, written as `points_in COUNT SUM`, where `SUM` adds `line * 1000003 + element * (i % 7 + 1)` over the `i`th pair |
 | `pick X Y` | `point_at(X, Y, 12)`, written as `pick FOUND LINE ELEMENT X Y` |
 | `state` | write the state down, and keep it |
 | `view_state` | write the state down without the lines' settings, and keep it |

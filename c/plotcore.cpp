@@ -215,6 +215,7 @@ const Field<bool FigureSettings::*> kBools[] = {
     {"lineGestures", &FigureSettings::lineGestures},
     {"pointGestures", &FigureSettings::pointGestures},
     {"viewGestures", &FigureSettings::viewGestures},
+    {"pointClicks", &FigureSettings::pointClicks},
     {"xAxis", &FigureSettings::xAxis},
     {"yAxis", &FigureSettings::yAxis},
     {"colourReversed", &FigureSettings::colourReversed},
@@ -760,6 +761,30 @@ plotcore_status plotcore_get_selection(const plotcore_figure* figure, int32_t li
     });
 }
 
+plotcore_status plotcore_points_in(plotcore_figure* figure, double x0, double y0, double x1,
+                                   double y1, int32_t* lines, int64_t* elements, int64_t capacity,
+                                   int64_t* count)
+{
+    if (figure == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no figure");
+    }
+    return guarded([&] {
+        const std::vector<PointRef> found = figure->figure.pointsIn(x0, y0, x1, y1);
+        if (count != nullptr) {
+            *count = static_cast<int64_t>(found.size());
+        }
+        for (std::size_t i = 0; static_cast<int64_t>(i) < capacity && i < found.size(); ++i) {
+            if (lines != nullptr) {
+                lines[i] = found[i].line;
+            }
+            if (elements != nullptr) {
+                elements[i] = found[i].element;
+            }
+        }
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_set_selection(plotcore_figure* figure, int32_t line,
                                        const int64_t* elements, int64_t count)
 {
@@ -971,6 +996,16 @@ plotcore_status plotcore_set_text(plotcore_figure* figure, const char* name, con
                 return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such frame: ") + value);
             }
         }
+        else if (key == "bandButton") {
+            if (!bandButtonOf(value, settings.bandButton)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such button: ") + value);
+            }
+        }
+        else if (key == "doubleClick") {
+            if (!doubleClickOf(value, settings.doubleClick)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such double click: ") + value);
+            }
+        }
         else if (key == "pointDrawing") {
             if (!pointDrawingOf(value, settings.pointDrawing)) {
                 return fail(PLOTCORE_ERROR_ARGUMENT,
@@ -1102,6 +1137,12 @@ plotcore_status plotcore_get_text(const plotcore_figure* figure, const char* nam
         }
         if (key == "frame") {
             return copyText(frameName(settings.frame), buffer, capacity, length);
+        }
+        if (key == "bandButton") {
+            return copyText(bandButtonName(settings.bandButton), buffer, capacity, length);
+        }
+        if (key == "doubleClick") {
+            return copyText(doubleClickName(settings.doubleClick), buffer, capacity, length);
         }
         if (key == "pointDrawing") {
             return copyText(pointDrawingName(settings.pointDrawing), buffer, capacity, length);

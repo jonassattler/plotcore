@@ -378,6 +378,17 @@ unsafe extern "C" {
         capacity: i64,
         count: *mut i64,
     ) -> plotcore_status;
+    pub fn plotcore_points_in(
+        figure: *mut plotcore_figure,
+        x0: c_double,
+        y0: c_double,
+        x1: c_double,
+        y1: c_double,
+        lines: *mut i32,
+        elements: *mut i64,
+        capacity: i64,
+        count: *mut i64,
+    ) -> plotcore_status;
     pub fn plotcore_set_selection(
         figure: *mut plotcore_figure,
         line: i32,

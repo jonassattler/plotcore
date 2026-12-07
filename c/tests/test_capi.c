@@ -404,6 +404,25 @@ static void contract(void)
     CHECK(plotcore_selection_count(figure, 0) == 3 && plotcore_selection_version(figure) > version);
     CHECK(plotcore_clear_selection(figure) == PLOTCORE_OK &&
           plotcore_selection_count(figure, 0) == 0);
+    /* The points a box holds, copied out by the same two calls; and a click
+     * left to the host, which selects nothing. */
+    int64_t held = 0;
+    CHECK(plotcore_points_in(figure, cx - 30, cy - 30, cx + 30, cy + 30, NULL, NULL, 0, &held) ==
+              PLOTCORE_OK &&
+          held > 0);
+    int32_t heldLines[1] = {-1};
+    int64_t heldElements[1] = {-1};
+    CHECK(plotcore_points_in(figure, cx - 30, cy - 30, cx + 30, cy + 30, heldLines, heldElements, 1,
+                             NULL) == PLOTCORE_OK);
+    CHECK(heldLines[0] == 0 && heldElements[0] >= 0 && plotcore_selection_count(figure, 0) == 0);
+    CHECK(plotcore_set_bool(figure, "pointClicks", 0) == PLOTCORE_OK);
+    CHECK(plotcore_press(figure, cx, cy, PLOTCORE_BUTTON_LEFT, 0) == PLOTCORE_OK);
+    CHECK(plotcore_release(figure, cx, cy, PLOTCORE_BUTTON_LEFT, 0) == PLOTCORE_OK);
+    CHECK(plotcore_selection_count(figure, 0) == 0);
+    CHECK(plotcore_set_bool(figure, "pointClicks", 1) == PLOTCORE_OK);
+    CHECK(plotcore_set_text(figure, "bandButton", "middle") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_text(figure, "doubleClick", "empty") == PLOTCORE_OK);
+    CHECK(plotcore_set_text(figure, "doubleClick", "fit") == PLOTCORE_OK);
     /* The crosshair reads a point's element and its value. */
     CHECK(plotcore_hover(figure, cx, cy) == PLOTCORE_OK);
     scene = plotcore_scene_new(figure);
@@ -961,6 +980,24 @@ static int runScript(const char* path, Out* out)
                         plotcore_release(figure, pointerX, pointerY, PLOTCORE_BUTTON_LEFT, mods);
                 }
             }
+        }
+        else if (strcmp(command, "points_in") == 0) {
+            int64_t count = 0;
+            status = plotcore_points_in(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                        atof(words[4]), NULL, NULL, 0, &count);
+            int32_t* lines = (int32_t*)calloc((size_t)count + 1, sizeof(int32_t));
+            int64_t* elements = (int64_t*)calloc((size_t)count + 1, sizeof(int64_t));
+            if (status == PLOTCORE_OK) {
+                status = plotcore_points_in(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                            atof(words[4]), lines, elements, count, NULL);
+            }
+            long long sum = 0;
+            for (int64_t i = 0; i < count; ++i) {
+                sum += (long long)lines[i] * 1000003LL + (long long)elements[i] * (i % 7 + 1);
+            }
+            put(out, "points_in %lld %lld\n", (long long)count, sum);
+            free(lines);
+            free(elements);
         }
         else if (strcmp(command, "pick") == 0) {
             plotcore_picked picked = {-1, -1, 0, 0};

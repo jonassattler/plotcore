@@ -238,6 +238,33 @@ enum class WheelZoom
 [[nodiscard]] const char* wheelZoomName(WheelZoom zoom);
 [[nodiscard]] bool wheelZoomOf(const std::string& name, WheelZoom& out);
 
+/// What a double click does.
+enum class DoubleClick
+{
+    /// Fits the view, wherever it falls.
+    Fit,
+    /// Fits the view where it falls on no point of a scatter; on one it is the
+    /// host's -- "open this" -- and leaves the view and what its first click
+    /// selected as they are.
+    Empty,
+};
+
+[[nodiscard]] const char* doubleClickName(DoubleClick click);
+[[nodiscard]] bool doubleClickOf(const std::string& name, DoubleClick& out);
+
+/// Which button draws the band that selects points, with Shift.
+enum class BandButton
+{
+    /// Shift and a right drag, the left being the pan's.
+    Right,
+    /// Shift and a left drag, as egui_plot and most applications have it; the
+    /// right button's band zooms, with Shift or without.
+    Left,
+};
+
+[[nodiscard]] const char* bandButtonName(BandButton button);
+[[nodiscard]] bool bandButtonOf(const std::string& name, BandButton& out);
+
 /// What is drawn around the pane.
 enum class FrameKind
 {
@@ -328,6 +355,13 @@ struct FigureSettings
     /// selects what it holds. A host that selects in a way of its own turns it
     /// off and calls setSelection.
     bool pointGestures = true;
+    /// Whether a click selects, of the point gestures: off, a click is the
+    /// host's -- which asks pointAt -- and the band still selects.
+    bool pointClicks = true;
+    /// Which button's band selects.
+    BandButton bandButton = BandButton::Right;
+    /// What a double click does.
+    DoubleClick doubleClick = DoubleClick::Fit;
     /// The colour axis: what a scatter's values are coloured through. A ramp,
     /// the whole of it, low values at its start unless reversed.
     std::string colourMap = "viridis";
@@ -727,6 +761,15 @@ struct ViewZoom
 };
 
 /// A point or a sample under the pointer, named.
+/// A point of a scatter: its line, and its element.
+struct PointRef
+{
+    int line = -1;
+    long long element = -1;
+
+    friend bool operator==(const PointRef&, const PointRef&) = default;
+};
+
 struct Picked
 {
     int line = -1;
@@ -856,6 +899,10 @@ public:
     void setSelection(int line, std::span<const long long> elements);
     /// Nothing selected anywhere.
     void clearSelection();
+    /// The points the box between two pane points holds, drawn as the pane
+    /// draws them now: by line in the order drawn, each line's ascending. What
+    /// a band with Shift would select, for a host whose band is its own.
+    [[nodiscard]] std::vector<PointRef> pointsIn(double px0, double py0, double px1, double py1);
     /// Counts every change of any selection, by a gesture or by a call: what a
     /// host compares to know whether to ask again.
     [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }
@@ -962,6 +1009,10 @@ private:
     /// What the colour axis runs between, on which scale, and whether any drawn
     /// scatter is coloured through it.
     [[nodiscard]] bool colourWindow(double& low, double& high) const;
+    /// What the band between two pane points holds, by scatter: each a set
+    /// of its elements as bits.
+    [[nodiscard]] std::vector<std::pair<int, std::vector<std::uint64_t>>> bandPoints(Point from,
+                                                                                     Point to);
     /// Select what the band between two pane points holds.
     void selectBand(Point from, Point to, bool adding);
     /// Select the point under a click, or toggle it; or clear, on nothing.
@@ -1029,6 +1080,8 @@ private:
     /// selected rather than replacing it.
     bool selecting_ = false;
     bool adding_ = false;
+    /// The button the band was drawn with.
+    Button bandWith_ = Button::Right;
     bool controlClick_ = false;
     std::optional<Point> pointer_;
 };

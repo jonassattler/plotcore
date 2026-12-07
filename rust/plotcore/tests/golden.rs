@@ -448,6 +448,17 @@ fn run(script: &str) -> Vec<String> {
                     figure.release(pointer[0], pointer[1], Button::Left, modifiers(w[3]))
                 })
             }
+            "points_in" => {
+                let held = figure.points_in(number(w[1]), number(w[2]), number(w[3]), number(w[4]));
+                held.map(|held| {
+                    let sum: i64 = held
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &(l, e))| i64::from(l) * 1000003 + e * (i as i64 % 7 + 1))
+                        .sum();
+                    out.push(format!("points_in {} {sum}", held.len()));
+                })
+            }
             "pick" => {
                 match figure.point_at(number(w[1]), number(w[2]), 12.0, false) {
                     Some(p) => {

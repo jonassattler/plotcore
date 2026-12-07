@@ -388,6 +388,21 @@ class Figure:
                 count.value, None))
         return out
 
+    def points_in(self, x0: float, y0: float, x1: float, y1: float) -> np.ndarray:
+        """The points of every scatter in the box between two pane pixels, as
+        drawn now: an (n, 2) array of line and element, by line and each
+        line's ascending. What a band with Shift would select."""
+        count = ctypes.c_int64()
+        box = (float(x0), float(y0), float(x1), float(y1))
+        _check(_lib.plotcore_points_in(self._handle, *box, None, None, 0, ctypes.byref(count)))
+        lines = np.zeros(count.value, dtype=np.int32)
+        elements = np.zeros(count.value, dtype=np.int64)
+        if count.value:
+            _check(_lib.plotcore_points_in(
+                self._handle, *box, lines.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+                elements.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)), count.value, None))
+        return np.column_stack([lines.astype(np.int64), elements])
+
     def set_selection(self, line: int, elements) -> None:
         chosen = np.ascontiguousarray(np.asarray(elements, dtype=np.int64).ravel())
         _check(_lib.plotcore_set_selection(

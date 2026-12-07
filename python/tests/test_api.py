@@ -360,6 +360,15 @@ def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     assert list(figure.line(0).selection) == [1, 2, 3]
     figure.clear_selection()
     assert len(figure.selection(0)) == 0
+    # The points a box holds, which selects nothing; and a click left to the host.
+    held = figure.points_in(px - 40, py - 40, px + 40, py + 40)
+    assert held.shape[1] == 2 and len(held) > 0 and set(held[:, 0]) == {0}
+    assert list(held[:, 1]) == sorted(held[:, 1]) and len(figure.selection(0)) == 0
+    figure.settings["pointClicks"] = False
+    figure.press(px, py)
+    figure.release(px, py)
+    assert len(figure.selection(0)) == 0
+    figure.settings["pointClicks"] = True
     # The crosshair reads the point and says which it is.
     figure.hover(px, py)
     reading = figure.scene().reading

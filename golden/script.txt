@@ -343,3 +343,27 @@ double 300 250 left
 zoom
 set_bool viewGestures 1
 set_text frame full
+
+# --- points a box holds, a band with the left button, clicks the host's -------
+clear
+points cloud 3000 7 one
+points cloud 3000 8 two
+scene
+points_in 250 150 500 350
+points_in 500 350 250 150
+set_text bandButton left
+press 250 150 left shift
+move 500 350 shift
+release 500 350 left shift
+scene
+press 300 200 right shift
+move 450 300 shift
+release 450 300 right shift
+zoom
+reset
+clear_selection
+set_bool pointClicks 0
+click_point 0 5 none
+scene
+set_bool pointClicks 1
+set_text bandButton right

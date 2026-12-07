@@ -207,6 +207,8 @@ _DECLARATIONS = {
     "plotcore_selection_count": (c_int64, [_figure, c_int32]),
     "plotcore_get_selection": (_status, [_figure, c_int32, _longs, c_int64, POINTER(c_int64)]),
     "plotcore_set_selection": (_status, [_figure, c_int32, _longs, c_int64]),
+    "plotcore_points_in": (_status, [_figure, c_double, c_double, c_double, c_double,
+                                     POINTER(c_int32), _longs, c_int64, POINTER(c_int64)]),
     "plotcore_clear_selection": (_status, [_figure]),
     "plotcore_selection_version": (c_uint64, [_figure]),
     "plotcore_set_index_axis": (_status, [_figure, c_double, c_double]),

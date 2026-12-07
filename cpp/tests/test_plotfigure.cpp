@@ -4370,3 +4370,166 @@ TEST_CASE("without view gestures the pointer reads, selects and moves lines, and
     REQUIRE(figure.lineSettings(under).scale != 1.0);
     REQUIRE(still());
 }
+
+TEST_CASE("the points a box holds are what a band with Shift selects, and none is selected",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    addCloud(figure, cloud(3000, 7));
+    addCloud(figure, cloud(3000, 8));
+    const Scene first = figure.scene();
+    const PaneRect a = first.area;
+    const Point from(a.x + a.width * 0.3, a.y + a.height * 0.35);
+    const Point to(a.x + a.width * 0.6, a.y + a.height * 0.7);
+
+    const std::vector<PointRef> held = figure.pointsIn(from.x(), from.y(), to.x(), to.y());
+    REQUIRE(held.size() > 100);
+    REQUIRE(figure.selectionCount(0) + figure.selectionCount(1) == 0);
+    REQUIRE(std::is_sorted(held.begin(), held.end(), [](const PointRef& p, const PointRef& q) {
+        return p.line < q.line || (p.line == q.line && p.element < q.element);
+    }));
+    // The same box the other way round holds the same points.
+    REQUIRE(figure.pointsIn(to.x(), to.y(), from.x(), from.y()) == held);
+
+    const Modifiers shift{true, false, false};
+    figure.press(from.x(), from.y(), Button::Right, shift);
+    figure.move(to.x(), to.y(), shift);
+    figure.release(to.x(), to.y(), Button::Right, shift);
+    std::vector<PointRef> selected;
+    for (const int line : {0, 1}) {
+        for (const long long element : figure.selection(line)) {
+            selected.push_back(PointRef{line, element});
+        }
+    }
+    REQUIRE(selected == held);
+}
+
+TEST_CASE("a band drawn with Shift and the left button selects, and the right one zooms",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(3000, 9);
+    addCloud(figure, c);
+    FigureSettings settings = figure.settings();
+    settings.bandButton = BandButton::Left;
+    figure.setSettings(settings);
+    const PaneRect a = figure.scene().area;
+    const Point from(a.x + a.width * 0.3, a.y + a.height * 0.3);
+    const Point to(a.x + a.width * 0.7, a.y + a.height * 0.7);
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    const Modifiers shiftControl{true, true, false};
+
+    figure.press(from.x(), from.y(), Button::Left, shift);
+    figure.move(to.x(), to.y(), shift);
+    REQUIRE(figure.scene().band.has_value());
+    figure.release(to.x(), to.y(), Button::Left, shift);
+    const long long banded = figure.selectionCount(0);
+    REQUIRE(banded > 100);
+    REQUIRE(figure.zoom().x == 1.0);
+
+    // Shift and a left click, which a band begins as, adds or takes out the
+    // point under it.
+    const std::optional<Point> dot = figure.pixelAt(c.x[11], c.y[11]);
+    REQUIRE(dot.has_value());
+    const bool inside =
+        dot->x() > from.x() && dot->x() < to.x() && dot->y() > from.y() && dot->y() < to.y();
+    figure.press(dot->x(), dot->y(), Button::Left, shift);
+    figure.release(dot->x(), dot->y(), Button::Left, shift);
+    REQUIRE(figure.selectionCount(0) == banded + (inside ? -1 : 1));
+
+    // With Control too, a band adds to what is selected.
+    figure.clearSelection();
+    figure.press(a.x + 2.0, a.y + 2.0, Button::Left, shiftControl);
+    figure.move(a.x + a.width / 2.0, a.y + a.height - 2.0, shiftControl);
+    figure.release(a.x + a.width / 2.0, a.y + a.height - 2.0, Button::Left, shiftControl);
+    const long long left = figure.selectionCount(0);
+    figure.press(a.x + a.width / 2.0, a.y + 2.0, Button::Left, shiftControl);
+    figure.move(a.x + a.width - 2.0, a.y + a.height - 2.0, shiftControl);
+    figure.release(a.x + a.width - 2.0, a.y + a.height - 2.0, Button::Left, shiftControl);
+    REQUIRE(figure.selectionCount(0) > left);
+
+    // The right button's band zooms, Shift or not, and a plain left drag pans.
+    const long long kept = figure.selectionCount(0);
+    figure.press(from.x(), from.y(), Button::Right, shift);
+    figure.move(to.x(), to.y(), shift);
+    figure.release(to.x(), to.y(), Button::Right, shift);
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.selectionCount(0) == kept);
+    const double before = figure.scene().x.low;
+    figure.press(from.x(), from.y(), Button::Left, none);
+    figure.move(to.x(), from.y(), none);
+    figure.release(to.x(), from.y(), Button::Left, none);
+    REQUIRE(figure.scene().x.low < before);
+}
+
+TEST_CASE("with point clicks off a click is the host's and the band still selects",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(3000, 10);
+    addCloud(figure, c);
+    FigureSettings settings = figure.settings();
+    settings.pointClicks = false;
+    figure.setSettings(settings);
+    const PaneRect a = figure.scene().area;
+    const std::optional<Point> dot = figure.pixelAt(c.x[5], c.y[5]);
+    REQUIRE(dot.has_value());
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    figure.press(dot->x(), dot->y(), Button::Left, none);
+    figure.release(dot->x(), dot->y(), Button::Left, none);
+    REQUIRE(figure.selectionCount(0) == 0);
+    REQUIRE(figure.pointAt(dot->x(), dot->y(), 12.0, true).has_value()); // the host's to ask
+    figure.press(a.x + 10.0, a.y + 10.0, Button::Right, shift);
+    figure.move(a.x + a.width - 10.0, a.y + a.height - 10.0, shift);
+    figure.release(a.x + a.width - 10.0, a.y + a.height - 10.0, Button::Right, shift);
+    REQUIRE(figure.selectionCount(0) > 1000);
+}
+
+TEST_CASE("a double click on a point is the host's, and on nothing fits the view",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(400, 12);
+    addCloud(figure, c);
+    FigureSettings settings = figure.settings();
+    settings.doubleClick = DoubleClick::Empty;
+    figure.setSettings(settings);
+    (void)figure.scene();
+    figure.setViewRange(0.3, 0.7, 0.3, 0.7);
+    const PaneRect a = figure.scene().area;
+    long long inside = -1;
+    for (std::size_t i = 0; i < c.x.size() && inside < 0; ++i) {
+        inside = c.x[i] > 0.4 && c.x[i] < 0.6 && c.y[i] > 0.4 && c.y[i] < 0.6
+                     ? static_cast<long long>(i)
+                     : -1;
+    }
+    REQUIRE(inside >= 0);
+    const std::optional<Point> dot = figure.pixelAt(c.x[static_cast<std::size_t>(inside)],
+                                                    c.y[static_cast<std::size_t>(inside)]);
+    const Modifiers none{};
+    figure.press(dot->x(), dot->y(), Button::Left, none);
+    figure.release(dot->x(), dot->y(), Button::Left, none);
+    REQUIRE(figure.selectionCount(0) == 1);
+    figure.doubleClick(dot->x(), dot->y(), Button::Left);
+    REQUIRE(figure.zoom().x > 1.0);         // the view stays
+    REQUIRE(figure.selectionCount(0) == 1); // ...and so does what the first click chose
+
+    // On nothing it fits, and puts back what its first click changed.
+    const std::optional<Picked> empty = [&]() -> std::optional<Picked> {
+        for (double x = a.x + 3.0; x < a.x + a.width; x += 7.0) {
+            if (!figure.pointAt(x, a.y + 3.0, 12.0, true).has_value()) {
+                return Picked{-1, -1, x, a.y + 3.0};
+            }
+        }
+        return std::nullopt;
+    }();
+    REQUIRE(empty.has_value());
+    figure.press(empty->x, empty->y, Button::Left, none);
+    figure.release(empty->x, empty->y, Button::Left, none);
+    REQUIRE(figure.selectionCount(0) == 0);
+    figure.doubleClick(empty->x, empty->y, Button::Left);
+    REQUIRE(figure.zoom().x == 1.0);
+    REQUIRE(figure.selectionCount(0) == 1);
+}

@@ -1081,6 +1081,35 @@ impl Figure {
         Ok(out)
     }
 
+    /// The points of every scatter in the box between two pane pixels, as
+    /// drawn now: (line, element), by line and each line's ascending. What a
+    /// band with Shift would select.
+    pub fn points_in(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<Vec<(i32, i64)>> {
+        let mut count = 0i64;
+        let none = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: asked its length first, then into two buffers that long.
+        check(unsafe {
+            sys::plotcore_points_in(self.raw(), x0, y0, x1, y1, none.0, none.1, 0, &mut count)
+        })?;
+        let n = count.max(0) as usize;
+        let mut lines = vec![0i32; n];
+        let mut elements = vec![0i64; n];
+        check(unsafe {
+            sys::plotcore_points_in(
+                self.raw(),
+                x0,
+                y0,
+                x1,
+                y1,
+                lines.as_mut_ptr(),
+                elements.as_mut_ptr(),
+                n as i64,
+                std::ptr::null_mut(),
+            )
+        })?;
+        Ok(lines.into_iter().zip(elements).collect())
+    }
+
     pub fn set_selection(&mut self, line: i32, elements: &[i64]) -> Result<()> {
         // SAFETY: `elements` is as long as the count, copied in the call.
         check(unsafe {
@@ -1782,6 +1811,16 @@ mod tests {
         assert_eq!(figure.selection(0).unwrap(), vec![4, 5]);
         figure.clear_selection().unwrap();
         assert!(figure.selection(0).unwrap().is_empty());
+        // The points a box holds, which selects nothing.
+        let held = figure.points_in(px - 40.0, py - 40.0, px + 40.0, py + 40.0).unwrap();
+        assert!(!held.is_empty() && held.iter().all(|&(line, _)| line == 0));
+        assert!(held.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        assert!(figure.selection(0).unwrap().is_empty());
+        figure.set_bool("pointClicks", false).unwrap();
+        figure.press(px, py, Button::Left, Modifiers::NONE).unwrap();
+        figure.release(px, py, Button::Left, Modifiers::NONE).unwrap();
+        assert!(figure.selection(0).unwrap().is_empty());
+        figure.set_bool("pointClicks", true).unwrap();
         // As an image, the points are pixels; a host without images gets dots.
         figure.set_text("pointDrawing", "image").unwrap();
         let image = figure.scene().unwrap().lines[0].image.clone().expect("an image");

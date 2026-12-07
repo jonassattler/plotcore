@@ -445,6 +445,14 @@ PLOTCORE_API int64_t plotcore_selection_count(const plotcore_figure* figure, int
 PLOTCORE_API plotcore_status plotcore_get_selection(const plotcore_figure* figure, int32_t line,
                                                     int64_t* elements, int64_t capacity,
                                                     int64_t* count);
+/* The points of every scatter inside the box between pane pixels (x0, y0) and
+ * (x1, y1), as drawn now: up to `capacity` of them copied out, each a line and
+ * an element, by line in the order drawn and each line's ascending, and how
+ * many there are written to `count`. What a band with Shift would select. */
+PLOTCORE_API plotcore_status plotcore_points_in(plotcore_figure* figure, double x0, double y0,
+                                                double x1, double y1, int32_t* lines,
+                                                int64_t* elements, int64_t capacity,
+                                                int64_t* count);
 PLOTCORE_API plotcore_status plotcore_set_selection(plotcore_figure* figure, int32_t line,
                                                     const int64_t* elements, int64_t count);
 PLOTCORE_API plotcore_status plotcore_clear_selection(plotcore_figure* figure);
@@ -482,7 +490,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           paneMessage lineGestures legend bundle dark paper stacked
  *           colours.reversed colours.custom
  *           pointGestures colourReversed colourLog colourBar
- *           viewGestures xAxis yAxis
+ *           viewGestures xAxis yAxis pointClicks
  *   number  gridStepX gridStepY xLogBase yLogBase highlighted colours.from
  *           colours.to
  *           colourLogBase colourLow colourHigh
@@ -491,6 +499,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           drawing ("stroke" "bars" "adaptive")
  *           wheelZoom ("always" "control" "never")
  *           frame ("full" "bare")
+ *           bandButton ("right" "left") doubleClick ("fit" "empty")
  *           colours.mode (a palette, a ramp, "same" or "range")
  *           pointDrawing ("markers" "image" "adaptive")
  *           colourMap (a ramp) colourLabel

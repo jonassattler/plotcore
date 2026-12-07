@@ -1072,6 +1072,38 @@ bool wheelZoomOf(const std::string& name, WheelZoom& out)
     return false;
 }
 
+const char* doubleClickName(DoubleClick click)
+{
+    return click == DoubleClick::Empty ? "empty" : "fit";
+}
+
+bool doubleClickOf(const std::string& name, DoubleClick& out)
+{
+    for (const DoubleClick click : {DoubleClick::Fit, DoubleClick::Empty}) {
+        if (name == doubleClickName(click)) {
+            out = click;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* bandButtonName(BandButton button)
+{
+    return button == BandButton::Left ? "left" : "right";
+}
+
+bool bandButtonOf(const std::string& name, BandButton& out)
+{
+    for (const BandButton button : {BandButton::Right, BandButton::Left}) {
+        if (name == bandButtonName(button)) {
+            out = button;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* frameName(FrameKind frame)
 {
     return frame == FrameKind::Bare ? "bare" : "full";
@@ -1682,17 +1714,15 @@ void Figure::selectClick(double px, double py, bool toggle)
     ++selectionVersion_;
 }
 
-void Figure::selectBand(Point from, Point to, bool adding)
+std::vector<std::pair<int, std::vector<std::uint64_t>>> Figure::bandPoints(Point from, Point to)
 {
     // The band as the zoom takes it: clamped to the pane, in its pixels.
+    std::vector<std::pair<int, std::vector<std::uint64_t>>> held;
     const PaneRect& a = camera_.area;
     const auto paneX = [&](double x) { return std::clamp(x - a.x, 0.0, a.width); };
     const auto paneY = [&](double y) { return std::clamp(y - a.y, 0.0, a.height); };
     const Layout lay = layout();
     const PlotView pane = paneView(lay);
-    if (!adding) {
-        selections_.clear();
-    }
     for (std::size_t k = 0; k < drawn_.size(); ++k) {
         if (drawn_[k].kind != LineKind::Points) {
             continue;
@@ -1717,10 +1747,26 @@ void Figure::selectBand(Point from, Point to, bool adding)
         const auto upY = [&](double y) {
             return yMap.low + (1.0 - y / view.height) * (yMap.high - yMap.low);
         };
+        std::vector<std::uint64_t> bits(static_cast<std::size_t>((tree->size() + 63) / 64), 0);
+        if (pointsInside(*tree, alongX(p.x()), alongX(q.x()), upY(p.y()), upY(q.y()), bits) > 0) {
+            held.emplace_back(index, std::move(bits));
+        }
+    }
+    return held;
+}
+
+void Figure::selectBand(Point from, Point to, bool adding)
+{
+    std::vector<std::pair<int, std::vector<std::uint64_t>>> held = bandPoints(from, to);
+    if (!adding) {
+        selections_.clear();
+    }
+    for (auto& [index, bits] : held) {
         Chosen& chosen = selections_[index];
-        chosen.bits.resize(static_cast<std::size_t>((tree->size() + 63) / 64), 0);
-        (void)pointsInside(*tree, alongX(p.x()), alongX(q.x()), upY(p.y()), upY(q.y()),
-                           chosen.bits);
+        chosen.bits.resize(std::max(chosen.bits.size(), bits.size()), 0);
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            chosen.bits[i] |= bits[i];
+        }
         chosen.count = bitsIn(chosen.bits);
         chosen.stale = true;
         if (chosen.count == 0) {
@@ -1728,6 +1774,22 @@ void Figure::selectBand(Point from, Point to, bool adding)
         }
     }
     ++selectionVersion_;
+}
+
+std::vector<PointRef> Figure::pointsIn(double px0, double py0, double px1, double py1)
+{
+    refresh();
+    camera_.area = layout().area;
+    std::vector<PointRef> found;
+    for (const auto& [index, bits] : bandPoints(Point(px0, py0), Point(px1, py1))) {
+        for (std::size_t word = 0; word < bits.size(); ++word) {
+            for (std::uint64_t left = bits[word]; left != 0; left &= left - 1) {
+                found.push_back(
+                    PointRef{index, static_cast<long long>(word) * 64 + std::countr_zero(left)});
+            }
+        }
+    }
+    return found;
 }
 
 Scene Figure::compose(const SceneRequest& request)
@@ -3184,14 +3246,23 @@ void Figure::press(double px, double py, Button button, Modifiers modifiers)
     // What a double click puts back is what its own first click changed, and
     // nothing older.
     beforeClick_.reset();
+    // With Shift, the band is a selection of what it holds rather than a
+    // window to zoom to -- while there is a scatter to select from -- and is
+    // drawn with the button bandButton names.
+    const Button selectsWith =
+        settings_.bandButton == BandButton::Left ? Button::Left : Button::Right;
+    if (button == selectsWith && modifiers.shift && settings_.pointGestures &&
+        std::any_of(drawn_.begin(), drawn_.end(),
+                    [](const Drawn& line) { return line.kind == LineKind::Points; })) {
+        drag_ = Drag::Band;
+        bandWith_ = button;
+        selecting_ = true;
+        adding_ = modifiers.control;
+        return;
+    }
     if (button == Button::Right) {
-        // With Shift, the band is a selection of what it holds rather than a
-        // window to zoom to -- while there is a scatter to select from.
-        selecting_ = modifiers.shift && settings_.pointGestures &&
-                     std::any_of(drawn_.begin(), drawn_.end(),
-                                 [](const Drawn& line) { return line.kind == LineKind::Points; });
-        adding_ = selecting_ && modifiers.control;
-        drag_ = selecting_ || settings_.viewGestures ? Drag::Band : Drag::None;
+        drag_ = settings_.viewGestures ? Drag::Band : Drag::None;
+        bandWith_ = button;
         return;
     }
     if (settings_.lineGestures &&
@@ -3232,7 +3303,7 @@ void Figure::move(double px, double py, Modifiers)
 void Figure::release(double px, double py, Button button, Modifiers modifiers)
 {
     last_ = Point(px, py);
-    if (drag_ == Drag::Band && button == Button::Right && selecting_) {
+    if (drag_ == Drag::Band && button == bandWith_ && selecting_) {
         drag_ = Drag::None;
         const bool drawn = banding_;
         banding_ = false;
@@ -3241,6 +3312,12 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
             refresh();
             camera_.area = layout().area;
             selectBand(pressed_, last_, adding_);
+        }
+        else if (bandWith_ == Button::Left && settings_.pointClicks) {
+            // A left band begins as Shift and a click, which is what it was:
+            // the point under it added or taken out.
+            refresh();
+            selectClick(px, py, true);
         }
         return;
     }
@@ -3268,7 +3345,8 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
         }
         return;
     }
-    if (drag_ == Drag::Pan && !moved_ && button == Button::Left && settings_.pointGestures) {
+    if (drag_ == Drag::Pan && !moved_ && button == Button::Left && settings_.pointGestures &&
+        settings_.pointClicks) {
         // A click: the point under it, or with Shift that point added or taken
         // out -- and a click on nothing clears what is selected.
         drag_ = Drag::None;
@@ -3281,8 +3359,18 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
     banding_ = false;
 }
 
-void Figure::doubleClick(double, double, Button button)
+void Figure::doubleClick(double px, double py, Button button)
 {
+    // On a point, under DoubleClick::Empty, it is the host's -- "open this" --
+    // and both its clicks stand: the view stays, and so does what the first
+    // selected.
+    if (button == Button::Left && settings_.doubleClick == DoubleClick::Empty &&
+        pointAt(px, py, 12.0, true).has_value()) {
+        drag_ = Drag::None;
+        banding_ = false;
+        beforeClick_.reset();
+        return;
+    }
     // Without view gestures there is no fit to undo the first click for: the
     // double click is two clicks, and the host's.
     if (button == Button::Left && settings_.viewGestures) {
@@ -3366,6 +3454,9 @@ std::string Figure::state(bool withLines) const
         .set("xAxis", Value::of(settings_.xAxis))
         .set("yAxis", Value::of(settings_.yAxis))
         .set("viewGestures", Value::of(settings_.viewGestures))
+        .set("pointClicks", Value::of(settings_.pointClicks))
+        .set("bandButton", Value::of(std::string(bandButtonName(settings_.bandButton))))
+        .set("doubleClick", Value::of(std::string(doubleClickName(settings_.doubleClick))))
         .set("pointDrawing", Value::of(std::string(pointDrawingName(settings_.pointDrawing))))
         .set("pointGestures", Value::of(settings_.pointGestures))
         .set("colourMap", Value::of(settings_.colourMap))
@@ -3424,6 +3515,10 @@ bool Figure::restore(const std::string& text)
     next.xAxis = root.boolOr("xAxis", next.xAxis);
     next.yAxis = root.boolOr("yAxis", next.yAxis);
     next.viewGestures = root.boolOr("viewGestures", next.viewGestures);
+    next.pointClicks = root.boolOr("pointClicks", next.pointClicks);
+    (void)bandButtonOf(root.textOr("bandButton", bandButtonName(next.bandButton)), next.bandButton);
+    (void)doubleClickOf(root.textOr("doubleClick", doubleClickName(next.doubleClick)),
+                        next.doubleClick);
     (void)pointDrawingOf(root.textOr("pointDrawing", pointDrawingName(next.pointDrawing)),
                          next.pointDrawing);
     next.pointGestures = root.boolOr("pointGestures", next.pointGestures);
