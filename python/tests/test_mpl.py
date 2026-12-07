@@ -123,6 +123,16 @@ def test_a_dashed_line_is_its_dashes_and_its_swatch_says_so():
     assert swatch.get_linestyle() == "--"
 
 
+def test_a_reference_is_painted_under_the_lines_and_its_label_with_it():
+    figure = plotcore.Figure()
+    figure.add_line(np.arange(200.0), "data")
+    figure.add_rule("y", 100.0, "nominal")
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    rules = [line for line in ax.get_lines() if line.get_zorder() < 2]
+    assert len(rules) == 1, "one segment, painted before the lines"
+    assert [t.get_text() for t in ax.texts] == ["nominal"]
+
+
 def test_an_axis_of_its_own_is_a_twin_with_that_window():
     figure = plotcore.Figure()
     figure.add_line(np.arange(1000.0), "common")

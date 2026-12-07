@@ -1361,6 +1361,231 @@ plotcore_status plotcore_clear_line_colour(plotcore_figure* figure, int32_t line
     });
 }
 
+namespace {
+
+plotcore_status added(plotcore_figure* figure, const Reference& reference, int32_t* id)
+{
+    return guarded([&] {
+        const int made = figure->figure.addReference(reference);
+        if (id != nullptr) {
+            *id = made;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+// A reference's settings changed by `change`, which says whether the value
+// was one it can take.
+template<typename Change>
+plotcore_status changeReference(plotcore_figure* figure, int32_t id, Change&& change)
+{
+    PLOTCORE_NEED(figure)
+    std::optional<Reference> reference = figure->figure.reference(id);
+    if (!reference) {
+        return fail(PLOTCORE_ERROR_RANGE, "no reference " + std::to_string(id));
+    }
+    const plotcore_status status = change(*reference);
+    if (status != PLOTCORE_OK) {
+        return status;
+    }
+    return guarded([&] {
+        figure->figure.setReference(id, *reference);
+        return PLOTCORE_OK;
+    });
+}
+
+bool alignOf(std::string_view name, TextItem::Align& out)
+{
+    if (name == "start") {
+        out = TextItem::Align::Start;
+    }
+    else if (name == "middle") {
+        out = TextItem::Align::Middle;
+    }
+    else if (name == "end") {
+        out = TextItem::Align::End;
+    }
+    else {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+plotcore_status plotcore_add_rule(plotcore_figure* figure, int32_t axis, double value,
+                                  const char* label, int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    if (axis != 0 && axis != 1) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a rule is on axis 0, x, or 1, y");
+    }
+    Reference reference;
+    reference.kind = axis == 0 ? Reference::Kind::XRule : Reference::Kind::YRule;
+    reference.x0 = reference.y0 = value;
+    reference.label = label != nullptr ? label : "";
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_add_slope(plotcore_figure* figure, double x0, double y0, double slope,
+                                   const char* label, int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    Reference reference;
+    reference.kind = Reference::Kind::Slope;
+    reference.x0 = x0;
+    reference.y0 = y0;
+    reference.slope = slope;
+    reference.label = label != nullptr ? label : "";
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_add_box(plotcore_figure* figure, double x0, double x1, double y0,
+                                 double y1, const char* label, int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    Reference reference;
+    reference.kind = Reference::Kind::Box;
+    reference.x0 = x0;
+    reference.x1 = x1;
+    reference.y0 = y0;
+    reference.y1 = y1;
+    reference.label = label != nullptr ? label : "";
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_add_text(plotcore_figure* figure, double x, double y, const char* text,
+                                  int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    if (text == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
+    }
+    Reference reference;
+    reference.kind = Reference::Kind::Text;
+    reference.x0 = x;
+    reference.y0 = y;
+    reference.label = text;
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_set_reference_bool(plotcore_figure* figure, int32_t id, const char* name,
+                                            int32_t value)
+{
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "inFit") {
+            reference.inFit = value != 0;
+        }
+        else if (key == "over") {
+            reference.over = value != 0;
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_reference_number(plotcore_figure* figure, int32_t id, const char* name,
+                                              double value)
+{
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "x0") {
+            reference.x0 = value;
+        }
+        else if (key == "y0") {
+            reference.y0 = value;
+        }
+        else if (key == "x1") {
+            reference.x1 = value;
+        }
+        else if (key == "y1") {
+            reference.y1 = value;
+        }
+        else if (key == "slope") {
+            reference.slope = value;
+        }
+        else if (key == "width") {
+            if (!(value >= 0.0) || !std::isfinite(value)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, "a width is 0 or more");
+            }
+            reference.width = value;
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_reference_text(plotcore_figure* figure, int32_t id, const char* name,
+                                            const char* value)
+{
+    if (value == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
+    }
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "label") {
+            reference.label = value;
+        }
+        else if (key == "dash") {
+            if (!dashOf(value, reference.dash)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such dash: ") + value);
+            }
+        }
+        else if (key == "across" || key == "down") {
+            if (!alignOf(value, key == "across" ? reference.across : reference.down)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such alignment: ") + value);
+            }
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_reference_colour(plotcore_figure* figure, int32_t id, const char* name,
+                                              plotcore_rgba value)
+{
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "colour") {
+            reference.colour =
+                value.alpha < 0.0 ? std::nullopt : std::optional<Rgba>(colourOf(value));
+        }
+        else if (key == "fill") {
+            reference.fill = colourOf(value);
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_remove_reference(plotcore_figure* figure, int32_t id)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] {
+        return figure->figure.removeReference(id)
+                   ? PLOTCORE_OK
+                   : fail(PLOTCORE_ERROR_RANGE, "no reference " + std::to_string(id));
+    });
+}
+
+plotcore_status plotcore_clear_references(plotcore_figure* figure)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] {
+        figure->figure.clearReferences();
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_get_line_bool(const plotcore_figure* figure, int32_t line,
                                        const char* name, int32_t* value)
 {

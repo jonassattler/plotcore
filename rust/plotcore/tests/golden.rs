@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use plotcore::{Button, Figure, Layer, LineKind, Mark, MarkKind, Modifiers, Rgba, Scene};
+use plotcore::{Axis, Button, Figure, Layer, LineKind, Mark, MarkKind, Modifiers, Rgba, Scene};
 
 fn golden() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden")
@@ -125,7 +125,7 @@ fn colour(c: &Rgba) -> String {
 /// The segments of each layer as a count and sums, and every other mark on a
 /// line of its own, in the order it is painted -- test_capi's marks().
 fn marks(out: &mut Vec<String>, what: &str, marks: &[Mark]) {
-    for layer in [Layer::Grid, Layer::Frame, Layer::Overlay] {
+    for layer in [Layer::Grid, Layer::Frame, Layer::Overlay, Layer::Data] {
         let segments: Vec<&Mark> =
             marks.iter().filter(|m| m.kind == MarkKind::Segment && m.layer == layer).collect();
         if segments.is_empty() {
@@ -198,6 +198,7 @@ fn layer_number(layer: Layer) -> i32 {
         Layer::Grid => 0,
         Layer::Frame => 1,
         Layer::Overlay => 2,
+        Layer::Data => 3,
     }
 }
 
@@ -484,6 +485,27 @@ fn run(script: &str) -> Vec<String> {
                 let flags: Vec<bool> = (0..count).map(|i| i >= first && i < last).collect();
                 figure.set_line_dashed(index(w[1]), (count > 0).then_some(&flags[..]))
             }
+            "rule" => {
+                let axis = if w[1] == "0" { Axis::X } else { Axis::Y };
+                figure.add_rule(axis, number(w[2]), rest(line, 3)).map(drop)
+            }
+            "slope" => {
+                figure.add_slope(number(w[1]), number(w[2]), number(w[3]), rest(line, 4)).map(drop)
+            }
+            "box" => {
+                let (x, y) = ([number(w[1]), number(w[2])], [number(w[3]), number(w[4])]);
+                figure.add_box(x, y, rest(line, 5)).map(drop)
+            }
+            "text" => figure.add_text(number(w[1]), number(w[2]), rest(line, 3)).map(drop),
+            "reference_bool" => figure.set_reference_bool(index(w[1]), w[2], w[3] != "0"),
+            "reference_number" => figure.set_reference_number(index(w[1]), w[2], number(w[3])),
+            "reference_text" => figure.set_reference_text(index(w[1]), w[2], rest(line, 3)),
+            "reference_colour" => {
+                let c = Rgba::new(number(w[3]), number(w[4]), number(w[5]), number(w[6]));
+                figure.set_reference_colour(index(w[1]), w[2], Some(c))
+            }
+            "remove_reference" => figure.remove_reference(index(w[1])),
+            "clear_references" => figure.clear_references(),
             "budget" => figure.set_budget_bytes(w[1].parse().unwrap()),
             "set_bool" => figure.set_bool(w[1], w[2] != "0"),
             "style" => figure.set_style(w[1], number(w[2])),

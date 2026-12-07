@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <vector>
@@ -5084,4 +5085,268 @@ TEST_CASE("a dense line on an index axis of its own is drawn in bars on its own 
     REQUIRE(scene.x.low == Approx(5.0));
     REQUIRE(scene.x.high == Approx(5.0 + 199999 * 0.001));
     REQUIRE_FALSE(scene.lines.front().bars.empty());
+}
+
+namespace {
+
+/// The marks of the data layer, under the lines or over them, of one kind.
+std::vector<Mark> dataMarks(const Scene& scene, Mark::Kind kind, bool underLines)
+{
+    std::vector<Mark> out;
+    for (const Mark& mark : underLines ? scene.under : scene.over) {
+        if (mark.layer == Mark::Layer::Data && mark.kind == kind) {
+            out.push_back(mark);
+        }
+    }
+    return out;
+}
+
+/// How far a set of segments reaches across the pane, and down it.
+struct Reach
+{
+    double left = 1e300;
+    double right = -1e300;
+    double top = 1e300;
+    double bottom = -1e300;
+};
+
+Reach reachOf(const std::vector<Mark>& segments)
+{
+    Reach out;
+    for (const Mark& mark : segments) {
+        for (const Point& at : {mark.from, mark.to}) {
+            out.left = std::min(out.left, at.x());
+            out.right = std::max(out.right, at.x());
+            out.top = std::min(out.top, at.y());
+            out.bottom = std::max(out.bottom, at.y());
+        }
+    }
+    return out;
+}
+
+Reference ruleAt(Reference::Kind kind, double value)
+{
+    Reference reference;
+    reference.kind = kind;
+    reference.x0 = value;
+    reference.y0 = value;
+    return reference;
+}
+
+} // namespace
+
+TEST_CASE("a rule runs across the whole pane at any zoom, and is no line", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    Reference upper = ruleAt(Reference::Kind::YRule, 0.5);
+    upper.label = "upper";
+    figure.addReference(upper);
+
+    const Scene whole = figure.scene();
+    const PaneRect& a = whole.area;
+    const std::vector<Mark> segments = dataMarks(whole, Mark::Kind::Segment, true);
+    REQUIRE(segments.size() == 1);
+    CHECK(segments.front().clipped);
+    const Reach reach = reachOf(segments);
+    CHECK(reach.left <= a.x);
+    CHECK(reach.right >= a.x + a.width);
+    CHECK(reach.top == Approx(reach.bottom));
+    CHECK(reach.top == Approx(figure.pixelAt(0.0, 0.5)->y()));
+    // No legend row, nothing the pointer finds, nothing the crosshair reads.
+    CHECK(whole.legend.size() == 1);
+    CHECK_FALSE(figure.pointAt(a.x + 2.0, reach.top).has_value());
+
+    SECTION("a zoom anywhere leaves it across the pane")
+    {
+        figure.setViewRange(0.9, 0.95, 0.4, 0.6);
+        const Scene zoomed = figure.scene();
+        const Reach there = reachOf(dataMarks(zoomed, Mark::Kind::Segment, true));
+        CHECK(there.left <= zoomed.area.x);
+        CHECK(there.right >= zoomed.area.x + zoomed.area.width);
+    }
+
+    SECTION("its label stands at its right end, above it and inside the pane")
+    {
+        const std::vector<Mark> texts = dataMarks(whole, Mark::Kind::Text, true);
+        REQUIRE(texts.size() == 1);
+        CHECK(texts.front().text.text == "upper");
+        CHECK(texts.front().text.at.x() < a.x + a.width);
+        CHECK(texts.front().text.at.x() > a.x + a.width / 2.0);
+        CHECK(texts.front().text.at.y() < reach.top);
+        CHECK(texts.front().text.across == TextItem::Align::End);
+    }
+
+    SECTION("a rule out of the window is not drawn, nor its label")
+    {
+        figure.setViewRange(0.0, 1.0, 0.6, 0.9);
+        const Scene away = figure.scene();
+        CHECK(dataMarks(away, Mark::Kind::Segment, true).empty());
+        CHECK(dataMarks(away, Mark::Kind::Text, true).empty());
+    }
+}
+
+TEST_CASE("a dashed rule is cut by plotcore, in the pane's pixels", "[figure][reference][dash]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference nominal = ruleAt(Reference::Kind::XRule, 0.5);
+    nominal.dash = Dash::Dashed;
+    figure.addReference(nominal);
+    const Scene scene = figure.scene();
+    const std::vector<Mark> dashes = dataMarks(scene, Mark::Kind::Segment, true);
+    // The pane is about 440 pixels tall, a dash and a gap ten of them.
+    CHECK(dashes.size() > 30);
+    for (const Mark& dash : dashes) {
+        CHECK(dash.from.x() == Approx(dash.to.x()));
+        CHECK(std::abs(dash.to.y() - dash.from.y()) <= FigureStyle{}.dashLength + 1e-9);
+    }
+}
+
+TEST_CASE("a rule on a logarithmic axis lands where the axis puts its value, and one it has "
+          "no place for is not drawn",
+          "[figure][reference][log]")
+{
+    Figure figure = figureOf({ramp(100, 1.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    settings.yLog = true;
+    figure.setSettings(settings);
+    figure.setViewRange(1.0, 100.0, 1.0, 100.0);
+    figure.addReference(ruleAt(Reference::Kind::XRule, 10.0));
+    const int below = figure.addReference(ruleAt(Reference::Kind::YRule, -1.0));
+    const Scene scene = figure.scene();
+    const std::vector<Mark> segments = dataMarks(scene, Mark::Kind::Segment, true);
+    REQUIRE(segments.size() == 1);
+    CHECK(segments.front().from.x() == Approx(scene.area.x + scene.area.width / 2.0).margin(1e-6));
+    REQUIRE(figure.reference(below).has_value());
+}
+
+TEST_CASE("y = x is straight on two logarithmic axes and a curve on one", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 1.0, 1.0)});
+    Reference parity;
+    parity.kind = Reference::Kind::Slope;
+    parity.x0 = 1.0;
+    parity.y0 = 1.0;
+    parity.slope = 1.0;
+    figure.addReference(parity);
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    settings.yLog = true;
+    figure.setSettings(settings);
+    figure.setViewRange(1.0, 100.0, 1.0, 100.0);
+    const Scene both = figure.scene();
+    const std::vector<Mark> straight = dataMarks(both, Mark::Kind::Segment, true);
+    REQUIRE(straight.size() == 1);
+    // Through every point of y = x the axes place.
+    const Point from = straight.front().from;
+    const Point to = straight.front().to;
+    for (const double on : {2.0, 10.0, 50.0}) {
+        const Point at = *figure.pixelAt(on, on);
+        CHECK((at.y() - from.y()) * (to.x() - from.x()) ==
+              Approx((to.y() - from.y()) * (at.x() - from.x())));
+    }
+
+    settings.yLog = false;
+    figure.setSettings(settings);
+    figure.setViewRange(1.0, 100.0, 0.0, 100.0);
+    const std::vector<Mark> curve = dataMarks(figure.scene(), Mark::Kind::Segment, true);
+    CHECK(curve.size() > 100);
+}
+
+TEST_CASE("a box open on one side has no edge there, and a fill inside the pane",
+          "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference bounds;
+    bounds.kind = Reference::Kind::Box;
+    bounds.x0 = -std::numeric_limits<double>::infinity();
+    bounds.x1 = 0.5;
+    bounds.y0 = 0.25;
+    bounds.y1 = 0.75;
+    bounds.fill = Rgba::of(0.5, 0.5, 0.5, 0.2);
+    bounds.label = "bounds";
+    figure.addReference(bounds);
+    const Scene scene = figure.scene();
+    CHECK(dataMarks(scene, Mark::Kind::Segment, true).size() == 3);
+    const std::vector<Mark> fills = dataMarks(scene, Mark::Kind::Box, true);
+    REQUIRE(fills.size() == 1);
+    CHECK(fills.front().from.x() < scene.area.x);
+    CHECK(fills.front().to.x() == Approx(figure.pixelAt(0.5, 0.5)->x()));
+    const std::vector<Mark> texts = dataMarks(scene, Mark::Kind::Text, true);
+    REQUIRE(texts.size() == 1);
+    CHECK(texts.front().text.at.x() > scene.area.x);
+    CHECK(texts.front().text.at.y() > fills.front().from.y());
+}
+
+TEST_CASE("a reference in the fit is taken in, and one over the lines is painted before the "
+          "pane's edge",
+          "[figure][reference][fit]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference upper = ruleAt(Reference::Kind::YRule, 5.0);
+    const int id = figure.addReference(upper);
+    CHECK(figure.scene().y.high < 5.0);
+    upper.inFit = true;
+    upper.over = true;
+    REQUIRE(figure.setReference(id, upper));
+    figure.resetView();
+    const Scene scene = figure.scene();
+    CHECK(scene.y.high >= 5.0);
+    REQUIRE_FALSE(scene.over.empty());
+    CHECK(scene.over.front().layer == Mark::Layer::Data);
+    CHECK(dataMarks(scene, Mark::Kind::Segment, true).empty());
+}
+
+TEST_CASE("text in the data's units moves with the data", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference note;
+    note.kind = Reference::Kind::Text;
+    note.x0 = 0.25;
+    note.y0 = 0.5;
+    note.label = "x1";
+    note.across = TextItem::Align::Middle;
+    figure.addReference(note);
+    const Point first = dataMarks(figure.scene(), Mark::Kind::Text, true).front().text.at;
+    CHECK(first.x() == Approx(figure.pixelAt(0.25, 0.5)->x()));
+    figure.setViewRange(0.2, 0.3, 0.4, 0.6);
+    const std::vector<Mark> moved = dataMarks(figure.scene(), Mark::Kind::Text, true);
+    REQUIRE(moved.size() == 1);
+    CHECK(moved.front().text.at.x() == Approx(figure.pixelAt(0.25, 0.5)->x()));
+    CHECK(moved.front().text.across == TextItem::Align::Middle);
+}
+
+TEST_CASE("a flipped figure turns a rule with its axis", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    figure.addReference(ruleAt(Reference::Kind::XRule, 0.5));
+    FigureSettings settings = figure.settings();
+    settings.flipped = true;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    const Reach reach = reachOf(dataMarks(scene, Mark::Kind::Segment, true));
+    CHECK(reach.top == Approx(reach.bottom));
+    CHECK(reach.left <= scene.area.x);
+    CHECK(reach.right >= scene.area.x + scene.area.width);
+}
+
+TEST_CASE("removing a reference leaves every other its number", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    const int a = figure.addReference(ruleAt(Reference::Kind::XRule, 0.25));
+    const int b = figure.addReference(ruleAt(Reference::Kind::XRule, 0.5));
+    const int c = figure.addReference(ruleAt(Reference::Kind::XRule, 0.75));
+    REQUIRE(figure.removeReference(b));
+    CHECK_FALSE(figure.removeReference(b));
+    CHECK(figure.referenceIds() == std::vector<int>{a, c});
+    CHECK(figure.reference(c)->x0 == 0.75);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Segment, true).size() == 2);
+    // A view's state is the view, and a reference is data the host holds.
+    CHECK(figure.state().find("0.75") == std::string::npos);
+    figure.clearReferences();
+    CHECK(figure.referenceIds().empty());
+    CHECK(figure.addReference(Reference{}) > c);
 }

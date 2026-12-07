@@ -316,8 +316,7 @@ def _overlay(figure: Figure, scene: Scene, ax) -> None:
     def at(x: float, y: float) -> Tuple[float, float]:
         return (x - area.x) / area.width, 1.0 - (y - area.y) / area.height
 
-    for z, mark in enumerate(m for m in scene.over if m.layer == Layer.OVERLAY):
-        order = 20 + z * 1e-3
+    def paint(mark, order: float) -> None:
         if mark.kind == MarkKind.SEGMENT:
             (ax0, ay0), (ax1, ay1) = at(mark.x0, mark.y0), at(mark.x1, mark.y1)
             ax.plot([ax0, ax1], [ay0, ay1], transform=ax.transAxes, color=mark.stroke[:3],
@@ -348,6 +347,16 @@ def _overlay(figure: Figure, scene: Scene, ax) -> None:
                     ha=_ACROSS[mark.across], va=_DOWN[mark.down],
                     fontsize=style[_ROLES[mark.role]] * points, clip_on=mark.clipped,
                     zorder=order)
+
+    # What the host drew in the data's units, under the lines (matplotlib's
+    # are at 2) or over them and under the legend (at 5); then the overlay over
+    # everything.
+    for z, mark in enumerate(m for m in scene.under if m.layer == Layer.DATA):
+        paint(mark, 1.5 + z * 1e-6)
+    for z, mark in enumerate(m for m in scene.over if m.layer == Layer.DATA):
+        paint(mark, 4 + z * 1e-6)
+    for z, mark in enumerate(m for m in scene.over if m.layer == Layer.OVERLAY):
+        paint(mark, 20 + z * 1e-3)
 
 
 def _pixels_of(ax) -> Tuple[int, int]:

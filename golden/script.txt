@@ -492,3 +492,42 @@ scene
 set_bool xLog 0
 line_time 1 ramp 50 1000 1
 scene
+
+# --- references in the data's units --------------------------------------------
+# Rules across the pane at any zoom, a slope, a box open on one side, text; and
+# none of them a line: no legend row, no reading.
+clear
+line ramp 101 0 0.01 data
+line_index 0 0 0.01
+rule 1 0.5 upper
+rule 0 0.25
+reference_text 1 dash dashed
+slope 0 0 1 parity
+box -inf 0.75 0.2 0.8 bounds
+reference_colour 3 fill 0.5 0.5 0.5 0.25
+reference_text 3 dash dotted
+text 0.5 0.1 a note
+reference_text 4 across middle
+scene
+view 0.4 0.6 0.4 0.6
+scene
+reset
+reference_bool 0 over 1
+reference_number 0 width 2
+reference_colour 0 colour 0.9 0.3 0.1 1
+rule 1 3 far
+reference_bool 5 inFit 1
+scene
+set_bool flipped 1
+scene
+set_bool flipped 0
+set_bool xLog 1
+set_bool yLog 1
+reset
+scene
+set_bool xLog 0
+set_bool yLog 0
+remove_reference 2
+scene
+clear_references
+scene

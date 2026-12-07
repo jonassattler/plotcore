@@ -30,7 +30,7 @@ from ctypes import (
 )
 from pathlib import Path
 
-ABI_VERSION = 3
+ABI_VERSION = 4
 
 
 class Rgba(Structure):
@@ -217,6 +217,22 @@ _DECLARATIONS = {
     "plotcore_set_line_time": (_status, [_figure, c_int32, _doubles, c_int64]),
     "plotcore_set_line_dashed": (_status, [_figure, c_int32, _bytes, c_int64]),
     "plotcore_set_line_index_axis": (_status, [_figure, c_int32, c_double, c_double]),
+    "plotcore_add_rule": (_status, [_figure, c_int32, c_double, c_char_p, POINTER(c_int32)]),
+    "plotcore_add_slope": (
+        _status,
+        [_figure, c_double, c_double, c_double, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_box": (
+        _status,
+        [_figure, c_double, c_double, c_double, c_double, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_text": (_status, [_figure, c_double, c_double, c_char_p, POINTER(c_int32)]),
+    "plotcore_set_reference_bool": (_status, [_figure, c_int32, c_char_p, c_int32]),
+    "plotcore_set_reference_number": (_status, [_figure, c_int32, c_char_p, c_double]),
+    "plotcore_set_reference_text": (_status, [_figure, c_int32, c_char_p, c_char_p]),
+    "plotcore_set_reference_colour": (_status, [_figure, c_int32, c_char_p, Rgba]),
+    "plotcore_remove_reference": (_status, [_figure, c_int32]),
+    "plotcore_clear_references": (_status, [_figure]),
     "plotcore_set_appetite": (_status, [_figure, c_int]),
     "plotcore_set_budget_bytes": (_status, [_figure, c_int64]),
     "plotcore_budget_bytes": (c_int64, [_figure]),

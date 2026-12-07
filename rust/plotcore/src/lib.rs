@@ -426,6 +426,16 @@ pub enum Layer {
     Frame,
     /// The crosshair and its reading, the band, and why the pane cannot draw.
     Overlay,
+    /// What the host drew in the data's units: references and labels at
+    /// points. A host whose axes are its own paints it with the overlay.
+    Data,
+}
+
+/// The axis a rule runs across the pane at a value of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
 }
 
 /// One thing to paint, in pane pixels with y down, which a host translates
@@ -608,6 +618,7 @@ unsafe fn marks(
         let layer = match m.layer {
             sys::PLOTCORE_LAYER_GRID => Layer::Grid,
             sys::PLOTCORE_LAYER_OVERLAY => Layer::Overlay,
+            sys::PLOTCORE_LAYER_DATA => Layer::Data,
             _ => Layer::Frame,
         };
         let mut mark = Mark {
@@ -1225,6 +1236,104 @@ impl Figure {
         check(unsafe { sys::plotcore_set_line_index_axis(self.raw(), line, start, step) })
     }
 
+    // --- references, in the data's units ------------------------------------
+
+    /// A rule across the pane at `value` on `axis`, at any zoom, on a
+    /// logarithmic axis as on a linear one, with `label` beside it at the
+    /// pane's edge. Like every reference it is no line -- no legend row, no
+    /// picking, no reading, no part of a view's state -- and it keeps the
+    /// number returned until it is removed.
+    pub fn add_rule(&mut self, axis: Axis, value: f64, label: &str) -> Result<i32> {
+        let label = c_string(label)?;
+        let axis = match axis {
+            Axis::X => 0,
+            Axis::Y => 1,
+        };
+        let mut id = 0;
+        // SAFETY: the label is read for this call only.
+        check(unsafe { sys::plotcore_add_rule(self.raw(), axis, value, label.as_ptr(), &mut id) })?;
+        Ok(id)
+    }
+
+    /// y = y0 + slope (x - x0) across the pane: y = x is the parity plot's.
+    pub fn add_slope(&mut self, x0: f64, y0: f64, slope: f64, label: &str) -> Result<i32> {
+        let label = c_string(label)?;
+        let mut id = 0;
+        // SAFETY: the label is read for this call only.
+        check(unsafe {
+            sys::plotcore_add_slope(self.raw(), x0, y0, slope, label.as_ptr(), &mut id)
+        })?;
+        Ok(id)
+    }
+
+    /// A box from x0 to x1 and y0 to y1. A corner at an infinity leaves it
+    /// open on that side, its edge there undrawn.
+    pub fn add_box(&mut self, x: [f64; 2], y: [f64; 2], label: &str) -> Result<i32> {
+        let label = c_string(label)?;
+        let mut id = 0;
+        // SAFETY: the label is read for this call only.
+        check(unsafe {
+            sys::plotcore_add_box(self.raw(), x[0], x[1], y[0], y[1], label.as_ptr(), &mut id)
+        })?;
+        Ok(id)
+    }
+
+    /// Text at (x, y) in the data's units, moving with the data.
+    pub fn add_text(&mut self, x: f64, y: f64, text: &str) -> Result<i32> {
+        let text = c_string(text)?;
+        let mut id = 0;
+        // SAFETY: the text is read for this call only.
+        check(unsafe { sys::plotcore_add_text(self.raw(), x, y, text.as_ptr(), &mut id) })?;
+        Ok(id)
+    }
+
+    /// A reference's settings by name: `inFit` and `over`.
+    pub fn set_reference_bool(&mut self, id: i32, name: &str, value: bool) -> Result<()> {
+        let name = c_string(name)?;
+        // SAFETY: plain arguments.
+        check(unsafe {
+            sys::plotcore_set_reference_bool(self.raw(), id, name.as_ptr(), i32::from(value))
+        })
+    }
+
+    /// `x0`, `y0`, `x1`, `y1`, `slope`, and `width` (0 for the style's).
+    pub fn set_reference_number(&mut self, id: i32, name: &str, value: f64) -> Result<()> {
+        let name = c_string(name)?;
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_reference_number(self.raw(), id, name.as_ptr(), value) })
+    }
+
+    /// `label`, `dash` (solid, dashed, dotted), and `across` and `down`
+    /// (start, middle, end: how a text stands on its place).
+    pub fn set_reference_text(&mut self, id: i32, name: &str, value: &str) -> Result<()> {
+        let (name, value) = (c_string(name)?, c_string(value)?);
+        // SAFETY: plain arguments.
+        check(unsafe {
+            sys::plotcore_set_reference_text(self.raw(), id, name.as_ptr(), value.as_ptr())
+        })
+    }
+
+    /// `colour`, None for the faint ink; `fill`, a box's inside.
+    pub fn set_reference_colour(&mut self, id: i32, name: &str, value: Option<Rgba>) -> Result<()> {
+        let name = c_string(name)?;
+        let value = value.map_or(
+            sys::plotcore_rgba { red: 0.0, green: 0.0, blue: 0.0, alpha: -1.0 },
+            Into::into,
+        );
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_reference_colour(self.raw(), id, name.as_ptr(), value) })
+    }
+
+    pub fn remove_reference(&mut self, id: i32) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_remove_reference(self.raw(), id) })
+    }
+
+    pub fn clear_references(&mut self) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_clear_references(self.raw()) })
+    }
+
     /// Draw a line dashed where `flags` is true, one an element and as many
     /// as the line has -- or none, to draw it whole again. A segment is
     /// dashed when both its ends are flagged, in the line's `dash`.
@@ -1826,6 +1935,27 @@ mod tests {
         figure.set_line_dashed(0, None).unwrap();
         assert!(!figure.line_has_dashes(0));
         assert!(figure.set_line_dashed(0, Some(&flags[..50])).is_err());
+    }
+
+    #[test]
+    fn a_reference_is_drawn_in_the_data_s_units_and_is_no_line() {
+        let mut figure = figure_of(&[ramp(101, 0.0, 0.01)]);
+        let upper = figure.add_rule(Axis::Y, 0.5, "upper").unwrap();
+        let bounds = figure.add_box([f64::NEG_INFINITY, 50.0], [0.25, 0.75], "").unwrap();
+        assert_eq!((upper, bounds), (0, 1));
+        figure.set_reference_text(upper, "dash", "dashed").unwrap();
+        assert!(figure.set_reference_text(upper, "dash", "wavy").is_err());
+        figure.set_reference_colour(upper, "colour", None).unwrap();
+        let data = |scene: &Scene| scene.under.iter().filter(|m| m.layer == Layer::Data).count();
+        let scene = figure.scene().unwrap();
+        assert!(data(&scene) > 30);
+        assert!(scene.legend.len() <= 1);
+        figure.set_reference_bool(upper, "over", true).unwrap();
+        assert_eq!(figure.scene().unwrap().over[0].layer, Layer::Data);
+        figure.remove_reference(upper).unwrap();
+        assert!(figure.remove_reference(upper).is_err());
+        figure.clear_references().unwrap();
+        assert_eq!(data(&figure.scene().unwrap()), 0);
     }
 
     #[test]

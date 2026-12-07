@@ -18,6 +18,7 @@ add_library(plotcore_core
   src/Plot.cpp
   src/Projection.cpp
   src/Pyramid.cpp
+  src/References.cpp
   src/RunLadder.cpp
   src/Scatter.cpp
   src/Ticks.cpp

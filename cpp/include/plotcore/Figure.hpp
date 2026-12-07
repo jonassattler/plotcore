@@ -534,6 +534,9 @@ struct Mark
         /// What answers the reader: the crosshair and its reading, the band,
         /// and why the pane cannot draw.
         Overlay,
+        /// What the host drew in the data's units: references and labels at
+        /// points. A host whose axes are its own paints it with the overlay.
+        Data,
     };
 
     Kind kind = Kind::Segment;
@@ -561,6 +564,68 @@ struct Mark
     /// The edge in dashes rather than whole.
     bool dashed = false;
     TextItem text;
+};
+
+/// Something drawn in the data's units that is not data: a rule across the
+/// pane, a rule at a slope, a box, or a line of text.
+///
+/// The bounds and nominal values a reader checks a cloud against were drawn as
+/// lines of two samples, from the first point to the last, and that cost five
+/// things: they ended where the data ended, so a pan showed their ends; they
+/// had a row in the legend; the pointer picked them and the crosshair read
+/// them; they took markers with the data; and a host had to know the data's
+/// extent to draw a rule across the pane. A reference is none of that. It is
+/// drawn across the pane at any zoom, on a logarithmic axis as on a linear
+/// one, and it is no line: no legend row, no picking, no reading. It is not
+/// written into a view's state either, because it is data the host holds.
+///
+/// It is drawn on the common axes, as a line on no axis of its own is.
+struct Reference
+{
+    enum class Kind
+    {
+        /// Across the pane at x = `x0`.
+        XRule,
+        /// Across the pane at y = `y0`.
+        YRule,
+        /// y = y0 + slope (x - x0), across the pane: y = x is the parity
+        /// plot's. Straight on two linear axes, and on two logarithmic ones
+        /// through the origin; a curve, sampled across the pane, otherwise.
+        Slope,
+        /// From (x0, y0) to (x1, y1). A corner at an infinity leaves the box
+        /// open on that side -- a bound only one side has -- and its edge
+        /// there undrawn; so does one at or below zero on a logarithmic axis.
+        Box,
+        /// `label`, written at (x0, y0) and aligned by `across` and `down`.
+        Text,
+    };
+
+    Kind kind = Kind::YRule;
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double x1 = 0.0;
+    double y1 = 0.0;
+    double slope = 1.0;
+    /// The rule, the box's edge, the text; FigureStyle's faint ink when none.
+    std::optional<Rgba> colour;
+    /// The inside of a box. Clear by default.
+    Rgba fill = Rgba::of(0.0, 0.0, 0.0, 0.0);
+    /// Cut by plotcore, as a line's is.
+    Dash dash = Dash::Solid;
+    /// 0: FigureStyle::ruleWidth.
+    double width = 0.0;
+    /// Written at the pane's edge beside a rule ("upper", "nominal"), inside a
+    /// box's top left corner, or as the text itself.
+    std::string label;
+    /// How a Text is aligned on its place: by default it starts there and
+    /// stands on it.
+    TextItem::Align across = TextItem::Align::Start;
+    TextItem::Align down = TextItem::Align::End;
+    /// Whether a fit takes it in, as it takes in a line: a bound a reader is
+    /// meant to see whether the cloud reaches.
+    bool inFit = false;
+    /// Drawn over the lines rather than under them, after the grid.
+    bool over = false;
 };
 
 /// A picture of part of the pane, in its device pixels.
@@ -969,6 +1034,17 @@ public:
     /// draws them now: by line in the order drawn, each line's ascending. What
     /// a band with Shift would select, for a host whose band is its own.
     [[nodiscard]] std::vector<PointRef> pointsIn(double px0, double py0, double px1, double py1);
+
+    /// A reference, and the number it keeps until it is removed: a number
+    /// rather than a place, so removing one leaves every other's alone.
+    int addReference(const Reference& reference);
+    /// Whether `id` named one.
+    bool setReference(int id, const Reference& reference);
+    [[nodiscard]] std::optional<Reference> reference(int id) const;
+    bool removeReference(int id);
+    void clearReferences();
+    /// Every reference's number, in the order they are drawn.
+    [[nodiscard]] std::vector<int> referenceIds() const;
     /// Counts every change of any selection, by a gesture or by a call: what a
     /// host compares to know whether to ask again.
     [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }
@@ -1111,6 +1187,9 @@ private:
         LineExtent values;
     };
     std::vector<Drawn> drawn_;
+    /// The references by number, in the order they were added.
+    std::vector<std::pair<int, Reference>> references_;
+    int nextReference_ = 0;
     Camera camera_;
     FigureSettings settings_;
     std::vector<LineSettings> lines_;

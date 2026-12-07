@@ -5,6 +5,7 @@
 #include "plotcore/Figure.hpp"
 
 #include "Json.hpp"
+#include "References.hpp"
 #include "plotcore/Format.hpp"
 #include "plotcore/Parallel.hpp"
 #include "plotcore/Projection.hpp"
@@ -635,8 +636,16 @@ void Figure::refresh()
             yPositive = extent.positiveMinimum;
         }
     }
-    // What the host asks a fit to take in, folded in as a line's extent is.
-    for (const double x : {settings_.fitXLow, settings_.fitXHigh}) {
+    // What the host asks a fit to take in, folded in as a line's extent is:
+    // the values it names, and the references it marks for one.
+    std::vector<double> fitXs{settings_.fitXLow, settings_.fitXHigh};
+    std::vector<double> fitYs{settings_.fitYLow, settings_.fitYHigh};
+    for (const auto& [id, reference] : references_) {
+        if (reference.inFit) {
+            referenceExtent(reference, fitXs, fitYs);
+        }
+    }
+    for (const double x : fitXs) {
         if (std::isfinite(x) && (!settings_.xLog || x > 0.0)) {
             xMin = std::min(xMin, x);
             xMax = std::max(xMax, x);
@@ -645,7 +654,7 @@ void Figure::refresh()
             }
         }
     }
-    for (const double y : {settings_.fitYLow, settings_.fitYHigh}) {
+    for (const double y : fitYs) {
         if (std::isfinite(y) && (!settings_.yLog || y > 0.0)) {
             yMin = std::min(yMin, y);
             yMax = std::max(yMax, y);
@@ -1833,6 +1842,60 @@ void Figure::selectBand(Point from, Point to, bool adding)
     ++selectionVersion_;
 }
 
+int Figure::addReference(const Reference& reference)
+{
+    const int id = nextReference_++;
+    references_.emplace_back(id, reference);
+    return id;
+}
+
+bool Figure::setReference(int id, const Reference& reference)
+{
+    for (auto& [held, kept] : references_) {
+        if (held == id) {
+            kept = reference;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<Reference> Figure::reference(int id) const
+{
+    for (const auto& [held, kept] : references_) {
+        if (held == id) {
+            return kept;
+        }
+    }
+    return std::nullopt;
+}
+
+bool Figure::removeReference(int id)
+{
+    const auto found = std::find_if(references_.begin(), references_.end(),
+                                    [id](const auto& held) { return held.first == id; });
+    if (found == references_.end()) {
+        return false;
+    }
+    references_.erase(found);
+    return true;
+}
+
+void Figure::clearReferences()
+{
+    references_.clear();
+}
+
+std::vector<int> Figure::referenceIds() const
+{
+    std::vector<int> ids;
+    ids.reserve(references_.size());
+    for (const auto& [id, reference] : references_) {
+        ids.push_back(id);
+    }
+    return ids;
+}
+
 std::vector<PointRef> Figure::pointsIn(double px0, double py0, double px1, double py1)
 {
     refresh();
@@ -2233,6 +2296,25 @@ Scene Figure::compose(const SceneRequest& request)
         if (found.at >= 0.0 && found.at <= 1.0) {
             scene.under.push_back(rule(found.at, false, found.major));
         }
+    }
+
+    // --- the references ---------------------------------------------------------
+    // Under the lines after the grid, or over them before the pane's edge, as
+    // each asks: a bound is something the data is read against, and the frame
+    // is what both stop at.
+    if (!references_.empty()) {
+        ReferenceFrame frame;
+        frame.area = a;
+        frame.x = {cx.viewLow(), cx.viewHigh(), cx.logarithmic, cx.base};
+        frame.y = {cy.viewLow(), cy.viewHigh(), cy.logarithmic, cy.base};
+        frame.flipped = settings_.flipped;
+        frame.ink = chrome.faint;
+        frame.ruleWidth = s.ruleWidth;
+        frame.dashLength = s.dashLength;
+        frame.dashGap = s.dashGap;
+        frame.dotGap = s.dotGap;
+        frame.gap = s.gapXS;
+        composeReferences(references_, frame, scene.under, scene.over);
     }
 
     // --- the frame ------------------------------------------------------------------

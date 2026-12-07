@@ -26,7 +26,7 @@ def figure_of(*lines, width=800, height=500):
 
 
 def test_the_library_is_the_one_this_package_speaks_to():
-    assert plotcore.abi_version() == 3
+    assert plotcore.abi_version() == 4
     assert plotcore.version() == "0.3.0"
     assert plotcore.palette_names() == ["okabe-ito", "tol bright", "tol muted", "spectrum", "safe"]
     assert plotcore.ramp_names()[1] == "viridis"
@@ -414,3 +414,35 @@ def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     figure.hover(px, py)
     reading = figure.scene().reading
     assert reading.valid and reading.element == drawn.marker_elements[17]
+
+
+def test_a_reference_is_drawn_in_the_data_s_units_and_is_no_line():
+    figure = plotcore.Figure()
+    figure.add_line(np.linspace(0.0, 1.0, 101), "data")
+    figure.set_size(800, 500)
+    upper = figure.add_rule("y", 0.5, "upper", dash="dashed", inFit=True)
+    bounds = figure.add_box(-math.inf, 50.0, 0.25, 0.75, fill=(0.5, 0.5, 0.5, 0.25))
+    assert isinstance(upper, plotcore.Reference) and (upper.id, bounds.id) == (0, 1)
+    scene = figure.scene()
+    data = [m for m in scene.under if m.layer == plotcore.Layer.DATA]
+    assert sum(m.kind == plotcore.MarkKind.SEGMENT for m in data) > 30
+    assert [m.text for m in data if m.kind == plotcore.MarkKind.TEXT] == ["upper"]
+    assert len(scene.legend) == 1
+    # Set by name, as a line's settings are; a colour of None is the faint ink.
+    upper["over"] = True
+    upper["colour"] = (0.9, 0.3, 0.1)
+    upper["colour"] = None
+    with pytest.raises(plotcore.Error):
+        upper["dash"] = "wavy"
+    over = figure.scene().over
+    assert over[0].layer == plotcore.Layer.DATA
+    figure.add_slope(0.0, 0.0, 0.01, "parity")
+    figure.add_text(50.0, 0.1, "a note", across="middle")
+    upper.remove()
+    with pytest.raises(plotcore.Error):
+        upper.remove()
+    texts = [m.text for m in figure.scene().under if m.kind == plotcore.MarkKind.TEXT
+             and m.layer == plotcore.Layer.DATA]
+    assert texts == ["parity", "a note"]
+    figure.clear_references()
+    assert not [m for m in figure.scene().under if m.layer == plotcore.Layer.DATA]

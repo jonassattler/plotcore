@@ -145,6 +145,40 @@ static void contract(void)
     CHECK(plotcore_line_has_time(figure, 0) == 0);
     CHECK(plotcore_set_line_time(figure, 0, NULL, 0) == PLOTCORE_OK);
 
+    /* References are numbered from 0, keep their numbers, and are drawn on the
+     * data layer. */
+    {
+        int32_t rule = -1;
+        int32_t box = -1;
+        CHECK(plotcore_add_rule(figure, 2, 1.0, NULL, &rule) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_rule(figure, 1, 50.0, "nominal", &rule) == PLOTCORE_OK);
+        CHECK(plotcore_add_box(figure, -INFINITY, 500.0, 10.0, 90.0, NULL, &box) == PLOTCORE_OK);
+        CHECK(rule == 0 && box == 1);
+        CHECK(plotcore_set_reference_text(figure, rule, "dash", "dashed") == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_text(figure, rule, "dash", "wavy") == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_reference_text(figure, rule, "across", "middle") == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, rule, "width", -1.0) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_reference_bool(figure, rule, "inFit", 1) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_bool(figure, rule, "nothing", 1) == PLOTCORE_ERROR_ARGUMENT);
+        const plotcore_rgba none = {0, 0, 0, -1};
+        CHECK(plotcore_set_reference_colour(figure, rule, "colour", none) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_bool(figure, 9, "over", 1) == PLOTCORE_ERROR_RANGE);
+        plotcore_scene* drawn = plotcore_scene_new(figure);
+        int64_t data = 0;
+        plotcore_mark mark;
+        for (int64_t i = 0; i < plotcore_scene_under_count(drawn); ++i) {
+            plotcore_scene_under(drawn, i, &mark);
+            data += mark.layer == PLOTCORE_LAYER_DATA;
+        }
+        CHECK(data > 10);
+        plotcore_scene_free(drawn);
+        CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_OK);
+        CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_ERROR_RANGE);
+        CHECK(plotcore_clear_references(figure) == PLOTCORE_OK);
+        CHECK(plotcore_remove_reference(figure, box) == PLOTCORE_ERROR_RANGE);
+    }
+
     /* A line that does not exist is a range, a setting that does not exist an
      * argument, and a call out of order a state. */
     CHECK(plotcore_set_line_bool(figure, 7, "visible", 1) == PLOTCORE_ERROR_RANGE);
@@ -560,7 +594,7 @@ typedef plotcore_status (*MarkAt)(const plotcore_scene*, int64_t, plotcore_mark*
  * line of its own, in the order it is painted. */
 static void marks(Out* out, const char* what, plotcore_scene* scene, int64_t count, MarkAt at)
 {
-    for (int layer = PLOTCORE_LAYER_GRID; layer <= PLOTCORE_LAYER_OVERLAY; ++layer) {
+    for (int layer = PLOTCORE_LAYER_GRID; layer <= PLOTCORE_LAYER_DATA; ++layer) {
         long long segments = 0;
         double x = 0;
         double y = 0;
@@ -1068,6 +1102,42 @@ static int runScript(const char* path, Out* out)
             status =
                 plotcore_set_line_dashed(figure, atoi(words[1]), count > 0 ? flags : NULL, count);
             free(flags);
+        }
+        else if (strcmp(command, "rule") == 0) {
+            /* rule AXIS VALUE [LABEL]; references are numbered from 0 as added. */
+            status = plotcore_add_rule(figure, atoi(words[1]), atof(words[2]), rest(line, 3), NULL);
+        }
+        else if (strcmp(command, "slope") == 0) {
+            status = plotcore_add_slope(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                        rest(line, 4), NULL);
+        }
+        else if (strcmp(command, "box") == 0) {
+            status = plotcore_add_box(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                      atof(words[4]), rest(line, 5), NULL);
+        }
+        else if (strcmp(command, "text") == 0) {
+            status = plotcore_add_text(figure, atof(words[1]), atof(words[2]), rest(line, 3), NULL);
+        }
+        else if (strcmp(command, "reference_bool") == 0) {
+            status = plotcore_set_reference_bool(figure, atoi(words[1]), words[2], atoi(words[3]));
+        }
+        else if (strcmp(command, "reference_number") == 0) {
+            status =
+                plotcore_set_reference_number(figure, atoi(words[1]), words[2], atof(words[3]));
+        }
+        else if (strcmp(command, "reference_text") == 0) {
+            status = plotcore_set_reference_text(figure, atoi(words[1]), words[2], rest(line, 3));
+        }
+        else if (strcmp(command, "reference_colour") == 0) {
+            const plotcore_rgba c = {atof(words[3]), atof(words[4]), atof(words[5]),
+                                     atof(words[6])};
+            status = plotcore_set_reference_colour(figure, atoi(words[1]), words[2], c);
+        }
+        else if (strcmp(command, "remove_reference") == 0) {
+            status = plotcore_remove_reference(figure, atoi(words[1]));
+        }
+        else if (strcmp(command, "clear_references") == 0) {
+            status = plotcore_clear_references(figure);
         }
         else if (strcmp(command, "time") == 0 || strcmp(command, "line_time") == 0) {
             const int own = strcmp(command, "line_time") == 0;

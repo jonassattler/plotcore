@@ -54,7 +54,7 @@ extern "C" {
 
 /* Bumped whenever a declaration below changes meaning or layout. A binding
  * compares it with plotcore_abi_version() before it calls anything else. */
-#define PLOTCORE_ABI_VERSION 3
+#define PLOTCORE_ABI_VERSION 4
 
 typedef enum plotcore_status
 {
@@ -122,7 +122,10 @@ typedef enum plotcore_mark_layer
     /* The axes, their numbers and names, the title and the legend. */
     PLOTCORE_LAYER_FRAME = 1,
     /* The crosshair and its reading, the band, and why the pane cannot draw. */
-    PLOTCORE_LAYER_OVERLAY = 2
+    PLOTCORE_LAYER_OVERLAY = 2,
+    /* What the host drew in the data's units: references and labels at
+     * points. A host whose axes are its own paints it with the overlay. */
+    PLOTCORE_LAYER_DATA = 3
 } plotcore_mark_layer;
 
 /* Which forms of a line a scene carries, or-ed together. */
@@ -608,6 +611,43 @@ PLOTCORE_API plotcore_status plotcore_set_style(plotcore_figure* figure, const c
 PLOTCORE_API plotcore_status plotcore_set_text_measure(plotcore_figure* figure,
                                                        plotcore_text_width width,
                                                        plotcore_text_height height, void* context);
+
+/* --- references, in the data's units -------------------------------------------------------- */
+
+/* Something drawn in the data's units that is no line: no legend row, no
+ * picking, no reading, and no part of a view's state, because it is data the
+ * host holds. Each writes to `id` the number it keeps until it is removed.
+ *
+ * A rule runs across the pane at `value` on axis 0 (x) or 1 (y), at any zoom.
+ * A slope is y = y0 + slope (x - x0) across the pane. A box spans x0 to x1 and
+ * y0 to y1, and a corner at an infinity leaves it open on that side, its edge
+ * there undrawn. A text is written at (x, y). `label`, or null, is written
+ * beside a rule at the pane's edge, inside a box's top left corner, or is the
+ * text. They are drawn under the lines, after the grid, in faint ink. */
+PLOTCORE_API plotcore_status plotcore_add_rule(plotcore_figure* figure, int32_t axis, double value,
+                                               const char* label, int32_t* id);
+PLOTCORE_API plotcore_status plotcore_add_slope(plotcore_figure* figure, double x0, double y0,
+                                                double slope, const char* label, int32_t* id);
+PLOTCORE_API plotcore_status plotcore_add_box(plotcore_figure* figure, double x0, double x1,
+                                              double y0, double y1, const char* label, int32_t* id);
+PLOTCORE_API plotcore_status plotcore_add_text(plotcore_figure* figure, double x, double y,
+                                               const char* text, int32_t* id);
+/* A reference's settings by name. Bools: "inFit" (a fit takes it in) and
+ * "over" (drawn over the lines). Numbers: "x0", "y0", "x1", "y1", "slope" and
+ * "width" (0 for the style's). Texts: "label", "dash" (solid, dashed, dotted),
+ * and "across" and "down" (start, middle, end: how a text stands on its
+ * place). Colours: "colour", which a negative alpha gives back to the faint
+ * ink, and "fill", a box's inside. */
+PLOTCORE_API plotcore_status plotcore_set_reference_bool(plotcore_figure* figure, int32_t id,
+                                                         const char* name, int32_t value);
+PLOTCORE_API plotcore_status plotcore_set_reference_number(plotcore_figure* figure, int32_t id,
+                                                           const char* name, double value);
+PLOTCORE_API plotcore_status plotcore_set_reference_text(plotcore_figure* figure, int32_t id,
+                                                         const char* name, const char* value);
+PLOTCORE_API plotcore_status plotcore_set_reference_colour(plotcore_figure* figure, int32_t id,
+                                                           const char* name, plotcore_rgba value);
+PLOTCORE_API plotcore_status plotcore_remove_reference(plotcore_figure* figure, int32_t id);
+PLOTCORE_API plotcore_status plotcore_clear_references(plotcore_figure* figure);
 
 /* --- the pane and the gestures, in pane pixels with y down -------------------------------- */
 

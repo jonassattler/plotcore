@@ -17,7 +17,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 import plotcore
-from plotcore import Button, Figure, Layer, LineKind, MarkKind, Modifiers
+from plotcore import Button, Figure, Layer, LineKind, MarkKind, Modifiers, Reference
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden"
 
@@ -93,7 +93,7 @@ def _colour(colour) -> str:
 def _marks(out: List[str], what: str, marks) -> None:
     """The segments of each layer as a count and sums, and every other mark on
     a line of its own, in the order it is painted -- test_capi's marks()."""
-    for layer in (Layer.GRID, Layer.FRAME, Layer.OVERLAY):
+    for layer in (Layer.GRID, Layer.FRAME, Layer.OVERLAY, Layer.DATA):
         segments = [m for m in marks if m.kind == MarkKind.SEGMENT and m.layer == layer]
         if not segments:
             continue
@@ -284,6 +284,26 @@ def run(script: Path) -> List[str]:
             figure.set_line_dashed(int(w[1]), flags if count > 0 else None)
         elif command == "line_time":
             figure.set_line_time(int(w[1]), generate(w[2:])[0])
+        elif command == "rule":
+            figure.add_rule(int(w[1]), float(w[2]), _rest(line, 3))
+        elif command == "slope":
+            figure.add_slope(float(w[1]), float(w[2]), float(w[3]), _rest(line, 4))
+        elif command == "box":
+            figure.add_box(float(w[1]), float(w[2]), float(w[3]), float(w[4]), _rest(line, 5))
+        elif command == "text":
+            figure.add_text(float(w[1]), float(w[2]), _rest(line, 3))
+        elif command == "reference_bool":
+            Reference(figure, int(w[1]))[w[2]] = w[3] != "0"
+        elif command == "reference_number":
+            Reference(figure, int(w[1]))[w[2]] = float(w[3])
+        elif command == "reference_text":
+            Reference(figure, int(w[1]))[w[2]] = _rest(line, 3)
+        elif command == "reference_colour":
+            Reference(figure, int(w[1]))[w[2]] = tuple(float(v) for v in w[3:7])
+        elif command == "remove_reference":
+            Reference(figure, int(w[1])).remove()
+        elif command == "clear_references":
+            figure.clear_references()
         elif command == "budget":
             figure.budget_bytes = int(w[1])
         elif command == "set_bool":

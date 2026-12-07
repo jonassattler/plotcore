@@ -56,6 +56,9 @@ class Layer(enum.IntEnum):
     FRAME = 1
     #: The crosshair and its reading, the band, and why the pane cannot draw.
     OVERLAY = 2
+    #: What the host drew in the data's units: references and labels at
+    #: points. A host whose axes are its own paints it with the overlay.
+    DATA = 3
 
 
 class LineKind(enum.IntEnum):

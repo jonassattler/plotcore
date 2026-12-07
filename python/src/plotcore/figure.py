@@ -178,6 +178,49 @@ class _Named:
         raise KeyError(name)
 
 
+class Reference:
+    """Something drawn in the data's units that is no line -- a rule, a slope,
+    a box, a text -- as Figure.add_rule and the rest return it: no legend row,
+    no picking, no reading, and no part of a view's state.
+
+    Its settings are set by name, `rule["dash"] = "dashed"`: bools "inFit"
+    and "over"; numbers "x0", "y0", "x1", "y1", "slope" and "width"; texts
+    "label", "dash", "across" and "down"; colours "colour" (None for the
+    faint ink) and "fill"."""
+
+    def __init__(self, figure: "Figure", number: int):
+        self._figure = figure
+        self.id = number
+
+    def __setitem__(self, name: str, value) -> None:
+        handle = self._figure._handle
+        key = _encode(name)
+        if isinstance(value, bool):
+            _check(_lib.plotcore_set_reference_bool(handle, self.id, key, int(value)))
+        elif isinstance(value, (int, float)):
+            _check(_lib.plotcore_set_reference_number(handle, self.id, key, float(value)))
+        elif isinstance(value, str):
+            _check(_lib.plotcore_set_reference_text(handle, self.id, key, _encode(value)))
+        elif value is None or _is_colour(value):
+            colour = _native.Rgba(0.0, 0.0, 0.0, -1.0) if value is None else _rgba(value)
+            _check(_lib.plotcore_set_reference_colour(handle, self.id, key, colour))
+        else:
+            raise TypeError(f"{name}: a reference's setting is a bool, a number, a string "
+                            "or a colour")
+
+    def set(self, **settings) -> "Reference":
+        """Several settings at once; returns the reference."""
+        for name, value in settings.items():
+            self[name] = value
+        return self
+
+    def remove(self) -> None:
+        _check(_lib.plotcore_remove_reference(self._figure._handle, self.id))
+
+    def __repr__(self) -> str:
+        return f"Reference({self.id})"
+
+
 class _Style:
     """The frame's measurements by name, as `figure.style["tickPixels"] = 12`."""
 
@@ -522,6 +565,44 @@ class Figure:
         array = np.ascontiguousarray(np.asarray(flags, dtype=bool).ravel(), dtype=np.uint8)
         _check(_lib.plotcore_set_line_dashed(
             self._handle, line, array.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), array.size))
+
+    # --- references, in the data's units ---------------------------------------
+
+    def _added(self, call, settings) -> Reference:
+        number = ctypes.c_int32()
+        _check(call(ctypes.byref(number)))
+        return Reference(self, number.value).set(**settings)
+
+    def add_rule(self, axis, value: float, label: str = "", **settings) -> Reference:
+        """A rule across the pane at `value` on axis "x" or "y", at any zoom,
+        on a logarithmic axis as on a linear one; `label` stands beside it at
+        the pane's edge. Settings by name, as Reference takes them."""
+        index = {"x": 0, "y": 1}.get(axis, axis)
+        return self._added(lambda out: _lib.plotcore_add_rule(
+            self._handle, int(index), float(value), _encode(label), out), settings)
+
+    def add_slope(self, x0: float, y0: float, slope: float = 1.0, label: str = "",
+                  **settings) -> Reference:
+        """y = y0 + slope (x - x0) across the pane: y = x is the parity plot's."""
+        return self._added(lambda out: _lib.plotcore_add_slope(
+            self._handle, float(x0), float(y0), float(slope), _encode(label), out), settings)
+
+    def add_box(self, x0: float, x1: float, y0: float, y1: float, label: str = "",
+                **settings) -> Reference:
+        """A box from x0 to x1 and y0 to y1; a corner at an infinity leaves it
+        open on that side, its edge there undrawn."""
+        return self._added(lambda out: _lib.plotcore_add_box(
+            self._handle, float(x0), float(x1), float(y0), float(y1), _encode(label), out),
+            settings)
+
+    def add_text(self, x: float, y: float, text: str, **settings) -> Reference:
+        """Text at (x, y) in the data's units, moving with the data; "across"
+        and "down" say how it stands on its place."""
+        return self._added(lambda out: _lib.plotcore_add_text(
+            self._handle, float(x), float(y), _encode(text), out), settings)
+
+    def clear_references(self) -> None:
+        _check(_lib.plotcore_clear_references(self._handle))
 
     # --- holding --------------------------------------------------------------
 

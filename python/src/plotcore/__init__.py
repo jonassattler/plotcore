@@ -24,7 +24,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from . import _native
-from .figure import Button, Error, Figure, Line, Modifiers
+from .figure import Button, Error, Figure, Line, Modifiers, Reference
 from .scene import (
     FORM_ALL,
     FORM_BARS,
@@ -70,6 +70,7 @@ __all__ = [
     "Modifiers",
     "Reading",
     "Rect",
+    "Reference",
     "Scene",
     "TextRole",
     "abi_version",
