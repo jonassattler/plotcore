@@ -404,7 +404,43 @@ pub struct DrawnLine {
     pub marker_elements: Vec<i64>,
     pub marker_values: Vec<[f64; 2]>,
     pub image: Option<Image>,
+    /// What each of its markers is, beside `marker_radius`: see MarkerShape.
+    pub marker_shape: MarkerShape,
+    pub marker_filled: bool,
+    pub marker_edge: f64,
 }
+
+/// What a point, or a line's sample, is drawn as, centred on it, `r` its
+/// radius and `e` its edge. A circle is a disc of r; a square has its sides
+/// along the axes and half side `r * MARKER_SQUARE` (the circle's area); a
+/// diamond is that square turned 45 degrees; a plus is two bars e wide along
+/// the axes reaching r from the centre, and a cross the same turned, reaching
+/// (+-r, +-r). A circle, square or diamond not filled is a band e wide inside
+/// its outline; a cross and a plus are their bars either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkerShape {
+    #[default]
+    Circle,
+    Square,
+    Diamond,
+    Cross,
+    Plus,
+}
+
+impl MarkerShape {
+    fn of(value: i32) -> Self {
+        match value {
+            sys::PLOTCORE_MARKER_SQUARE => MarkerShape::Square,
+            sys::PLOTCORE_MARKER_DIAMOND => MarkerShape::Diamond,
+            sys::PLOTCORE_MARKER_CROSS => MarkerShape::Cross,
+            sys::PLOTCORE_MARKER_PLUS => MarkerShape::Plus,
+            _ => MarkerShape::Circle,
+        }
+    }
+}
+
+/// Half a square marker's side for a circle of radius one: sqrt(pi) / 2.
+pub const MARKER_SQUARE: f64 = sys::PLOTCORE_MARKER_SQUARE_SIDE;
 
 /// What a mark is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -414,6 +450,10 @@ pub enum MarkKind {
     Box,
     Circle,
     Text,
+    /// A marker `shape` about (x0, y0), `radius` its radius and `width` its
+    /// edge, in `fill` where it is an area and in `stroke` where it is a band
+    /// or bars: a scatter's legend swatch.
+    Marker,
 }
 
 /// What a mark is part of, for a host that paints only some of the picture.
@@ -475,6 +515,7 @@ pub struct Mark {
     pub base: String,
     pub exponent: String,
     pub fill_to: Rgba,
+    pub shape: MarkerShape,
 }
 
 /// What a scene is asked for: see `Figure::scene_for`.
@@ -524,8 +565,10 @@ pub struct LegendEntry {
     pub name: String,
     pub swatch: [f64; 4],
     pub text_at: [f64; 2],
-    /// A scatter's swatch is a dot.
+    /// A scatter's swatch is a dot, of its marker's shape.
     pub kind: LineKind,
+    pub marker: MarkerShape,
+    pub marker_filled: bool,
 }
 
 /// The sample under the pointer.
@@ -613,6 +656,7 @@ unsafe fn marks(
             sys::PLOTCORE_MARK_BOX => MarkKind::Box,
             sys::PLOTCORE_MARK_CIRCLE => MarkKind::Circle,
             sys::PLOTCORE_MARK_TEXT => MarkKind::Text,
+            sys::PLOTCORE_MARK_MARKER => MarkKind::Marker,
             _ => MarkKind::Segment,
         };
         let layer = match m.layer {
@@ -635,6 +679,7 @@ unsafe fn marks(
             width: m.width,
             radius: m.radius,
             fill_to: m.fill_to.into(),
+            shape: MarkerShape::of(m.shape),
             ..Mark::default()
         };
         if kind == MarkKind::Text {
@@ -720,6 +765,9 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
                 colour: info.colour.into(),
                 width: info.width,
                 marker_radius: info.marker_radius,
+                marker_shape: MarkerShape::of(info.marker_shape),
+                marker_filled: info.marker_filled != 0,
+                marker_edge: info.marker_edge,
                 y_low: info.y_low,
                 y_high: info.y_high,
                 y_log: info.y_log != 0,
@@ -769,6 +817,8 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
                 swatch: [e.x0, e.y0, e.x1, e.y1],
                 text_at: [e.text_x, e.text_y],
                 kind: LineKind::of(e.kind),
+                marker: MarkerShape::of(e.marker_shape),
+                marker_filled: e.marker_filled != 0,
             });
         }
         if !out.legend.is_empty() {
@@ -1986,6 +2036,28 @@ mod tests {
         assert!(figure.remove_reference(upper).is_err());
         figure.clear_references().unwrap();
         assert_eq!(data(&figure.scene().unwrap()), 0);
+    }
+
+    #[test]
+    fn a_scatter_s_marker_is_its_shape_and_its_swatch_is_that_marker() {
+        let x: Vec<f64> = (0..300).map(|i| f64::from(i % 20)).collect();
+        let y: Vec<f64> = (0..300).map(|i| f64::from(i / 20)).collect();
+        let mut figure = Figure::new();
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.add_points(&x, &y, "pending").unwrap();
+        figure.set_text("pointDrawing", "markers").unwrap();
+        figure.set_bool("legend", true).unwrap();
+        figure.set_line_text(0, "marker", "plus").unwrap();
+        figure.set_line_number(0, "markerSize", 9.0).unwrap();
+        assert!(figure.set_line_text(0, "marker", "star").is_err());
+        let scene = figure.scene().unwrap();
+        let line = &scene.lines[0];
+        assert_eq!(line.marker_shape, MarkerShape::Plus);
+        assert!((line.marker_radius - 4.5).abs() < 1e-12 && line.marker_edge > 0.0);
+        assert_eq!(scene.legend[0].marker, MarkerShape::Plus);
+        let swatch = scene.over.iter().find(|m| m.kind == MarkKind::Marker).unwrap();
+        assert_eq!(swatch.shape, MarkerShape::Plus);
+        assert!(swatch.fill.alpha == 0.0 && swatch.stroke.alpha > 0.0);
     }
 
     #[test]

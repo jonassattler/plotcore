@@ -71,6 +71,9 @@ class LineInfo(Structure):
         ("image_width", c_int64),
         ("image_height", c_int64),
         ("image_rect", Rect),
+        ("marker_shape", c_int32),
+        ("marker_filled", c_int32),
+        ("marker_edge", c_double),
     ]
 
 
@@ -98,6 +101,7 @@ class Mark(Structure):
         ("base", c_char_p),
         ("exponent", c_char_p),
         ("fill_to", Rgba),
+        ("shape", c_int32),
     ]
 
 
@@ -129,6 +133,8 @@ class LegendEntry(Structure):
         ("text_y", c_double),
         ("name", c_char_p),
         ("kind", c_int32),
+        ("marker_shape", c_int32),
+        ("marker_filled", c_int32),
     ]
 
 

@@ -92,6 +92,10 @@ Rgba colourOf(const plotcore_rgba& colour)
     return Rgba::of(colour.red, colour.green, colour.blue, colour.alpha);
 }
 
+static_assert(static_cast<int>(MarkerShape::Plus) == PLOTCORE_MARKER_PLUS &&
+              static_cast<int>(Mark::Kind::Marker) == PLOTCORE_MARK_MARKER);
+static_assert(kMarkerSquare == PLOTCORE_MARKER_SQUARE_SIDE);
+
 plotcore_mark markOf(const Mark& mark)
 {
     plotcore_mark out{};
@@ -108,6 +112,7 @@ plotcore_mark markOf(const Mark& mark)
     out.width = mark.width;
     out.radius = mark.radius;
     out.fill_to = rgbaOf(mark.fillTo);
+    out.shape = static_cast<int32_t>(mark.shape);
     if (mark.kind == Mark::Kind::Text) {
         const TextItem& text = mark.text;
         out.role = static_cast<int32_t>(text.role);
@@ -241,15 +246,20 @@ const Field<std::string FigureSettings::*> kTexts[] = {
 
 // One line's settings, by the names a saved view writes for each line.
 const Field<bool LineSettings::*> kLineBools[] = {
-    {"visible", &LineSettings::visible},     {"ownAxis", &LineSettings::ownAxis},
-    {"axisFixed", &LineSettings::axisFixed}, {"pickable", &LineSettings::pickable},
-    {"legend", &LineSettings::legend},       {"emphasised", &LineSettings::emphasised},
+    {"visible", &LineSettings::visible},
+    {"ownAxis", &LineSettings::ownAxis},
+    {"axisFixed", &LineSettings::axisFixed},
+    {"pickable", &LineSettings::pickable},
+    {"legend", &LineSettings::legend},
+    {"emphasised", &LineSettings::emphasised},
+    {"markerFilled", &LineSettings::markerFilled},
 };
 
 const Field<double LineSettings::*> kLineNumbers[] = {
     {"scale", &LineSettings::scale},
     {"shift", &LineSettings::shift},
     {"width", &LineSettings::width},
+    {"markerSize", &LineSettings::markerSize},
 };
 
 const Field<std::string LineSettings::*> kLineTexts[] = {
@@ -1308,6 +1318,9 @@ plotcore_status plotcore_set_line_number(plotcore_figure* figure, int32_t line, 
     if (field->member == &LineSettings::width && value < 0.0) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a width is nought, for the style's, or more");
     }
+    if (field->member == &LineSettings::markerSize && value < 0.0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a marker's size is nought, for the style's, or more");
+    }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
         settings.*(field->member) = value;
@@ -1324,6 +1337,18 @@ plotcore_status plotcore_set_line_text(plotcore_figure* figure, int32_t line, co
         return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
     }
     const std::string_view key = name != nullptr ? name : "";
+    if (key == "marker") {
+        MarkerShape shape = MarkerShape::Circle;
+        if (!markerShapeOf(value, shape)) {
+            return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such marker: ") + value);
+        }
+        return guarded([&] {
+            LineSettings settings = figure->figure.lineSettings(line);
+            settings.marker = shape;
+            figure->figure.setLineSettings(line, settings);
+            return PLOTCORE_OK;
+        });
+    }
     if (key == "dash") {
         Dash dash = Dash::Solid;
         if (!dashOf(value, dash)) {
@@ -1670,6 +1695,12 @@ plotcore_status plotcore_get_line_text(const plotcore_figure* figure, int32_t li
         return guarded([&] {
             return copyText(dashName(figure->figure.lineSettings(line).dash), buffer, capacity,
                             length);
+        });
+    }
+    if (name != nullptr && std::string_view(name) == "marker") {
+        return guarded([&] {
+            return copyText(markerShapeName(figure->figure.lineSettings(line).marker), buffer,
+                            capacity, length);
         });
     }
     if (name != nullptr && std::string_view(name) == "markers") {
@@ -2207,6 +2238,9 @@ plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,
     out->image_height = line.image.has_value() ? line.image->height : 0;
     out->image_rect =
         line.image.has_value() ? rectOf(line.image->at) : plotcore_rect{0.0, 0.0, 0.0, 0.0};
+    out->marker_shape = static_cast<int32_t>(line.markerShape);
+    out->marker_filled = line.markerFilled ? 1 : 0;
+    out->marker_edge = line.markerEdge;
     return PLOTCORE_OK;
 }
 
@@ -2392,6 +2426,8 @@ plotcore_status plotcore_scene_legend(const plotcore_scene* scene, int64_t index
     out->text_y = entry.textAt.y();
     out->name = entry.name.c_str();
     out->kind = entry.kind == LineKind::Points ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    out->marker_shape = static_cast<int32_t>(entry.marker);
+    out->marker_filled = entry.markerFilled ? 1 : 0;
     return PLOTCORE_OK;
 }
 

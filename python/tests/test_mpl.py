@@ -189,6 +189,25 @@ def test_the_live_view_is_moved_by_the_figure_s_gestures():
     assert figure.view == moved, "a wheel left to the page zooms nothing"
 
 
+def test_a_scatter_s_marker_is_its_shape_hollow_or_filled_and_so_is_its_swatch():
+    rng = np.random.default_rng(4)
+    x, y = rng.normal(size=300), rng.normal(size=300)
+    with plotcore.Figure() as figure:
+        figure.add_points(x, y, "failed")
+        figure.add_points(x + 1, y, "pending")
+        figure.settings["pointDrawing"] = "markers"
+        figure.line(0).settings["marker"] = "cross"
+        figure.line(1).settings["markerFilled"] = False
+        ax = MplFigure(figsize=(8, 5), dpi=100).add_subplot(111)
+        mpl.draw(figure, ax)
+        crosses, rings = ax.collections[0], ax.collections[1]
+        # A cross is its bars, and a hollow circle its band: edges, no faces.
+        assert len(crosses.get_facecolors()) == 0 and len(crosses.get_edgecolors()) > 0
+        assert len(rings.get_facecolors()) == 0 and rings.get_linewidths()[0] > 0
+        swatches = ax.get_legend().legend_handles
+        assert len(swatches) == 2 and len(swatches[0].get_facecolors()) == 0
+
+
 def test_a_scatter_is_dots_at_its_values_or_its_image_and_a_bar_beside():
     rng = np.random.default_rng(3)
     x, y = rng.normal(size=600), rng.normal(size=600)

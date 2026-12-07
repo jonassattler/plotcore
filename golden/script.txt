@@ -589,3 +589,33 @@ line_bool 1 emphasised 0
 clear_selection
 set_text pointDrawing adaptive
 scene
+
+# --- markers of every shape ------------------------------------------------------
+# A scatter a shape, filled and hollow, as markers and as the image plotcore
+# paints; a line's samples marked as a diamond; each swatch the scatter's marker.
+clear
+set_bool legend 1
+points cloud 300 11 circles
+points cloud 300 12 squares
+points cloud 300 13 diamonds
+points cloud 300 14 crosses
+points cloud 300 15 pluses
+line_bool 0 markerFilled 0
+line_text 1 marker square
+line_text 2 marker diamond
+line_bool 2 markerFilled 0
+line_text 3 marker cross
+line_text 4 marker plus
+line_number 4 markerSize 9
+set_text pointDrawing markers
+scene
+set_text pointDrawing image
+scene
+line ramp 20 0 0.05 marked
+line_index 5 0 0.05
+line_text 5 markers on
+line_text 5 marker diamond
+set_text pointDrawing markers
+scene
+state
+set_text pointDrawing adaptive

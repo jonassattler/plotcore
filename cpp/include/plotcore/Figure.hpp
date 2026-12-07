@@ -52,6 +52,7 @@
 
 #include "plotcore/Camera.hpp"
 #include "plotcore/LineSource.hpp"
+#include "plotcore/Markers.hpp"
 #include "plotcore/Palettes.hpp"
 #include "plotcore/Plot.hpp"
 #include "plotcore/Ticks.hpp"
@@ -486,6 +487,12 @@ struct LineSettings
     /// else dimmed for it: what `highlighted` does for a series, for one line,
     /// without taking anything from the others.
     bool emphasised = false;
+    /// What its points, or its samples when they are marked, are drawn as
+    /// (Markers.hpp), whether a circle, a square or a diamond is filled, and
+    /// how wide across it is in pixels -- 0 for FigureStyle::markerSize.
+    MarkerShape marker = MarkerShape::Circle;
+    bool markerFilled = true;
+    double markerSize = 0.0;
 };
 
 /// Which button a press came from.
@@ -546,6 +553,11 @@ struct Mark
         Box,
         Circle,
         Text,
+        /// One marker, as a scatter's are drawn (Markers.hpp): `shape` at
+        /// `from`, `radius` its radius and `width` its edge, in `fill` when it
+        /// is an area and in `stroke` when it is a band or bars. A legend's
+        /// swatch for a scatter whose markers are not filled circles.
+        Marker,
     };
 
     /// What a mark is part of, for a host that paints only some of it: one
@@ -590,6 +602,8 @@ struct Mark
     /// The edge in dashes rather than whole.
     bool dashed = false;
     TextItem text;
+    /// A marker's shape.
+    MarkerShape shape = MarkerShape::Circle;
 };
 
 /// Something drawn in the data's units that is not data: a rule across the
@@ -699,6 +713,10 @@ struct DrawnLine
     /// and a scatter's points, as dots, when they are drawn as markers.
     std::vector<Point> markers;
     double markerRadius = 2.0;
+    /// What each marker is (Markers.hpp): every one of a line is the same.
+    MarkerShape markerShape = MarkerShape::Circle;
+    bool markerFilled = true;
+    double markerEdge = 1.0;
     /// A scatter's: each marker's colour, when they are not all `colour`, in
     /// the order they are painted.
     std::vector<Rgba> markerColours;
@@ -734,6 +752,9 @@ struct LegendEntry
     Point from;
     Point to;
     Point textAt;
+    /// A scatter's marker, which its swatch is drawn as.
+    MarkerShape marker = MarkerShape::Circle;
+    bool markerFilled = true;
 };
 
 /// One of the numbers a band being drawn writes beside itself: a corner
@@ -1211,7 +1232,9 @@ private:
     [[nodiscard]] bool selectable(std::size_t position) const;
     /// ...and whether any drawn line is.
     [[nodiscard]] bool anySelectable() const;
-    [[nodiscard]] double dotRadius(int series) const;
+    /// The marker line `line`, of `series`, is drawn with, in pane pixels: its
+    /// shape, and a radius wider by what a highlighted stroke is wider by.
+    [[nodiscard]] Marker markerOf(int line, int series) const;
     void scaleLine(int line, double py, double factor);
     void shiftLine(int line, double dy);
     void ensureLine(int line);
@@ -1265,6 +1288,10 @@ private:
     /// SelectionStyle::Mark, each a centre on the pane and a half side: found
     /// where the points are placed, painted with the marks.
     std::vector<std::pair<Point, double>> selectionMarks_;
+    /// The scatters a frame drew whose points are not in the scatter's
+    /// colour -- by value or by colours of their own -- whose swatch is
+    /// therefore drawn in ink.
+    std::vector<int> inked_;
     PointWalk pointsWalked_;
     FigureStyle style_;
     TextMeasure measure_;

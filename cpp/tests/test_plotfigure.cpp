@@ -5550,3 +5550,96 @@ TEST_CASE("a focus on a line held coarser than its elements and with no reader r
     CHECK(read->x() == Approx(1234.0));
     CHECK(read->y() == Approx(line[1234]));
 }
+
+TEST_CASE("a scatter's marker reaches the host, and its swatch is that marker", "[points][marker]")
+{
+    Figure figure = scatterOf(cloud(500, 81));
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    LineSettings own = figure.lineSettings(0);
+    own.marker = MarkerShape::Diamond;
+    own.markerFilled = false;
+    own.markerSize = 10.0;
+    figure.setLineSettings(0, own);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    CHECK(dots.markerShape == MarkerShape::Diamond);
+    CHECK_FALSE(dots.markerFilled);
+    CHECK(dots.markerRadius == Approx(5.0));
+    CHECK(dots.markerEdge == Approx(markerEdgeFor(5.0, figure.style().accentWidth)));
+    REQUIRE(scene.legend.size() == 1);
+    CHECK(scene.legend.front().marker == MarkerShape::Diamond);
+    CHECK_FALSE(scene.legend.front().markerFilled);
+    const auto swatch = std::find_if(scene.over.begin(), scene.over.end(),
+                                     [](const Mark& m) { return m.kind == Mark::Kind::Marker; });
+    REQUIRE(swatch != scene.over.end());
+    CHECK(swatch->shape == MarkerShape::Diamond);
+    CHECK(swatch->fill.alpha == 0.0);
+    CHECK(swatch->stroke.alpha > 0.0);
+    CHECK(swatch->width > 0.0);
+    // Its size is the legend's, whatever the markers' is.
+    CHECK(swatch->radius == Approx((figure.style().markerSize + figure.style().accentWidth) / 2.0));
+
+    // A filled circle's swatch is the dot it always was.
+    figure.setLineSettings(0, LineSettings{});
+    const Scene plain = figure.scene();
+    CHECK(std::none_of(plain.over.begin(), plain.over.end(),
+                       [](const Mark& m) { return m.kind == Mark::Kind::Marker; }));
+}
+
+TEST_CASE("a scatter coloured by value has its swatch in ink, its shape saying what it is",
+          "[points][marker]")
+{
+    const Cloud c = cloud(500, 82);
+    Figure figure = scatterOf(c);
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    figure.plot().setPointValues(0, c.x.data(), static_cast<long long>(c.x.size()));
+    const Scene scene = figure.scene();
+    REQUIRE(scene.legend.size() == 1);
+    const Rgba ink = scene.chrome.ink;
+    CHECK(scene.legend.front().colour.red == ink.red);
+    CHECK(scene.legend.front().colour.green == ink.green);
+    CHECK(scene.legend.front().colour.blue == ink.blue);
+}
+
+TEST_CASE("a dense scatter keeps its shape when it is drawn as an image", "[points][marker]")
+{
+    const Cloud c = cloud(3000, 83);
+    Figure figure = scatterOf(c);
+    LineSettings own = figure.lineSettings(0);
+    own.marker = MarkerShape::Cross;
+    figure.setLineSettings(0, own);
+    const Scene marked = figure.scene();
+    const DrawnLine& dots = marked.lines.front();
+    REQUIRE_FALSE(dots.markers.empty());
+    FigureSettings settings = figure.settings();
+    settings.pointDrawing = PointDrawing::Image;
+    figure.setSettings(settings);
+    const Scene pictured = figure.scene();
+    REQUIRE(pictured.lines.front().image.has_value());
+    const PaneImage& image = *pictured.lines.front().image;
+    // The markers painted by hand where the scene put them are the image.
+    std::vector<Point> centres;
+    for (const Point& at : dots.markers) {
+        centres.emplace_back(at.x() - image.at.x, at.y() - image.at.y);
+    }
+    std::vector<std::uint8_t> reference;
+    const Marker marker{dots.markerShape, dots.markerFilled, dots.markerRadius, dots.markerEdge};
+    paintMarkers(centres, std::vector<Rgba>{dots.colour}, marker, image.width, image.height,
+                 reference);
+    long long covered = 0;
+    long long off = 0;
+    for (std::size_t p = 3; p < reference.size(); p += 4) {
+        if (reference[p] == 0 && image.rgba[p] == 0) {
+            continue;
+        }
+        ++covered;
+        off += std::abs(int{reference[p]} - int{image.rgba[p]}) > 32 ? 1 : 0;
+    }
+    CAPTURE(covered, off);
+    CHECK(covered > 5000);
+    CHECK(off == 0);
+}

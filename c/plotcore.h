@@ -110,8 +110,37 @@ typedef enum plotcore_mark_kind
     PLOTCORE_MARK_SEGMENT = 0,
     PLOTCORE_MARK_BOX = 1,
     PLOTCORE_MARK_CIRCLE = 2,
-    PLOTCORE_MARK_TEXT = 3
+    PLOTCORE_MARK_TEXT = 3,
+    PLOTCORE_MARK_MARKER = 4
 } plotcore_mark_kind;
+
+/* What a point, or a line's sample, is drawn as. Every one is centred on its
+ * point, and every host paints it from these numbers alone, `r` its radius and
+ * `e` its edge:
+ *
+ *   CIRCLE   a disc of r.
+ *   SQUARE   a square, its sides along the axes, of half side
+ *            r * PLOTCORE_MARKER_SQUARE (sqrt(pi) / 2: the circle's area).
+ *   DIAMOND  that square turned 45 degrees: its corners
+ *            r * PLOTCORE_MARKER_SQUARE * sqrt(2) from the centre along the axes.
+ *   CROSS    two bars e wide crossing at the centre, reaching the corners of
+ *            the circle's box, (+-r, +-r).
+ *   PLUS     two bars e wide crossing at the centre along the axes, each
+ *            reaching r from it.
+ *
+ * A circle, a square or a diamond that is not filled is a band e wide inside
+ * its outline, so a hollow marker is as large as a filled one; a cross and a
+ * plus are their bars, filled or not. */
+typedef enum plotcore_marker_shape
+{
+    PLOTCORE_MARKER_CIRCLE = 0,
+    PLOTCORE_MARKER_SQUARE = 1,
+    PLOTCORE_MARKER_DIAMOND = 2,
+    PLOTCORE_MARKER_CROSS = 3,
+    PLOTCORE_MARKER_PLUS = 4
+} plotcore_marker_shape;
+
+#define PLOTCORE_MARKER_SQUARE_SIDE 0.88622692545275801
 
 /* What a mark is part of, for a host that paints only some of the picture: one
  * whose axes are its own paints the overlay and draws the frame its own way. */
@@ -213,6 +242,11 @@ typedef struct plotcore_line_info
     int64_t image_width;
     int64_t image_height;
     plotcore_rect image_rect;
+    /* What each of its markers is: a plotcore_marker_shape, whether it is
+     * filled, and its edge, beside `marker_radius`. */
+    int32_t marker_shape;
+    int32_t marker_filled;
+    double marker_edge;
 } plotcore_line_info;
 
 /* One thing to paint, in pane pixels with y down, which a host translates into
@@ -227,6 +261,10 @@ typedef struct plotcore_line_info
  *            colour bar's ramp, a box between two stops.
  *   CIRCLE   about (x0, y0) at `radius`, filled with `fill` and edged in
  *            `stroke` at `width`.
+ *   MARKER   a marker (plotcore_marker_shape) `shape` about (x0, y0), `radius`
+ *            its radius and `width` its edge: in `fill` where it is an area,
+ *            in `stroke` where it is a band or bars. A scatter's legend
+ *            swatch, where its markers are not filled circles.
  *   TEXT     at (x0, y0). `base` is set in `role`'s face and `exponent` raised
  *            `raise` above it in PLOTCORE_TEXT_TICK_MINOR's; `text` is both in
  *            one string, with the exponent in superscript digits, for a host
@@ -261,6 +299,7 @@ typedef struct plotcore_mark
     const char* base;
     const char* exponent;
     plotcore_rgba fill_to;
+    int32_t shape;
 } plotcore_mark;
 
 /* What a scene is asked for (plotcore_scene_request_new).
@@ -301,8 +340,10 @@ typedef struct plotcore_legend_entry
     double text_x;
     double text_y;
     const char* name;
-    /* A plotcore_kind: a scatter's swatch is a dot. */
+    /* A plotcore_kind: a scatter's swatch is a dot, of its marker's shape. */
     int32_t kind;
+    int32_t marker_shape;
+    int32_t marker_filled;
 } plotcore_legend_entry;
 
 /* The sample under the pointer. The strings live as long as the scene.
@@ -529,9 +570,12 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *
  * One line:
  *   bool    visible ownAxis axisFixed pickable legend emphasised
+ *   bool    markerFilled
  *   number  scale shift width (0: the style's lineWidth)
+ *           markerSize (0: the style's markerSize)
  *   text    axisLabel legendGroup markers ("" the figure's, "on" "off")
  *           dash ("solid" "dashed" "dotted")
+ *           marker ("circle" "square" "diamond" "cross" "plus")
  *   colour  colour (cleared with plotcore_clear_line_colour)
  *
  * The frame's measurements, every one a number: tickPixels tickMinorPixels

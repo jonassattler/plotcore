@@ -45,6 +45,26 @@ class MarkKind(enum.IntEnum):
     BOX = 1
     CIRCLE = 2
     TEXT = 3
+    MARKER = 4
+
+
+class MarkerShape(enum.IntEnum):
+    """What a point, or a line's sample, is drawn as, centred on it, `r` its
+    radius and `e` its edge: a CIRCLE is a disc of r; a SQUARE has its sides
+    along the axes and half side r * MARKER_SQUARE (the circle's area); a
+    DIAMOND is that square turned 45 degrees; a PLUS is two bars e wide along
+    the axes reaching r from the centre, and a CROSS the same turned, reaching
+    (+-r, +-r). A circle, square or diamond not filled is a band e wide inside
+    its outline; a cross and a plus are their bars either way."""
+
+    CIRCLE = 0
+    SQUARE = 1
+    DIAMOND = 2
+    CROSS = 3
+    PLUS = 4
+
+
+MARKER_SQUARE = 0.88622692545275801
 
 
 class Layer(enum.IntEnum):
@@ -158,6 +178,9 @@ class Line:
     marker_elements: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
     marker_values: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     image: Optional[Image] = None
+    marker_shape: MarkerShape = MarkerShape.CIRCLE
+    marker_filled: bool = True
+    marker_edge: float = 1.0
 
 
 @dataclass
@@ -170,7 +193,9 @@ class Mark:
     `fill` and edged in `stroke` at `width`, its corners rounded to `radius`
     and its edge in dashes when `dashed`, from `fill` at its top to `fill_to`
     at its bottom when that is not clear. A CIRCLE is about (x0, y0) at
-    `radius`, edged inside its bounds. A TEXT is at (x0, y0): `base` in `role`'s face and `exponent`
+    `radius`, edged inside its bounds. A MARKER is a marker `shape` about
+    (x0, y0), `radius` its radius and `width` its edge, in `fill` where it is
+    an area and in `stroke` where it is a band or bars. A TEXT is at (x0, y0): `base` in `role`'s face and `exponent`
     raised `rise` above it in TICK_MINOR's, `text` both in one string, turned
     `turn` degrees clockwise about that point and aligned in the turned frame.
     A clear fill is not painted, nor an edge of no width; a `clipped` mark is
@@ -198,6 +223,7 @@ class Mark:
     base: str = ""
     exponent: str = ""
     fill_to: Colour = (0.0, 0.0, 0.0, 0.0)
+    shape: MarkerShape = MarkerShape.CIRCLE
 
 
 @dataclass
@@ -208,6 +234,8 @@ class LegendEntry:
     swatch: Tuple[float, float, float, float]
     text_at: Tuple[float, float]
     kind: LineKind = LineKind.LINE
+    marker: MarkerShape = MarkerShape.CIRCLE
+    marker_filled: bool = True
 
 
 @dataclass
@@ -308,6 +336,7 @@ def _marks(handle, count: int, at) -> List[Mark]:
             width=raw.width,
             radius=raw.radius,
             fill_to=_colour(raw.fill_to),
+            shape=MarkerShape(raw.shape),
         )
         if kind == MarkKind.TEXT:
             mark.role = TextRole(raw.role)
@@ -403,6 +432,9 @@ def copy_scene(handle) -> Scene:
                 ),
                 marker_values=_points(where, markers) if where else np.zeros((0, 2)),
                 image=image,
+                marker_shape=MarkerShape(info.marker_shape),
+                marker_filled=bool(info.marker_filled),
+                marker_edge=info.marker_edge,
             )
         )
     scene.under = _marks(handle, lib.plotcore_scene_under_count(handle), lib.plotcore_scene_under)
@@ -418,6 +450,8 @@ def copy_scene(handle) -> Scene:
                 swatch=(entry.x0, entry.y0, entry.x1, entry.y1),
                 text_at=(entry.text_x, entry.text_y),
                 kind=LineKind(entry.kind),
+                marker=MarkerShape(entry.marker_shape),
+                marker_filled=bool(entry.marker_filled),
             )
         )
     if scene.legend:

@@ -6,8 +6,10 @@
 // matters -- uniform, piled up, with outliers, with duplicates, on a line, and
 // over six decades on logarithmic axes.
 
+#include "plotcore/Markers.hpp"
 #include "plotcore/Scatter.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -18,6 +20,7 @@
 #include <vector>
 
 using namespace plotcore;
+using Catch::Approx;
 
 namespace {
 
@@ -557,4 +560,110 @@ TEST_CASE("a pan from what the last frame knew whole draws what a whole walk dra
         drawnPoints(tree, chosen, start, scratch, out, &walk, &memory, 99);
         CHECK(walk.nodes + walk.points > wholeVisits / 2);
     }
+}
+
+namespace {
+
+/// How much of `image` (premultiplied, `width` across) a marker covers, and at
+/// a pixel, its alpha from 0 to 1.
+double inkOf(const std::vector<std::uint8_t>& image)
+{
+    double ink = 0.0;
+    for (std::size_t p = 3; p < image.size(); p += 4) {
+        ink += image[p] / 255.0;
+    }
+    return ink;
+}
+
+double alphaAt(const std::vector<std::uint8_t>& image, int width, int x, int y)
+{
+    return image[4 * static_cast<std::size_t>(y * width + x) + 3] / 255.0;
+}
+
+} // namespace
+
+TEST_CASE("each marker is painted as its distance says and weighs about what a disc does",
+          "[scatter][marker]")
+{
+    const std::vector<Point> centres{{20.5, 20.5}};
+    const std::vector<Rgba> colours{Rgba::of(0.0, 0.0, 0.0, 1.0)};
+    const double r = 8.0;
+    const double disc = std::numbers::pi * r * r;
+    std::vector<std::uint8_t> image;
+
+    // A filled square and a filled diamond have the circle's area.
+    for (const MarkerShape shape : {MarkerShape::Square, MarkerShape::Diamond}) {
+        Marker marker{shape, true, r, 2.0};
+        paintMarkers(centres, colours, marker, 41, 41, image);
+        CAPTURE(markerShapeName(shape));
+        CHECK(std::abs(inkOf(image) - disc) < 0.02 * disc);
+        CHECK(alphaAt(image, 41, 20, 20) == Approx(1.0));
+    }
+    // A square's corner is inside it, and a diamond's is not.
+    Marker square{MarkerShape::Square, true, r, 2.0};
+    paintMarkers(centres, colours, square, 41, 41, image);
+    CHECK(alphaAt(image, 41, 20 + 6, 20 + 6) == Approx(1.0));
+    Marker diamond{MarkerShape::Diamond, true, r, 2.0};
+    paintMarkers(centres, colours, diamond, 41, 41, image);
+    CHECK(alphaAt(image, 41, 20 + 6, 20 + 6) == Approx(0.0));
+    CHECK(alphaAt(image, 41, 20 + 8, 20) == Approx(1.0));
+
+    // Hollow, the middle is clear and the band is an edge wide, inside.
+    for (const MarkerShape shape :
+         {MarkerShape::Circle, MarkerShape::Square, MarkerShape::Diamond}) {
+        Marker filled{shape, true, r, 2.0};
+        Marker hollow{shape, false, r, 2.0};
+        std::vector<std::uint8_t> whole;
+        paintMarkers(centres, colours, filled, 41, 41, whole);
+        paintMarkers(centres, colours, hollow, 41, 41, image);
+        CAPTURE(markerShapeName(shape));
+        CHECK(alphaAt(image, 41, 20, 20) == Approx(0.0));
+        CHECK(inkOf(image) < 0.5 * inkOf(whole));
+        // Nothing outside the filled shape.
+        for (std::size_t p = 3; p < image.size(); p += 4) {
+            CHECK(image[p] <= whole[p]);
+        }
+    }
+
+    // A plus is its bars along the axes, a cross its bars to the box's corners.
+    Marker plus{MarkerShape::Plus, true, r, 2.0};
+    paintMarkers(centres, colours, plus, 41, 41, image);
+    CHECK(alphaAt(image, 41, 20 + 6, 20) == Approx(1.0));
+    CHECK(alphaAt(image, 41, 20, 20 - 6) == Approx(1.0));
+    CHECK(alphaAt(image, 41, 20 + 4, 20 + 4) == Approx(0.0));
+    CHECK(inkOf(image) == Approx(2.0 * (2.0 * r * 2.0) - 4.0).epsilon(0.05));
+    Marker cross{MarkerShape::Cross, true, r, 2.0};
+    paintMarkers(centres, colours, cross, 41, 41, image);
+    CHECK(alphaAt(image, 41, 20 + 7, 20 + 7) > 0.9);
+    CHECK(alphaAt(image, 41, 20 + 7, 20 - 7) > 0.9);
+    CHECK(alphaAt(image, 41, 20 + 6, 20) == Approx(0.0));
+    // Filled or not, a cross is its bars.
+    std::vector<std::uint8_t> hollowCross;
+    paintMarkers(centres, colours, Marker{MarkerShape::Cross, false, r, 2.0}, 41, 41, hollowCross);
+    CHECK(hollowCross == image);
+    // Nothing is painted beyond what each says it reaches.
+    for (const MarkerShape shape : {MarkerShape::Circle, MarkerShape::Square, MarkerShape::Diamond,
+                                    MarkerShape::Cross, MarkerShape::Plus}) {
+        const Marker marker{shape, true, r, 2.0};
+        paintMarkers(centres, colours, marker, 41, 41, image);
+        for (int y = 0; y < 41; ++y) {
+            for (int x = 0; x < 41; ++x) {
+                if (std::hypot(x + 0.5 - 20.5, y + 0.5 - 20.5) > marker.reach() + 1.0) {
+                    CHECK(alphaAt(image, 41, x, y) == 0.0);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("a filled circle is painted to the bit as the discs were", "[scatter][marker]")
+{
+    const std::vector<Point> centres{{20.3, 15.7}, {11.1, 9.9}, {27.0, 22.45}};
+    const std::vector<Rgba> colours{Rgba::of(1.0, 0.5, 0.0, 0.7), Rgba::of(0.1, 0.2, 0.9, 0.5),
+                                    Rgba::of(0.0, 1.0, 0.0, 1.0)};
+    std::vector<std::uint8_t> discs;
+    std::vector<std::uint8_t> markers;
+    paintDiscs(centres, colours, 5.3, 40, 30, discs);
+    paintMarkers(centres, colours, Marker{MarkerShape::Circle, true, 5.3, 2.0}, 40, 30, markers);
+    CHECK(discs == markers);
 }

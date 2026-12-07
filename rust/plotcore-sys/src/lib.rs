@@ -47,6 +47,14 @@ pub const PLOTCORE_MARK_SEGMENT: i32 = 0;
 pub const PLOTCORE_MARK_BOX: i32 = 1;
 pub const PLOTCORE_MARK_CIRCLE: i32 = 2;
 pub const PLOTCORE_MARK_TEXT: i32 = 3;
+pub const PLOTCORE_MARK_MARKER: i32 = 4;
+
+pub const PLOTCORE_MARKER_CIRCLE: i32 = 0;
+pub const PLOTCORE_MARKER_SQUARE: i32 = 1;
+pub const PLOTCORE_MARKER_DIAMOND: i32 = 2;
+pub const PLOTCORE_MARKER_CROSS: i32 = 3;
+pub const PLOTCORE_MARKER_PLUS: i32 = 4;
+pub const PLOTCORE_MARKER_SQUARE_SIDE: f64 = 0.886_226_925_452_758;
 
 pub const PLOTCORE_LAYER_GRID: i32 = 0;
 pub const PLOTCORE_LAYER_FRAME: i32 = 1;
@@ -119,6 +127,9 @@ pub struct plotcore_line_info {
     pub image_width: i64,
     pub image_height: i64,
     pub image_rect: plotcore_rect,
+    pub marker_shape: i32,
+    pub marker_filled: i32,
+    pub marker_edge: c_double,
 }
 
 #[repr(C)]
@@ -146,6 +157,7 @@ pub struct plotcore_mark {
     pub base: *const c_char,
     pub exponent: *const c_char,
     pub fill_to: plotcore_rgba,
+    pub shape: i32,
 }
 
 impl Default for plotcore_mark {
@@ -173,6 +185,7 @@ impl Default for plotcore_mark {
             base: std::ptr::null(),
             exponent: std::ptr::null(),
             fill_to: plotcore_rgba::default(),
+            shape: 0,
         }
     }
 }
@@ -206,6 +219,8 @@ pub struct plotcore_legend_entry {
     pub text_y: c_double,
     pub name: *const c_char,
     pub kind: i32,
+    pub marker_shape: i32,
+    pub marker_filled: i32,
 }
 
 #[repr(C)]

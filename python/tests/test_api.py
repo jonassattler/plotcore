@@ -491,3 +491,22 @@ def test_a_selection_marked_squares_its_points_and_a_focus_rings_one():
     assert '"emphasised":true' in figure.state()
     figure.settings["selectionStyle"] = "dim"
     assert not over(plotcore.MarkKind.BOX)
+
+
+def test_a_scatter_s_marker_is_its_shape_and_its_swatch_is_that_marker():
+    x, y = cloud(300)
+    figure = scatter_of(x, y)
+    figure.settings["legend"] = True
+    figure.line(0).settings["marker"] = "square"
+    figure.line(0).settings["markerFilled"] = False
+    figure.line(0).settings["markerSize"] = 8.0
+    scene = figure.scene()
+    line = scene.lines[0]
+    assert line.marker_shape == plotcore.MarkerShape.SQUARE and not line.marker_filled
+    assert line.marker_radius == pytest.approx(4.0) and line.marker_edge > 0
+    assert scene.legend[0].marker == plotcore.MarkerShape.SQUARE
+    swatches = [m for m in scene.over if m.kind == plotcore.MarkKind.MARKER]
+    assert len(swatches) == 1 and swatches[0].shape == plotcore.MarkerShape.SQUARE
+    assert swatches[0].fill[3] == 0 and swatches[0].stroke[3] > 0
+    with pytest.raises(plotcore.Error):
+        figure.line(0).settings["marker"] = "star"

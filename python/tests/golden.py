@@ -115,6 +115,10 @@ def _marks(out: List[str], what: str, marks) -> None:
             out.append(f"{what} circle {int(m.layer)} {int(m.clipped)} {_g(m.x0)} {_g(m.y0)}"
                        f" {_g(m.radius)}" + _colour(m.fill) + _colour(m.stroke)
                        + f" {_g(m.width)}")
+        elif m.kind == MarkKind.MARKER:
+            out.append(f"{what} marker {int(m.layer)} {int(m.clipped)} {int(m.shape)}"
+                       f" {_g(m.x0)} {_g(m.y0)} {_g(m.radius)}" + _colour(m.fill)
+                       + _colour(m.stroke) + f" {_g(m.width)}")
         elif m.kind == MarkKind.TEXT:
             out.append(f"{what} text {int(m.layer)} {int(m.role)} {int(m.across)} {int(m.down)}"
                        f" {_g(m.turn)} {_g(m.x0)} {_g(m.y0)}" + _colour(m.colour)
@@ -145,6 +149,9 @@ def digest(figure: Figure, scene: plotcore.Scene, index: int) -> List[str]:
                      f" {len(line.markers)} {_g(sx)} {_g(sy)}")
         out.append(f"window {_g(line.y_low)} {_g(line.y_high)} {int(line.y_log)} {int(line.own)}"
                    f" {int(line.numbered)} {_g(vx)} {_g(vy)}")
+        if line.marker_shape != 0 or not line.marker_filled:
+            out.append(f"marker {int(line.marker_shape)} {int(line.marker_filled)}"
+                       f" {_g(line.marker_radius)} {_g(line.marker_edge)}")
         if len(line.bars):
             bx, by = line.bars.sum(axis=0).tolist()
             bu, bv = line.bar_values.sum(axis=0).tolist()
@@ -175,6 +182,8 @@ def digest(figure: Figure, scene: plotcore.Scene, index: int) -> List[str]:
     for e in scene.legend:
         out.append(f"legend {e.line}" + _colour(e.colour) + " "
                    + " ".join(_g(v) for v in e.swatch + e.text_at) + f" |{e.name}")
+        if e.marker != 0 or not e.marker_filled:
+            out.append(f"legend_marker {int(e.marker)} {int(e.marker_filled)}")
     if scene.legend:
         r = scene.legend_rect
         out.append(f"legend_rect {_g(r.x)} {_g(r.y)} {_g(r.width)} {_g(r.height)}")

@@ -21,6 +21,7 @@ const SOURCES: &[&str] = &[
     "cpp/src/Projection.cpp",
     "cpp/src/Pyramid.cpp",
     "cpp/src/References.cpp",
+    "cpp/src/Markers.cpp",
     "cpp/src/Scatter.cpp",
     "cpp/src/Ticks.cpp",
     "c/plotcore.cpp",

@@ -103,14 +103,17 @@ relative 1e-9, everything after a `|` character for character.
     message |TEXT
     line INDEX R G B A WIDTH RUNS POINTS TRIANGLE_POINTS MARKERS SUM_X SUM_Y
     window Y_LOW Y_HIGH Y_LOG OWN NUMBERED SUM_VALUE_X SUM_VALUE_Y
+    marker SHAPE FILLED RADIUS EDGE
     bars COUNT SUM_X SUM_Y SUM_VALUE_X SUM_VALUE_Y
     points COUNT RADIUS SUM_X SUM_Y SUM_ELEMENTS SUM_R SUM_G SUM_B SUM_A SUM_VALUE_X SUM_VALUE_Y
     image W H X Y WIDTH HEIGHT COVERED
     WHERE segments LAYER COUNT SUM_X SUM_Y SUM_WIDTH
     WHERE box LAYER CLIPPED DASHED X0 Y0 X1 Y1 FILL_RGBA STROKE_RGBA WIDTH RADIUS
     WHERE circle LAYER CLIPPED X Y RADIUS FILL_RGBA STROKE_RGBA WIDTH
+    WHERE marker LAYER CLIPPED SHAPE X Y RADIUS FILL_RGBA STROKE_RGBA WIDTH
     WHERE text LAYER ROLE ACROSS DOWN TURN X Y R G B A |TEXT
     legend LINE R G B A X0 Y0 X1 Y1 TEXT_X TEXT_Y |NAME
+    legend_marker SHAPE FILLED
     legend_rect X Y W H
     reading VALID LINE X Y PX PY |X_TEXT|Y_TEXT
     reading_element ELEMENT |VALUE_TEXT
@@ -131,7 +134,10 @@ line of its own, in the order it is painted.
 segment) in order, and `SUM_VALUE_X` and `SUM_VALUE_Y` the same points in the
 data's own units. A `bars` line follows a line's `window` only when any of the
 line is drawn as bars, and adds up both corners of each. A legend appears only
-when it has entries, and its rect only then.
+when it has entries, and its rect only then. A `marker` line follows a line's
+`window`, and a `legend_marker` line its `legend` line, only where its marker is
+not a filled circle -- every marker was before there were shapes -- `SHAPE`
+counted as `plotcore_marker_shape` counts them.
 
 A `points` line follows a scatter's `window`, and adds up its markers'
 centres, elements, colours (zero where they are all the line's) and places in

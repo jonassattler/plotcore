@@ -1477,13 +1477,19 @@ bool Figure::colourWindow(double& low, double& high) const
     return true;
 }
 
-double Figure::dotRadius(int series) const
+Marker Figure::markerOf(int line, int series) const
 {
     // A highlighted scatter's dots are wider by what a highlighted line's
     // stroke is wider by: the same affordance, said in the scatter's terms.
     const FigureStyle& s = style_;
-    return s.markerSize / 2.0 +
-           (seriesWidth(series, settings_.highlighted, s.lineWidth) - s.lineWidth) / 2.0;
+    const LineSettings own = lineSettings(line);
+    Marker marker;
+    marker.shape = own.marker;
+    marker.filled = own.markerFilled;
+    marker.radius = (own.markerSize > 0.0 ? own.markerSize : s.markerSize) / 2.0 +
+                    (seriesWidth(series, settings_.highlighted, s.lineWidth) - s.lineWidth) / 2.0;
+    marker.edge = markerEdgeFor(marker.radius, s.accentWidth);
+    return marker;
 }
 
 PlotView Figure::viewOf(const PlotView& upright, const LineWindow& window) const
@@ -1537,7 +1543,11 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     out.kind = LineKind::Points;
     out.colour = ink;
     out.width = seriesWidth(series, settings_.highlighted, s.lineWidth);
-    out.markerRadius = dotRadius(series);
+    const Marker marker = markerOf(index, series);
+    out.markerRadius = marker.radius;
+    out.markerShape = marker.shape;
+    out.markerFilled = marker.filled;
+    out.markerEdge = marker.edge;
     out.y = Span{view.yMin, view.yMax};
     out.yLogarithmic = view.yLog;
     out.own = window.own;
@@ -1561,7 +1571,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     }
     // The window, widened by as far as a dot reaches past its centre and a
     // cell more, so a dot standing just off the pane draws its edge on it.
-    const double reach = out.markerRadius * ratio + 1.0;
+    const double reach = marker.reach() * ratio + 1.0;
     PointFrame frame;
     frame.cellX = columns->perColumn;
     frame.cellY = rows->perColumn;
@@ -1591,6 +1601,9 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     // it: its squares say it instead.
     const bool dims = chosen != nullptr && settings_.selectionStyle == SelectionStyle::Dim;
     const bool varied = own || valued || dims;
+    if (own || valued) {
+        inked_.push_back(index);
+    }
     std::vector<Rgba> colours;
     if (varied) {
         const Chrome chrome = chromeFor(settings_.dark, settings_.paper);
@@ -1643,7 +1656,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     // not a smear of edges over each other.
     if (chosen != nullptr && chosen->count > 0 &&
         settings_.selectionStyle == SelectionStyle::Mark) {
-        const double half = out.markerRadius + 3.5;
+        const double half = marker.reach() + 3.5;
         std::vector<std::pair<long long, long long>> taken;
         for (std::size_t k = 0; k < slots.size(); ++k) {
             if (!chosen->has(slots[k])) {
@@ -1691,7 +1704,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     // An image of as much of the pane as the dots reach, its corners on device
     // pixels, the dots painted into it in the order they are drawn.
     const PaneRect& a = lay.area;
-    const double dot = out.markerRadius + 1.0 / ratio;
+    const double dot = marker.reach() + 1.0 / ratio;
     double left = a.x + a.width;
     double top = a.y + a.height;
     double right = a.x;
@@ -1719,8 +1732,10 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     if (colours.empty()) {
         colours.push_back(ink);
     }
-    paintDiscs(centres, colours, out.markerRadius * ratio, picture.width, picture.height,
-               picture.rgba);
+    Marker device = marker;
+    device.radius *= ratio;
+    device.edge *= ratio;
+    paintMarkers(centres, colours, device, picture.width, picture.height, picture.rgba);
     out.image = std::move(picture);
 }
 
@@ -1762,7 +1777,8 @@ std::optional<PointPick> Figure::pickAt(int position, const PlotView& pane, doub
     window.yLow = yMap.low;
     window.yHigh = yMap.high;
     return pickPoint(*tree, selectionOf(index, *tree), x, y, view.width / spanX,
-                     view.height / spanY, dotRadius(source().series(index)), reach, &window);
+                     view.height / spanY, markerOf(index, source().series(index)).reach(), reach,
+                     &window);
 }
 
 std::vector<long long> Figure::selection(int line) const
@@ -2018,6 +2034,7 @@ Scene Figure::compose(const SceneRequest& request)
 
     Scene scene;
     selectionMarks_.clear();
+    inked_.clear();
     scene.width = width_;
     scene.height = height_;
     scene.ground = chrome.ground;
@@ -2063,9 +2080,13 @@ Scene Figure::compose(const SceneRequest& request)
             entry.name = source().name(index);
             entry.colour = seriesColor(settings_.colours, series, k, count, settings_.paper,
                                        settings_.dark, lineSettings(index).colour);
-            if (drawn_[static_cast<std::size_t>(k)].values.finite) {
-                // Drawn by its values: the middle of the map stands for them.
-                entry.colour = rampColor(colourStops(settings_), 0.5);
+            entry.marker = dots.markerShape;
+            entry.markerFilled = dots.markerFilled;
+            if (std::find(inked_.begin(), inked_.end(), index) != inked_.end()) {
+                // Drawn by its values, or in colours of its own: no colour
+                // stands for them -- the colour bar says what they mean -- and
+                // the swatch says what the scatter is by its shape, in ink.
+                entry.colour = chromeFor(settings_.dark, settings_.paper).ink;
             }
             scene.lines.push_back(std::move(dots));
             scene.legend.push_back(std::move(entry));
@@ -2208,7 +2229,13 @@ Scene Figure::compose(const SceneRequest& request)
         ink.alpha *= line.opacity;
         drawnLine.colour = ink;
         drawnLine.width = line.width;
-        drawnLine.markerRadius = s.markerSize / 2.0;
+        {
+            const LineSettings own = lineSettings(index);
+            drawnLine.markerRadius = (own.markerSize > 0.0 ? own.markerSize : s.markerSize) / 2.0;
+            drawnLine.markerShape = own.marker;
+            drawnLine.markerFilled = own.markerFilled;
+            drawnLine.markerEdge = markerEdgeFor(drawnLine.markerRadius, s.accentWidth);
+        }
         drawnLine.y = Span{view.yMin, view.yMax};
         drawnLine.yLogarithmic = view.yLog;
         drawnLine.own = window.own;
@@ -2911,6 +2938,19 @@ Scene Figure::compose(const SceneRequest& request)
                 dot.from = Point(left + s.legendSwatch / 2.0, middle);
                 dot.radius = (s.markerSize + s.accentWidth) / 2.0;
                 dot.fill = entry.colour;
+                // Of the scatter's shape, at the swatch's size whatever its
+                // markers' size is: a legend is read at one size.
+                Marker marker;
+                marker.shape = entry.marker;
+                marker.filled = entry.markerFilled;
+                marker.radius = dot.radius;
+                if (marker.shape != MarkerShape::Circle || !marker.filled) {
+                    dot.kind = Mark::Kind::Marker;
+                    dot.shape = marker.shape;
+                    dot.width = markerEdgeFor(marker.radius, s.accentWidth);
+                    dot.stroke = marker.stroked() ? entry.colour : clear;
+                    dot.fill = marker.stroked() ? clear : entry.colour;
+                }
                 scene.over.push_back(dot);
             }
             else {
@@ -3022,9 +3062,11 @@ Scene Figure::compose(const SceneRequest& request)
                 ring.layer = Mark::Layer::Data;
                 ring.clipped = true;
                 ring.from = centre;
-                ring.radius = (points ? dotRadius(source().series(settings_.focusLine))
-                                      : s.markerSize / 2.0) +
-                              4.5;
+                ring.radius =
+                    (points ? markerOf(settings_.focusLine, source().series(settings_.focusLine))
+                                  .reach()
+                            : s.markerSize / 2.0) +
+                    4.5;
                 ring.stroke = chrome.ink;
                 ring.width = s.accentWidth;
                 scene.over.push_back(ring);
@@ -3857,6 +3899,9 @@ std::string Figure::state(bool withLines) const
             .set("shift", Value::of(line.shift))
             .set("pickable", Value::of(line.pickable))
             .set("emphasised", Value::of(line.emphasised))
+            .set("marker", Value::of(std::string(markerShapeName(line.marker))))
+            .set("markerFilled", Value::of(line.markerFilled))
+            .set("markerSize", Value::of(line.markerSize))
             .set("width", Value::of(line.width))
             .set("dash", Value::of(std::string(dashName(line.dash))))
             .set("legend", Value::of(line.legend))
@@ -4049,6 +4094,9 @@ bool Figure::restore(const std::string& text)
             line.shift = one.numberOr("shift", line.shift);
             line.pickable = one.boolOr("pickable", line.pickable);
             line.emphasised = one.boolOr("emphasised", line.emphasised);
+            (void)markerShapeOf(one.textOr("marker", markerShapeName(line.marker)), line.marker);
+            line.markerFilled = one.boolOr("markerFilled", line.markerFilled);
+            line.markerSize = std::max(0.0, one.numberOr("markerSize", line.markerSize));
             line.width = std::max(0.0, one.numberOr("width", line.width));
             (void)dashOf(one.textOr("dash", dashName(line.dash)), line.dash);
             line.legend = one.boolOr("legend", line.legend);

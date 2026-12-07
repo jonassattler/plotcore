@@ -7,7 +7,9 @@
 
 use std::path::PathBuf;
 
-use plotcore::{Axis, Button, Figure, Layer, LineKind, Mark, MarkKind, Modifiers, Rgba, Scene};
+use plotcore::{
+    Axis, Button, Figure, Layer, LineKind, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
+};
 
 fn golden() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden")
@@ -176,6 +178,18 @@ fn marks(out: &mut Vec<String>, what: &str, marks: &[Mark]) {
                 colour(&m.stroke),
                 g(m.width)
             )),
+            MarkKind::Marker => out.push(format!(
+                "{what} marker {} {} {} {} {} {}{}{} {}",
+                layer_number(m.layer),
+                m.clipped as i32,
+                m.shape as i32,
+                g(m.x0),
+                g(m.y0),
+                g(m.radius),
+                colour(&m.fill),
+                colour(&m.stroke),
+                g(m.width)
+            )),
             MarkKind::Text => out.push(format!(
                 "{what} text {} {} {} {} {} {} {}{} |{}",
                 layer_number(m.layer),
@@ -247,6 +261,15 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
             g(vx),
             g(vy)
         ));
+        if line.marker_shape != MarkerShape::Circle || !line.marker_filled {
+            out.push(format!(
+                "marker {} {} {} {}",
+                line.marker_shape as i32,
+                line.marker_filled as i32,
+                g(line.marker_radius),
+                g(line.marker_edge)
+            ));
+        }
         if !line.bars.is_empty() {
             let sum =
                 |points: &[[f64; 2]], axis: usize| -> f64 { points.iter().map(|p| p[axis]).sum() };
@@ -323,6 +346,9 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
             g(ty),
             e.name
         ));
+        if e.marker != MarkerShape::Circle || !e.marker_filled {
+            out.push(format!("legend_marker {} {}", e.marker as i32, e.marker_filled as i32));
+        }
     }
     if let Some(r) = &scene.legend_rect {
         out.push(format!("legend_rect {} {} {} {}", g(r.x), g(r.y), g(r.width), g(r.height)));

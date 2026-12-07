@@ -121,6 +121,23 @@ static void contract(void)
     int emphasised = 1;
     CHECK(plotcore_get_line_bool(figure, 0, "emphasised", &emphasised) == PLOTCORE_OK &&
           emphasised == 0);
+    /* A marker by name, filled or not, at a size of its own. */
+    {
+        char shape[16];
+        int64_t written = 0;
+        CHECK(plotcore_get_line_text(figure, 0, "marker", shape, sizeof shape, &written) ==
+                  PLOTCORE_OK &&
+              strcmp(shape, "circle") == 0);
+        CHECK(plotcore_set_line_text(figure, 0, "marker", "star") == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_line_text(figure, 0, "marker", "diamond") == PLOTCORE_OK);
+        CHECK(plotcore_get_line_text(figure, 0, "marker", shape, sizeof shape, &written) ==
+                  PLOTCORE_OK &&
+              strcmp(shape, "diamond") == 0);
+        CHECK(plotcore_set_line_number(figure, 0, "markerSize", -1) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_line_bool(figure, 0, "markerFilled", 0) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_text(figure, 0, "marker", "circle") == PLOTCORE_OK);
+        CHECK(plotcore_set_line_bool(figure, 0, "markerFilled", 1) == PLOTCORE_OK);
+    }
     CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);
@@ -671,6 +688,13 @@ static void marks(Out* out, const char* what, plotcore_scene* scene, int64_t cou
             colour(out, m.stroke);
             put(out, " " G "\n", m.width);
             break;
+        case PLOTCORE_MARK_MARKER:
+            put(out, "%s marker %d %d %d " G " " G " " G, what, m.layer, m.clipped, m.shape, m.x0,
+                m.y0, m.radius);
+            colour(out, m.fill);
+            colour(out, m.stroke);
+            put(out, " " G "\n", m.width);
+            break;
         case PLOTCORE_MARK_TEXT:
             put(out, "%s text %d %d %d %d " G " " G " " G, what, m.layer, m.role, m.across, m.down,
                 m.turn, m.x0, m.y0);
@@ -731,6 +755,11 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
             points, (long long)info.triangle_points, (long long)info.marker_count, sx, sy);
         put(out, "window " G " " G " %d %d %d " G " " G "\n", info.y_low, info.y_high, info.y_log,
             info.own, info.numbered, vx, vy);
+        /* Written only where it is not a filled circle, which every line was. */
+        if (info.marker_shape != PLOTCORE_MARKER_CIRCLE || !info.marker_filled) {
+            put(out, "marker %d %d " G " " G "\n", info.marker_shape, info.marker_filled,
+                info.marker_radius, info.marker_edge);
+        }
         const int64_t bars = plotcore_scene_line_bar_count(scene, i);
         if (bars > 0) {
             const double* corners = plotcore_scene_line_bars(scene, i);
@@ -795,6 +824,9 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
         colour(out, e.colour);
         put(out, " " G " " G " " G " " G " " G " " G " |%s\n", e.x0, e.y0, e.x1, e.y1, e.text_x,
             e.text_y, e.name);
+        if (e.marker_shape != PLOTCORE_MARKER_CIRCLE || !e.marker_filled) {
+            put(out, "legend_marker %d %d\n", e.marker_shape, e.marker_filled);
+        }
     }
     if (legend > 0) {
         const plotcore_rect r = plotcore_scene_legend_rect(scene);
