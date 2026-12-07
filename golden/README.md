@@ -52,6 +52,7 @@ title, a mode) is the rest of the line.
 | `points cloud N SEED NAME` | add a scatter of `N` points made by `cloud` (below), named `NAME` |
 | `point_values I GEN ARGS...` | scatter `I`'s values, one a point, made by `GEN` |
 | `point_colours I SEED` | scatter `I`'s own colours: the walk's stream a byte at a time for red, green and blue, and 255 for alpha |
+| `point_labels I PREFIX` / `point_labels I` | scatter `I`'s labels, `PREFIX` and the element for each point; with no prefix, none |
 | `select I E...` / `clear_selection` | `set_selection(I, [E...])` / `clear_selection()` |
 | `click_point I K MODS` | press and release the left button on marker `K` of scatter `I`, as the last scene drew it |
 | `points_in X0 Y0 X1 Y1` | `points_in`, written as `points_in COUNT SUM`, where `SUM` adds `line * 1000003 + element * (i % 7 + 1)` over the `i`th pair |

@@ -619,3 +619,27 @@ set_text pointDrawing markers
 scene
 state
 set_text pointDrawing adaptive
+
+# --- labels at points ---------------------------------------------------------------
+# A few points far apart, each labelled beside it; a crowd, where a label over
+# one drawn already is left out and the selected point's is drawn first.
+clear
+set_text pointDrawing markers
+points cloud 12 21 few
+point_labels 0 run
+scene
+view 0.3 0.7 0.3 0.7
+scene
+reset
+points cloud 400 22 crowd
+point_labels 1 id
+select 1 7
+scene
+set_bool pointLabels 0
+scene
+set_bool pointLabels 1
+point_labels 0
+point_labels 1
+clear_selection
+set_text pointDrawing adaptive
+scene

@@ -148,6 +148,7 @@ struct Plot::Line
     std::vector<double> arrivingY;
     LineExtent pointY;
     Span pointX{0.0, 0.0};
+    std::vector<std::string> labels;
     double pointXPositive = 0.0;
     LineExtent values;
 
@@ -419,6 +420,24 @@ void Plot::setPointColours(int line, const std::uint8_t* rgba, long long count)
     }
     setTreeColours(held.points,
                    std::span<const std::uint8_t>(rgba, 4 * static_cast<std::size_t>(count)));
+}
+
+void Plot::setPointLabels(int line, std::vector<std::string> labels)
+{
+    Line& held = at(line);
+    if (held.kind != LineKind::Points || !held.finished) {
+        throw std::logic_error("plotcore::Plot: labels go to a finished scatter");
+    }
+    if (!labels.empty() && static_cast<long long>(labels.size()) != held.points.size()) {
+        throw std::invalid_argument("plotcore::Plot: a label a point");
+    }
+    held.labels = std::move(labels);
+}
+
+const std::vector<std::string>* Plot::pointLabels(int line) const
+{
+    const Line& held = at(line);
+    return held.labels.empty() ? nullptr : &held.labels;
 }
 
 LineKind Plot::kind(int line) const

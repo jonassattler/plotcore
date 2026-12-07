@@ -550,6 +550,13 @@ static void contract(void)
         CHECK(plotcore_get_number(figure, "focusLine", &focus) == PLOTCORE_OK && focus == -1);
     }
     CHECK(plotcore_set_text(figure, "selectionStyle", "dim") == PLOTCORE_OK);
+    /* Labels at points: one a point, or none. */
+    {
+        const char* two[] = {"a", "b"};
+        CHECK(plotcore_set_point_labels(figure, 0, two, 2) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_point_labels(figure, 0, NULL, 0) == PLOTCORE_OK);
+        CHECK(plotcore_set_point_labels(figure, 99, NULL, 0) == PLOTCORE_ERROR_RANGE);
+    }
     /* The crosshair reads a point's element and its value. */
     CHECK(plotcore_hover(figure, cx, cy) == PLOTCORE_OK);
     scene = plotcore_scene_new(figure);
@@ -1098,6 +1105,20 @@ static int runScript(const char* path, Out* out)
             }
             status = plotcore_set_point_colours(figure, target, rgba, n);
             free(rgba);
+        }
+        else if (strcmp(command, "point_labels") == 0) {
+            const int32_t target = atoi(words[1]);
+            const int64_t n = count > 2 ? plotcore_line_length(figure, target) : 0;
+            char** labels = malloc((size_t)(n > 0 ? n : 1) * sizeof(char*));
+            for (int64_t i = 0; i < n; ++i) {
+                labels[i] = malloc(strlen(words[2]) + 24);
+                sprintf(labels[i], "%s%lld", words[2], (long long)i);
+            }
+            status = plotcore_set_point_labels(figure, target, (const char* const*)labels, n);
+            for (int64_t i = 0; i < n; ++i) {
+                free(labels[i]);
+            }
+            free(labels);
         }
         else if (strcmp(command, "select") == 0) {
             int64_t chosen[60];

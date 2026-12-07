@@ -464,6 +464,13 @@ fn run(script: &str) -> Vec<String> {
                 }
                 figure.set_point_colours(target, Some(&colours))
             }
+            "point_labels" => {
+                let target = index(w[1]);
+                let n = if w.len() > 2 { figure.line_length(target).max(0) } else { 0 };
+                let labels: Vec<String> = (0..n).map(|k| format!("{}{k}", w[2])).collect();
+                let said: Vec<&str> = labels.iter().map(String::as_str).collect();
+                figure.set_point_labels(target, &said)
+            }
             "select" => {
                 let chosen: Vec<i64> = w[2..].iter().map(|v| v.parse().unwrap()).collect();
                 figure.set_selection(index(w[1]), &chosen)

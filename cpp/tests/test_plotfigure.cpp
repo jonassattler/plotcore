@@ -5643,3 +5643,119 @@ TEST_CASE("a dense scatter keeps its shape when it is drawn as an image", "[poin
     CHECK(covered > 5000);
     CHECK(off == 0);
 }
+
+namespace {
+
+/// The labels a scene drew beside points, as text marks of the data layer.
+std::vector<Mark> pointLabelsOf(const Scene& scene)
+{
+    std::vector<Mark> out;
+    for (const Mark& mark : scene.over) {
+        if (mark.layer == Mark::Layer::Data && mark.kind == Mark::Kind::Text &&
+            mark.text.role == TextRole::Note) {
+            out.push_back(mark);
+        }
+    }
+    return out;
+}
+
+/// A measure of six pixels a character and lines ten high, so a test knows
+/// how wide each label is.
+TextMeasure evenMeasure()
+{
+    return TextMeasure{
+        [](const std::string& text, TextRole) { return 6.0 * static_cast<double>(text.size()); },
+        [](TextRole) { return 10.0; }};
+}
+
+} // namespace
+
+TEST_CASE("a scatter's labels are drawn beside its points, and move with them", "[points][labels]")
+{
+    // Nine points far apart: every one labelled.
+    Figure figure;
+    const std::vector<double> x{0, 1, 2, 0, 1, 2, 0, 1, 2};
+    const std::vector<double> y{0, 0, 0, 1, 1, 1, 2, 2, 2};
+    (void)figure.plot().addPoints(x.data(), y.data(), 9, "runs");
+    figure.setSize(800.0, 500.0);
+    figure.setMeasure(evenMeasure());
+    FigureSettings settings = figure.settings();
+    settings.pointDrawing = PointDrawing::Markers;
+    figure.setSettings(settings);
+    std::vector<std::string> names;
+    for (int i = 0; i < 9; ++i) {
+        names.push_back("run " + std::to_string(i));
+    }
+    names[4].clear(); // a point with no label
+    figure.plot().setPointLabels(0, names);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    const std::vector<Mark> labels = pointLabelsOf(scene);
+    REQUIRE(labels.size() == 8);
+    for (const Mark& label : labels) {
+        const auto it = std::find_if(dots.markers.begin(), dots.markers.end(), [&](const Point& p) {
+            return std::abs(p.y() - label.from.y()) < 1e-9 && label.from.x() > p.x() &&
+                   label.from.x() < p.x() + dots.markerRadius + figure.style().gapXS + 1e-9;
+        });
+        CHECK(it != dots.markers.end());
+        CHECK(label.clipped);
+        CHECK(label.text.text.rfind("run ", 0) == 0);
+    }
+    // A pan moves them with their points.
+    figure.setViewRange(-1.0, 2.5, -0.5, 2.5);
+    const Scene moved = figure.scene();
+    const std::vector<Mark> panned = pointLabelsOf(moved);
+    const DrawnLine& still = moved.lines.front();
+    long long shown = 0;
+    for (std::size_t k = 0; k < still.markers.size(); ++k) {
+        const Point& p = still.markers[k];
+        shown += still.markerElements[k] != 4 && p.x() >= moved.area.x &&
+                         p.x() <= moved.area.x + moved.area.width
+                     ? 1
+                     : 0;
+    }
+    CHECK(shown >= 4);
+    CHECK(static_cast<long long>(panned.size()) == shown);
+    CHECK(panned.front().from.x() != labels.front().from.x());
+    // Off, there are none; cleared, none either.
+    settings.pointLabels = false;
+    figure.setSettings(settings);
+    CHECK(pointLabelsOf(figure.scene()).empty());
+    settings.pointLabels = true;
+    figure.setSettings(settings);
+    figure.plot().setPointLabels(0, {});
+    CHECK(pointLabelsOf(figure.scene()).empty());
+    CHECK_THROWS_AS(figure.plot().setPointLabels(0, {"one"}), std::invalid_argument);
+}
+
+TEST_CASE("labels that would overlap one drawn before them are left out, the top point's kept",
+          "[points][labels]")
+{
+    const Cloud c = cloud(20000, 91);
+    Figure figure = scatterOf(c);
+    figure.setMeasure(evenMeasure());
+    std::vector<std::string> names;
+    for (std::size_t i = 0; i < c.x.size(); ++i) {
+        names.push_back("#" + std::to_string(i));
+    }
+    figure.plot().setPointLabels(0, names);
+    figure.setSelection(0, std::vector<long long>{12345});
+    const Scene scene = figure.scene();
+    const std::vector<Mark> labels = pointLabelsOf(scene);
+    CHECK(labels.size() > 20);
+    CHECK(static_cast<int>(labels.size()) <= kMaxPointLabels);
+    // No two overlap.
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        for (std::size_t j = i + 1; j < labels.size(); ++j) {
+            const Mark& a = labels[i];
+            const Mark& b = labels[j];
+            const double aw = 6.0 * static_cast<double>(a.text.text.size());
+            const double bw = 6.0 * static_cast<double>(b.text.text.size());
+            const bool apart = a.from.x() + aw <= b.from.x() || b.from.x() + bw <= a.from.x() ||
+                               std::abs(a.from.y() - b.from.y()) >= 10.0;
+            CHECK(apart);
+        }
+    }
+    // The selected point is drawn on top, and so is its label: the first.
+    CHECK(labels.front().text.text == "#12345");
+}

@@ -259,6 +259,11 @@ def run(script: Path) -> List[str]:
                 state = (state * 1103515245 + 12345) & 0xFFFFFFFF
                 rgba[k] = 255 if k % 4 == 3 else (state >> 16) & 0xFF
             figure.set_point_colours(target, rgba.reshape(n, 4))
+        elif command == "point_labels":
+            target = int(w[1])
+            n = figure.line(target).length
+            figure.set_point_labels(target, [f"{w[2]}{k}" for k in range(n)] if len(w) > 2
+                                    else None)
         elif command == "select":
             figure.set_selection(int(w[1]), [int(v) for v in w[2:]])
         elif command == "clear_selection":

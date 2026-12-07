@@ -207,6 +207,7 @@ _DECLARATIONS = {
     "plotcore_append_points": (_status, [_figure, c_int32, _doubles, _doubles, c_int64]),
     "plotcore_set_point_values": (_status, [_figure, c_int32, _doubles, c_int64]),
     "plotcore_set_point_colours": (_status, [_figure, c_int32, _bytes, c_int64]),
+    "plotcore_set_point_labels": (_status, [_figure, c_int32, POINTER(c_char_p), c_int64]),
     "plotcore_point_at": (
         c_int32,
         [_figure, c_double, c_double, c_double, c_int32, POINTER(Picked)],

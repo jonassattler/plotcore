@@ -219,6 +219,7 @@ const Field<bool FigureSettings::*> kBools[] = {
     {"paneMessage", &FigureSettings::paneMessage},
     {"lineGestures", &FigureSettings::lineGestures},
     {"pointGestures", &FigureSettings::pointGestures},
+    {"pointLabels", &FigureSettings::pointLabels},
     {"viewGestures", &FigureSettings::viewGestures},
     {"pointClicks", &FigureSettings::pointClicks},
     {"xAxis", &FigureSettings::xAxis},
@@ -761,6 +762,29 @@ plotcore_status plotcore_set_point_colours(plotcore_figure* figure, int32_t line
     }
     return guarded([&] {
         figure->figure.plot().setPointColours(line, rgba, rgba != nullptr ? count : 0);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_point_labels(plotcore_figure* figure, int32_t line,
+                                          const char* const* labels, int64_t count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (!isPoints(figure, line) || !figure->figure.plot().ready(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "labels go to a finished scatter");
+    }
+    if (labels != nullptr && count > 0 && count != figure->figure.plot().length(line)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a label a point");
+    }
+    std::vector<std::string> copied;
+    if (labels != nullptr && count > 0) {
+        copied.reserve(static_cast<std::size_t>(count));
+        for (int64_t i = 0; i < count; ++i) {
+            copied.emplace_back(labels[i] != nullptr ? labels[i] : "");
+        }
+    }
+    return guarded([&] {
+        figure->figure.plot().setPointLabels(line, std::move(copied));
         return PLOTCORE_OK;
     });
 }

@@ -493,6 +493,27 @@ def test_a_selection_marked_squares_its_points_and_a_focus_rings_one():
     assert not over(plotcore.MarkKind.BOX)
 
 
+def test_a_scatter_s_points_are_labelled_beside_them_and_a_crowd_keeps_the_top_ones():
+    x, y = cloud(2000)
+    figure = scatter_of(x, y)
+    figure.set_point_labels(0, [f"#{k}" for k in range(len(x))])
+    figure.set_selection(0, [42])
+
+    def labels():
+        return [m for m in figure.scene().over
+                if m.layer == plotcore.Layer.DATA and m.kind == plotcore.MarkKind.TEXT]
+
+    drawn = labels()
+    assert 0 < len(drawn) < len(x) and drawn[0].text == "#42"
+    figure.settings["pointLabels"] = False
+    assert not labels()
+    figure.settings["pointLabels"] = True
+    with pytest.raises(plotcore.Error):
+        figure.set_point_labels(0, ["one"])
+    figure.set_point_labels(0, None)
+    assert not labels()
+
+
 def test_a_scatter_s_marker_is_its_shape_and_its_swatch_is_that_marker():
     x, y = cloud(300)
     figure = scatter_of(x, y)

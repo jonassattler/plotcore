@@ -477,6 +477,13 @@ PLOTCORE_API plotcore_status plotcore_set_point_values(plotcore_figure* figure, 
  * premultiplied -- which beats its value; null or zero clears them. */
 PLOTCORE_API plotcore_status plotcore_set_point_colours(plotcore_figure* figure, int32_t line,
                                                         const uint8_t* rgba, int64_t count);
+/* A label a point of a finished scatter, UTF-8, in the order they were handed
+ * over and copied; a null or empty one labels its point with nothing, and null
+ * or zero clears them. Each is drawn beside its point while the setting
+ * `pointLabels` is on: the point drawn on top first, and a label that would
+ * overlap one drawn already left out. */
+PLOTCORE_API plotcore_status plotcore_set_point_labels(plotcore_figure* figure, int32_t line,
+                                                       const char* const* labels, int64_t count);
 
 /* What is under (px, py): the point of a scatter whose dot covers it, the
  * last drawn of any, or else the point or sample nearest it within `reach`
@@ -548,7 +555,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           paneMessage lineGestures legend bundle dark paper stacked
  *           colours.reversed colours.custom
  *           pointGestures colourReversed colourLog colourBar
- *           viewGestures xAxis yAxis pointClicks
+ *           viewGestures xAxis yAxis pointClicks pointLabels
  *   number  gridStepX gridStepY xLogBase yLogBase highlighted colours.from
  *           colours.to
  *           focusLine focusElement (an element ringed over everything; -1

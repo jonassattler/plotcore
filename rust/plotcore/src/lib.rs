@@ -1099,6 +1099,22 @@ impl Figure {
         check(unsafe { sys::plotcore_set_point_colours(self.raw(), line, pointer, count as i64) })
     }
 
+    /// A label a point, drawn beside it -- the point drawn on top labelled
+    /// first, and a label that would overlap one drawn already left out. An
+    /// empty label labels its point with nothing; none clears them.
+    pub fn set_point_labels(&mut self, line: i32, labels: &[&str]) -> Result<()> {
+        let kept = labels.iter().map(|label| c_string(label)).collect::<Result<Vec<_>>>()?;
+        let pointers: Vec<*const c_char> = kept.iter().map(|label| label.as_ptr()).collect();
+        let (pointer, count) = if pointers.is_empty() {
+            (std::ptr::null(), 0)
+        } else {
+            (pointers.as_ptr(), pointers.len())
+        };
+        // SAFETY: `count` strings at `pointer`, copied in the call; `kept` holds
+        // them until it returns.
+        check(unsafe { sys::plotcore_set_point_labels(self.raw(), line, pointer, count as i64) })
+    }
+
     /// A line, or a scatter's points.
     pub fn line_kind(&self, line: i32) -> LineKind {
         // SAFETY: a read of the figure.
@@ -2036,6 +2052,34 @@ mod tests {
         assert!(figure.remove_reference(upper).is_err());
         figure.clear_references().unwrap();
         assert_eq!(data(&figure.scene().unwrap()), 0);
+    }
+
+    #[test]
+    fn a_scatter_s_points_are_labelled_beside_them_and_a_crowd_keeps_the_top_ones() {
+        let x: Vec<f64> = (0..400).map(|i| f64::from(i % 20)).collect();
+        let y: Vec<f64> = (0..400).map(|i| f64::from(i / 20)).collect();
+        let mut figure = Figure::new();
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.add_points(&x, &y, "runs").unwrap();
+        let names: Vec<String> = (0..400).map(|k| format!("run {k}")).collect();
+        let said: Vec<&str> = names.iter().map(String::as_str).collect();
+        figure.set_point_labels(0, &said).unwrap();
+        figure.set_selection(0, &[42]).unwrap();
+        let labels = |figure: &mut Figure| -> Vec<String> {
+            let scene = figure.scene().unwrap();
+            scene
+                .over
+                .into_iter()
+                .filter(|m| m.layer == Layer::Data && m.kind == MarkKind::Text)
+                .map(|m| m.text)
+                .collect()
+        };
+        let drawn = labels(&mut figure);
+        assert!(!drawn.is_empty() && drawn.len() < 400);
+        assert_eq!(drawn[0], "run 42");
+        assert!(figure.set_point_labels(0, &["one"]).is_err());
+        figure.set_point_labels(0, &[]).unwrap();
+        assert!(labels(&mut figure).is_empty());
     }
 
     #[test]

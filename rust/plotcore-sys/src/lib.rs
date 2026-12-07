@@ -373,6 +373,12 @@ unsafe extern "C" {
         values: *const c_double,
         count: i64,
     ) -> plotcore_status;
+    pub fn plotcore_set_point_labels(
+        figure: *mut plotcore_figure,
+        line: i32,
+        labels: *const *const c_char,
+        count: i64,
+    ) -> plotcore_status;
     pub fn plotcore_set_point_colours(
         figure: *mut plotcore_figure,
         line: i32,

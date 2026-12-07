@@ -168,6 +168,16 @@ public:
         return std::nullopt;
     }
 
+    /// A scatter's labels, one a point by element, an empty one for a point
+    /// with none; null for a line with no labels, which is every line of a
+    /// source that labels nothing. Valid until the source is next asked
+    /// something that is not const.
+    [[nodiscard]] virtual const std::vector<std::string>* pointLabels(int line) const
+    {
+        (void)line;
+        return nullptr;
+    }
+
     // --- points ------------------------------------------------------------------
     /// Which kind of line this is. Every line of a source that has no scatters
     /// is a line.

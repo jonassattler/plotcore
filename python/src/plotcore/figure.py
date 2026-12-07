@@ -416,6 +416,17 @@ class Figure:
             self._handle, int(line), rgba.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
             rgba.shape[0]))
 
+    def set_point_labels(self, line: int, labels) -> None:
+        """A label a point, drawn beside it -- the point drawn on top labelled
+        first, and a label that would overlap one drawn already left out. An
+        empty label labels its point with nothing; None clears them."""
+        if labels is None:
+            _check(_lib.plotcore_set_point_labels(self._handle, int(line), None, 0))
+            return
+        words = [_encode(str(label)) for label in labels]
+        said = (ctypes.c_char_p * max(1, len(words)))(*words)
+        _check(_lib.plotcore_set_point_labels(self._handle, int(line), said, len(words)))
+
     def point_at(self, x: float, y: float, reach: float = 12.0,
                  points_only: bool = False) -> Optional[Tuple[int, int, float, float]]:
         """What is under (x, y): the scatter's point whose dot covers it, the

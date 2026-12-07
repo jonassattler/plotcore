@@ -1649,6 +1649,21 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
         centres[k] = Point(at.x() + lay.area.x, at.y() + lay.area.y);
     });
 
+    // The labelled points drawn on the pane, as markers or in the image: which
+    // of them is labelled is worked out with every scatter's (compose).
+    if (const std::vector<std::string>* labels = source().pointLabels(index);
+        labels != nullptr && settings_.pointLabels) {
+        const PaneRect& a = lay.area;
+        for (std::size_t k = 0; k < slots.size(); ++k) {
+            const std::uint32_t element = tree->element[slots[k]];
+            const Point c = centres[k];
+            if (element < labels->size() && !(*labels)[element].empty() && c.x() >= a.x &&
+                c.x() <= a.x + a.width && c.y() >= a.y && c.y() <= a.y + a.height) {
+                labelled_.push_back({index, element, c, marker.reach()});
+            }
+        }
+    }
+
     // The selection as squares, one round each selected point drawn: the walk
     // draws a selected point last in its cell, so every cell that holds one
     // shows one, and there are never more than the pane has cells. One square
@@ -2035,6 +2050,7 @@ Scene Figure::compose(const SceneRequest& request)
     Scene scene;
     selectionMarks_.clear();
     inked_.clear();
+    labelled_.clear();
     scene.width = width_;
     scene.height = height_;
     scene.ground = chrome.ground;
@@ -2469,6 +2485,76 @@ Scene Figure::compose(const SceneRequest& request)
         scene.over.push_back(square);
     }
     selectionMarks_.clear();
+
+    // Labels beside their points, over the lines: the point drawn on top
+    // first, so where two would overlap the one left out is the one under,
+    // as its point is. Kept apart on a grid of cells, each holding the labels
+    // over it; a label whose first letter would fall on one is not measured
+    // at all, and a frame measures a few times as many as it may draw and
+    // no more, so a cloud of a million labelled points costs what a few
+    // hundred do.
+    if (!labelled_.empty()) {
+        const double height = measure_.height(TextRole::Note);
+        constexpr double kCell = 32.0;
+        std::vector<PaneRect> placed;
+        std::map<std::pair<long long, long long>, std::vector<std::size_t>> cells;
+        const auto cellsOf = [&](const PaneRect& box, auto&& each) {
+            for (auto cy = static_cast<long long>(std::floor(box.y / kCell));
+                 cy <= static_cast<long long>(std::floor((box.y + box.height) / kCell)); ++cy) {
+                for (auto cx = static_cast<long long>(std::floor(box.x / kCell));
+                     cx <= static_cast<long long>(std::floor((box.x + box.width) / kCell)); ++cx) {
+                    if (each(std::pair{cx, cy})) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        const auto taken = [&](const PaneRect& box) {
+            return cellsOf(box, [&](const std::pair<long long, long long>& cell) {
+                const auto found = cells.find(cell);
+                if (found == cells.end()) {
+                    return false;
+                }
+                return std::any_of(found->second.begin(), found->second.end(), [&](std::size_t i) {
+                    const PaneRect& o = placed[i];
+                    return box.x < o.x + o.width && o.x < box.x + box.width &&
+                           box.y < o.y + o.height && o.y < box.y + box.height;
+                });
+            });
+        };
+        int measured = 0;
+        for (auto it = labelled_.rbegin(); it != labelled_.rend(); ++it) {
+            if (static_cast<int>(placed.size()) >= kMaxPointLabels ||
+                measured >= 4 * kMaxPointLabels) {
+                break;
+            }
+            const double left = it->centre.x() + it->reach + s.gapXS;
+            const double top = it->centre.y() - height / 2.0;
+            if (taken(PaneRect{left, top, 1.0, height})) {
+                continue;
+            }
+            const std::string& text = (*source().pointLabels(it->line))[it->element];
+            ++measured;
+            const PaneRect box{left, top, measure_.width(text, TextRole::Note), height};
+            if (taken(box)) {
+                continue;
+            }
+            placed.push_back(box);
+            (void)cellsOf(box, [&](const std::pair<long long, long long>& cell) {
+                cells[cell].push_back(placed.size() - 1);
+                return false;
+            });
+            TextItem said;
+            said.text = said.base = text;
+            said.at = Point(left, it->centre.y());
+            said.down = TextItem::Align::Middle;
+            said.role = TextRole::Note;
+            said.colour = chrome.text;
+            scene.over.push_back(written(std::move(said), Mark::Layer::Data, true));
+        }
+    }
+    labelled_.clear();
 
     // --- the frame ------------------------------------------------------------------
     // All four sides, a hairline wider and taller than the pane: the left rule
@@ -3943,6 +4029,7 @@ std::string Figure::state(bool withLines) const
         .set("selectionStyle", Value::of(std::string(selectionStyleName(settings_.selectionStyle))))
         .set("pointDrawing", Value::of(std::string(pointDrawingName(settings_.pointDrawing))))
         .set("pointGestures", Value::of(settings_.pointGestures))
+        .set("pointLabels", Value::of(settings_.pointLabels))
         .set("colourMap", Value::of(settings_.colourMap))
         .set("colourReversed", Value::of(settings_.colourReversed))
         .set("colourLog", Value::of(settings_.colourLog))
@@ -4012,6 +4099,7 @@ bool Figure::restore(const std::string& text)
     (void)pointDrawingOf(root.textOr("pointDrawing", pointDrawingName(next.pointDrawing)),
                          next.pointDrawing);
     next.pointGestures = root.boolOr("pointGestures", next.pointGestures);
+    next.pointLabels = root.boolOr("pointLabels", next.pointLabels);
     next.colourMap = root.textOr("colourMap", next.colourMap);
     next.colourReversed = root.boolOr("colourReversed", next.colourReversed);
     next.colourLog = root.boolOr("colourLog", next.colourLog);

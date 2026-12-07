@@ -286,6 +286,11 @@ enum class DoubleClick
 [[nodiscard]] const char* doubleClickName(DoubleClick click);
 [[nodiscard]] bool doubleClickOf(const std::string& name, DoubleClick& out);
 
+/// The most labels at points a frame draws, every scatter's together: more
+/// than a pane holds side by side, so a frame stops measuring text once it has
+/// placed them, however many points are labelled.
+inline constexpr int kMaxPointLabels = 512;
+
 /// How a scatter's selection is shown.
 enum class SelectionStyle
 {
@@ -422,6 +427,9 @@ struct FigureSettings
     DoubleClick doubleClick = DoubleClick::Fit;
     /// How a scatter's selection is shown.
     SelectionStyle selectionStyle = SelectionStyle::Dim;
+    /// Whether a scatter's labels (Plot::setPointLabels) are drawn beside its
+    /// points.
+    bool pointLabels = true;
     /// The focus: an element of a line or a scatter, ringed over everything,
     /// which neither dims nor selects anything -- the run a table's cursor is
     /// on. -1 for none. Not written into a view's state: it names data.
@@ -1292,6 +1300,17 @@ private:
     /// colour -- by value or by colours of their own -- whose swatch is
     /// therefore drawn in ink.
     std::vector<int> inked_;
+    /// The labelled points a frame's scatters drew, in the order drawn, each
+    /// to be labelled beside where it is if nothing labelled after it is
+    /// there already.
+    struct Labelled
+    {
+        int line = -1;
+        std::uint32_t element = 0;
+        Point centre;
+        double reach = 0.0;
+    };
+    std::vector<Labelled> labelled_;
     PointWalk pointsWalked_;
     FigureStyle style_;
     TextMeasure measure_;
