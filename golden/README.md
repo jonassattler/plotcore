@@ -31,8 +31,10 @@ title, a mode) is the rest of the line.
 | `budget BYTES` | `set_budget_bytes(BYTES)` |
 | `set_bool K V`, `set_number K V`, `set_text K TEXT` | the named setting |
 | `set_colour K R G B A` | the named colour |
+| `style K V` | the named measurement of the style |
 | `line_bool I K V`, `line_number I K V`, `line_text I K TEXT` | line `I`'s setting |
 | `line_colour I R G B A` | line `I`'s own colour |
+| `line_dashed I COUNT FROM TO` | line `I` dashed from element `FROM` up to `TO`, of `COUNT` flags; a `COUNT` of 0 draws it whole |
 | `wheel X Y DELTA MODS` | `wheel(X, Y, DELTA, MODS)` |
 | `press X Y BUTTON MODS`, `move X Y MODS`, `release X Y BUTTON MODS` | the pointer |
 | `double X Y BUTTON`, `hover X Y`, `leave`, `reset` | the same names |

@@ -95,6 +95,8 @@ struct Plot::Line
     std::vector<double> time;
     bool timeSorted = false;
     bool timeAscending = true;
+    /// The elements drawn dashed, each a first and a last.
+    std::vector<std::pair<long long, long long>> dashed;
 
     // The folds, kept until what they were folded for changes. Mutable,
     // because drawing is const and folding is how it is answered.
@@ -503,6 +505,66 @@ void Plot::setLineTime(int line, const double* values, long long count)
     held.time.assign(values, values + std::max<long long>(values == nullptr ? 0 : count, 0));
     orderOf(held.time, held.timeSorted, held.timeAscending);
     held.forget();
+}
+
+void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
+{
+    Line& held = at(line);
+    if (held.kind == LineKind::Points) {
+        throw std::logic_error("plotcore::Plot: a scatter's points join nothing to dash");
+    }
+    if (count != 0 && (flags == nullptr || count != held.length)) {
+        throw std::invalid_argument("plotcore::Plot: a flag an element, as many as the line has");
+    }
+    held.dashed.clear();
+    for (long long i = 0; i < count; ++i) {
+        if (flags[i] == 0) {
+            continue;
+        }
+        if (!held.dashed.empty() && held.dashed.back().second == i - 1) {
+            held.dashed.back().second = i;
+        }
+        else {
+            held.dashed.emplace_back(i, i);
+        }
+    }
+}
+
+double Plot::xOfElement(const Line& line, long long i) const
+{
+    if (const std::vector<double>* time = timeOf(line)) {
+        return i >= 0 && i < static_cast<long long>(time->size())
+                   ? (*time)[static_cast<std::size_t>(i)]
+                   : std::numeric_limits<double>::quiet_NaN();
+    }
+    return indexStart_ + static_cast<double>(i) * indexStep_;
+}
+
+std::vector<Span> Plot::dashedStretches(int line) const
+{
+    const Line& held = at(line);
+    std::vector<Span> out;
+    out.reserve(held.dashed.size());
+    for (const auto& [first, last] : held.dashed) {
+        const double low = xOfElement(held, first);
+        const double high = xOfElement(held, last);
+        if (!std::isfinite(low) || !std::isfinite(high)) {
+            continue;
+        }
+        // A quarter of the way to the element beside each end, or of the way
+        // to the one inside it where the line ends there.
+        const auto reach = [&](long long at, long long beside, long long inside) {
+            const double next =
+                xOfElement(held, beside >= 0 && beside < held.length ? beside : inside);
+            const double here = xOfElement(held, at);
+            return std::isfinite(next) ? std::abs(next - here) / 4.0 : 0.0;
+        };
+        const double lowReach = reach(first, first - 1, first + 1);
+        const double highReach = reach(last, last + 1, last - 1);
+        out.push_back(Span{std::min(low, high) - (low <= high ? lowReach : highReach),
+                           std::max(low, high) + (low <= high ? highReach : lowReach)});
+    }
+    return out;
 }
 
 bool Plot::hasTime(int line) const

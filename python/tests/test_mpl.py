@@ -96,6 +96,19 @@ def test_an_axis_left_out_and_a_bare_frame_keep_the_grid_and_number_nothing():
         assert any(line.get_visible() for line in axis.get_gridlines())
 
 
+def test_a_dashed_line_is_its_dashes_and_its_swatch_says_so():
+    figure = plotcore.Figure()
+    figure.add_line(np.arange(200.0), "model")
+    flags = np.zeros(200, dtype=bool)
+    flags[120:] = True
+    figure.set_line_dashed(0, flags)
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    drawn = ax.get_lines()[0]
+    assert np.isnan(drawn.get_xdata()).sum() > 5, "the dashes are breaks in the data"
+    swatch = ax.get_legend().legend_handles[0]
+    assert swatch.get_linestyle() == "--"
+
+
 def test_an_axis_of_its_own_is_a_twin_with_that_window():
     figure = plotcore.Figure()
     figure.add_line(np.arange(1000.0), "common")

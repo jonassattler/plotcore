@@ -121,6 +121,22 @@ static void contract(void)
     CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);
+    /* A width and a dash of its own, and stretches of it dashed. */
+    CHECK(plotcore_set_line_number(figure, 0, "width", -1.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_text(figure, 0, "dash", "wavy") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_text(figure, 0, "dash", "dotted") == PLOTCORE_OK);
+    CHECK(plotcore_get_line_text(figure, 0, "dash", name, sizeof name, NULL) == PLOTCORE_OK &&
+          strcmp(name, "dotted") == 0);
+    CHECK(plotcore_set_line_text(figure, 0, "dash", "solid") == PLOTCORE_OK);
+    uint8_t flags[1000];
+    memset(flags, 0, sizeof flags);
+    flags[500] = flags[501] = 1;
+    CHECK(plotcore_set_line_dashed(figure, 0, flags, 999) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_line_has_dashes(figure, 0) == 0);
+    CHECK(plotcore_set_line_dashed(figure, 0, flags, 1000) == PLOTCORE_OK);
+    CHECK(plotcore_line_has_dashes(figure, 0) == 1);
+    CHECK(plotcore_set_line_dashed(figure, 0, NULL, 0) == PLOTCORE_OK);
+    CHECK(plotcore_line_has_dashes(figure, 0) == 0);
 
     /* A line that does not exist is a range, a setting that does not exist an
      * argument, and a call out of order a state. */
@@ -1020,6 +1036,17 @@ static int runScript(const char* path, Out* out)
         else if (strcmp(command, "clear") == 0) {
             status = plotcore_clear(figure);
         }
+        else if (strcmp(command, "line_dashed") == 0) {
+            /* line_dashed I COUNT FROM TO: elements FROM up to TO of COUNT. */
+            const int64_t count = atoll(words[2]);
+            uint8_t* flags = (uint8_t*)calloc((size_t)count + 1, 1);
+            for (int64_t i = atoll(words[3]); i < atoll(words[4]) && i < count; ++i) {
+                flags[i] = 1;
+            }
+            status =
+                plotcore_set_line_dashed(figure, atoi(words[1]), count > 0 ? flags : NULL, count);
+            free(flags);
+        }
         else if (strcmp(command, "time") == 0 || strcmp(command, "line_time") == 0) {
             const int own = strcmp(command, "line_time") == 0;
             if (!own && strcmp(words[1], "none") == 0) {
@@ -1040,6 +1067,9 @@ static int runScript(const char* path, Out* out)
         }
         else if (strcmp(command, "set_bool") == 0) {
             status = plotcore_set_bool(figure, words[1], atoi(words[2]));
+        }
+        else if (strcmp(command, "style") == 0) {
+            status = plotcore_set_style(figure, words[1], atof(words[2]));
         }
         else if (strcmp(command, "set_number") == 0) {
             status = plotcore_set_number(figure, words[1], atof(words[2]));

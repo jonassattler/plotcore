@@ -191,6 +191,7 @@ _DECLARATIONS = {
     "plotcore_get_line_name": (_status, [_figure, c_int32, c_char_p, c_int64, POINTER(c_int64)]),
     "plotcore_line_ready": (c_int32, [_figure, c_int32]),
     "plotcore_line_has_time": (c_int32, [_figure, c_int32]),
+    "plotcore_line_has_dashes": (c_int32, [_figure, c_int32]),
     "plotcore_line_kind": (c_int32, [_figure, c_int32]),
     "plotcore_add_points": (
         _status,
@@ -214,6 +215,7 @@ _DECLARATIONS = {
     "plotcore_set_index_axis": (_status, [_figure, c_double, c_double]),
     "plotcore_set_time": (_status, [_figure, _doubles, c_int64]),
     "plotcore_set_line_time": (_status, [_figure, c_int32, _doubles, c_int64]),
+    "plotcore_set_line_dashed": (_status, [_figure, c_int32, _bytes, c_int64]),
     "plotcore_set_appetite": (_status, [_figure, c_int]),
     "plotcore_set_budget_bytes": (_status, [_figure, c_int64]),
     "plotcore_budget_bytes": (c_int64, [_figure]),

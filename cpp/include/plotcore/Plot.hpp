@@ -111,6 +111,15 @@ public:
     void setLineTime(int line, const double* values, long long count);
     [[nodiscard]] bool hasTime(int line) const;
 
+    // --- how it is drawn -----------------------------------------------------
+    /// Draw `line` dashed where `flags` is set, one flag an element, `count`
+    /// of them as many as the line has -- or none, to draw it whole again. A
+    /// stroke's segment is dashed when both its ends are flagged: what a
+    /// model extrapolates, in a line of what it also interpolates. A
+    /// scatter, whose points join nothing, refuses it.
+    void setLineDashed(int line, const std::uint8_t* flags, long long count);
+    [[nodiscard]] std::vector<Span> dashedStretches(int line) const override;
+
     // --- holding -----------------------------------------------------------
     /// The share of the machine the lines may hold between them, as a tier...
     void setAppetite(Appetite appetite);
@@ -177,6 +186,9 @@ private:
     [[nodiscard]] long long lineBudget() const;
     void fitAll();
     [[nodiscard]] const std::vector<double>* timeOf(const Line& line) const;
+    /// The x of element `i` of `line`: its time, or the index axis's; NaN past
+    /// the end of a time base.
+    [[nodiscard]] double xOfElement(const Line& line, long long i) const;
     [[nodiscard]] bool positionsOf(const Line& line, double xLow, double xHigh, double& low,
                                    double& high) const;
     void foldSummary(Line& line) const;

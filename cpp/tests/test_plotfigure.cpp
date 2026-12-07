@@ -4621,3 +4621,139 @@ TEST_CASE("a line's own markers say more than the figure's", "[figure]")
     REQUIRE(again.lineSettings(1).markers == std::optional<bool>(false));
     REQUIRE_FALSE(again.lineSettings(0).markers.has_value());
 }
+
+namespace {
+
+double runLength(const std::vector<Point>& run)
+{
+    double length = 0.0;
+    for (std::size_t i = 1; i < run.size(); ++i) {
+        length += std::hypot(run[i].x() - run[i - 1].x(), run[i].y() - run[i - 1].y());
+    }
+    return length;
+}
+
+} // namespace
+
+TEST_CASE("a line is as wide as it says, and dashed or dotted by length on the pane",
+          "[figure][dash]")
+{
+    Figure figure = figureOf({ramp(50, 0.0, 1.0), ramp(50, 10.0, 1.0)});
+    LineSettings heavy;
+    heavy.width = 3.0;
+    heavy.dash = Dash::Dashed;
+    figure.setLineSettings(1, heavy);
+    const FigureStyle& s = figure.style();
+    const Scene scene = figure.scene();
+    const DrawnLine& solid = drawnOf(scene, 0);
+    const DrawnLine& dashed = drawnOf(scene, 1);
+    REQUIRE(solid.width == s.lineWidth);
+    REQUIRE(solid.runs.size() == 1);
+    REQUIRE(dashed.width == 3.0);
+    REQUIRE(dashed.runs.size() > 10);
+    REQUIRE(dashed.values.size() == dashed.runs.size()); // cut alike
+    double drawn = 0.0;
+    for (std::size_t i = 0; i < dashed.runs.size(); ++i) {
+        REQUIRE(dashed.values[i].size() == dashed.runs[i].size());
+        const double length = runLength(dashed.runs[i]);
+        REQUIRE(length <= s.dashLength + 1e-6);
+        drawn += length;
+    }
+    const double whole = runLength(solid.runs.front());
+    REQUIRE(drawn ==
+            Approx(whole * s.dashLength / (s.dashLength + s.dashGap)).margin(s.dashLength));
+
+    // Dotted: dots as long as the line is wide.
+    heavy.dash = Dash::Dotted;
+    figure.setLineSettings(1, heavy);
+    const Scene dots = figure.scene();
+    for (const std::vector<Point>& run : drawnOf(dots, 1).runs) {
+        REQUIRE(runLength(run) <= 3.0 + 1e-6);
+    }
+    REQUIRE(drawnOf(dots, 1).runs.size() > drawnOf(scene, 1).runs.size());
+
+    // Highlighted, it is doubled as a line of the style's width is.
+    FigureSettings settings = figure.settings();
+    settings.highlighted = 1;
+    figure.setSettings(settings);
+    REQUIRE(drawnOf(figure.scene(), 1).width == 6.0);
+
+    Figure again = figureOf({ramp(50, 0.0, 1.0), ramp(50, 10.0, 1.0)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.lineSettings(1).width == 3.0);
+    REQUIRE(again.lineSettings(1).dash == Dash::Dotted);
+}
+
+TEST_CASE("a line dashed in stretches is one line, solid where it is not, and reads as one",
+          "[figure][dash]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 1.0)});
+    std::vector<std::uint8_t> flags(100, 0);
+    for (std::size_t i = 60; i < 100; ++i) {
+        flags[i] = 1; // what the model extrapolates
+    }
+    figure.plot().setLineDashed(0, flags.data(), 100);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.lines.size() == 1);
+    const DrawnLine& line = scene.lines.front();
+    REQUIRE(line.runs.size() > 3);
+    // The first run is the solid stretch, to element 60 and its first dash.
+    const std::optional<Point> at60 = figure.pixelAt(60.0, 60.0);
+    REQUIRE(at60.has_value());
+    const std::vector<Point>& first = line.runs.front();
+    REQUIRE(first.front().x() == Approx(scene.area.x).margin(1.0));
+    // ...measured along the line, which climbs.
+    const double toSixty = std::hypot(at60->x() - first.front().x(), at60->y() - first.front().y());
+    REQUIRE(runLength(first) == Approx(toSixty + figure.style().dashLength).margin(1e-6));
+    // Everything after it is dashes.
+    for (std::size_t i = 1; i < line.runs.size(); ++i) {
+        REQUIRE(runLength(line.runs[i]) <= figure.style().dashLength + 1e-6);
+        REQUIRE(line.runs[i].front().x() > at60->x());
+    }
+    // One line, with one reading, in its dashes as in its solid stretch.
+    figure.hover(at60->x() + 100.0, scene.area.y + 10.0);
+    REQUIRE(figure.scene().reading.line == 0);
+
+    // A dashed stretch on a line dotted says dotted; none puts it back whole.
+    LineSettings dotted;
+    dotted.dash = Dash::Dotted;
+    figure.setLineSettings(0, dotted);
+    const Scene dots = figure.scene();
+    REQUIRE(runLength(dots.lines.front().runs.back()) <= figure.style().lineWidth + 1e-6);
+    figure.setLineSettings(0, LineSettings{});
+    figure.plot().setLineDashed(0, nullptr, 0);
+    REQUIRE(figure.scene().lines.front().runs.size() == 1);
+    REQUIRE_THROWS(figure.plot().setLineDashed(0, flags.data(), 99));
+}
+
+TEST_CASE("a dashed line's swatch is dashes, and a wide line's is as wide", "[figure][dash]")
+{
+    Figure figure = figureOf({ramp(50, 0.0, 1.0), ramp(50, 10.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const auto swatches = [&] {
+        long long boxes = 0;
+        double tallest = 0.0;
+        const Scene scene = figure.scene();
+        for (const Mark& mark : scene.over) {
+            if (mark.kind == Mark::Kind::Box && mark.from.y() > scene.legendRect.y &&
+                mark.to.y() < scene.legendRect.y + scene.legendRect.height &&
+                mark.from.x() > scene.legendRect.x) {
+                ++boxes;
+                tallest = std::max(tallest, mark.to.y() - mark.from.y());
+            }
+        }
+        return std::pair{boxes, tallest};
+    };
+    const auto [plain, plainHeight] = swatches();
+    REQUIRE(plain == 2);
+    REQUIRE(plainHeight == figure.style().accentWidth);
+    LineSettings heavy;
+    heavy.width = 5.0;
+    heavy.dash = Dash::Dashed;
+    figure.setLineSettings(1, heavy);
+    const auto [cut, cutHeight] = swatches();
+    REQUIRE(cut == 3);
+    REQUIRE(cutHeight == 5.0);
+}

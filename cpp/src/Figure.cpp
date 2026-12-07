@@ -1072,6 +1072,30 @@ bool wheelZoomOf(const std::string& name, WheelZoom& out)
     return false;
 }
 
+const char* dashName(Dash dash)
+{
+    switch (dash) {
+    case Dash::Dashed:
+        return "dashed";
+    case Dash::Dotted:
+        return "dotted";
+    case Dash::Solid:
+        break;
+    }
+    return "solid";
+}
+
+bool dashOf(const std::string& name, Dash& out)
+{
+    for (const Dash dash : {Dash::Solid, Dash::Dashed, Dash::Dotted}) {
+        if (name == dashName(dash)) {
+            out = dash;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* doubleClickName(DoubleClick click)
 {
     return click == DoubleClick::Empty ? "empty" : "fit";
@@ -1879,7 +1903,9 @@ Scene Figure::compose(const SceneRequest& request)
         line.opacity = settings_.paper ? 1.0
                                        : seriesOpacity(series, count, settings_.highlighted,
                                                        settings_.bundle, settings_.dark);
-        line.width = seriesWidth(series, settings_.highlighted, s.lineWidth);
+        const LineSettings own = lineSettings(index);
+        line.width =
+            seriesWidth(series, settings_.highlighted, own.width > 0.0 ? own.width : s.lineWidth);
         const LineWindow window = windowOf(k);
         if (window.own) {
             line.ownY = true;
@@ -1910,8 +1936,8 @@ Scene Figure::compose(const SceneRequest& request)
         };
         // Whether bars take any of this line, and which. Done now, because the
         // stroke the values and the triangles are made of depends on it.
-        const bool marks = lineSettings(index).markers.value_or(settings_.markers) &&
-                           !line.summarised && !result.decimated;
+        const bool marks =
+            own.markers.value_or(settings_.markers) && !line.summarised && !result.decimated;
         LineBars bars;
         const bool barred = settings_.drawing != LineDrawing::Stroke && want.bars &&
                             barsOf(index, line, view, !request.picture, bars);
@@ -1932,6 +1958,41 @@ Scene Figure::compose(const SceneRequest& request)
         else if (barred) {
             points.clear();
             runs.clear();
+        }
+        // Dashed where the line says, or where its source does: cut here, in
+        // the upright pane and before anything is made of the stroke, so that
+        // its values, its triangles and its runs are cut alike, and by length
+        // on the pane, so that a dash is a dash at every zoom.
+        const std::vector<Span> stretches = source().dashedStretches(index);
+        if ((own.dash != Dash::Solid || !stretches.empty()) && !points.empty()) {
+            std::vector<unsigned char> cut(points.size(), stretches.empty() ? 1 : 0);
+            if (!stretches.empty()) {
+                std::vector<Span> sorted = stretches;
+                std::sort(sorted.begin(), sorted.end(),
+                          [](const Span& p, const Span& q) { return p.low < q.low; });
+                // The stretch a point's x is in, or none.
+                const auto within = [&](const Point& point) -> std::ptrdiff_t {
+                    const double x = valueOf(point).x();
+                    const auto after =
+                        std::upper_bound(sorted.begin(), sorted.end(), x,
+                                         [](double at, const Span& span) { return at < span.low; });
+                    if (after == sorted.begin() || !(x <= std::prev(after)->high)) {
+                        return -1;
+                    }
+                    return std::distance(sorted.begin(), after) - 1;
+                };
+                for (const PlotRun& run : runs) {
+                    std::ptrdiff_t from = within(points[static_cast<std::size_t>(run.first)]);
+                    for (int i = run.first; i + 1 < run.first + run.count; ++i) {
+                        const std::ptrdiff_t to = within(points[static_cast<std::size_t>(i) + 1]);
+                        cut[static_cast<std::size_t>(i)] = from >= 0 && from == to ? 1 : 0;
+                        from = to;
+                    }
+                }
+            }
+            const bool dotted = own.dash == Dash::Dotted;
+            dashRuns(points, runs, cut, dotted ? std::max(line.width, 1.0) : s.dashLength,
+                     dotted ? s.dotGap : s.dashGap);
         }
         std::vector<Point> values;
         if (want.values) {
@@ -2574,9 +2635,29 @@ Scene Figure::compose(const SceneRequest& request)
                 scene.over.push_back(dot);
             }
             else {
-                scene.over.push_back(boxed(
-                    PaneRect{left, middle - s.accentWidth / 2.0, s.legendSwatch, s.accentWidth},
-                    entry.colour, clear, 0.0, Mark::Layer::Frame, s.radius));
+                // As heavy as the line where it is heavier than the accent,
+                // and cut as the line is: into as many dashes, or dots, as fit
+                // the swatch with the line's gap between them, and two at the
+                // least.
+                const LineSettings own = lineSettings(entry.line);
+                const double thick = std::max(s.accentWidth, own.width);
+                const bool dotted = own.dash == Dash::Dotted;
+                const bool dashed =
+                    own.dash != Dash::Solid || !source().dashedStretches(entry.line).empty();
+                const double on = !dashed ? s.legendSwatch : dotted ? thick : s.dashLength;
+                const double gap = dotted ? s.dotGap : s.dashGap;
+                const int pieces =
+                    !dashed ? 1
+                            : std::max(2, static_cast<int>((s.legendSwatch + gap) / (on + gap)));
+                const double length =
+                    (s.legendSwatch - gap * static_cast<double>(pieces - 1)) / pieces;
+                for (int piece = 0; piece < pieces; ++piece) {
+                    scene.over.push_back(
+                        boxed(PaneRect{left + static_cast<double>(piece) * (length + gap),
+                                       middle - thick / 2.0, length, thick},
+                              entry.colour, clear, 0.0, Mark::Layer::Frame,
+                              dashed ? std::min(s.radius, length / 2.0) : s.radius));
+                }
             }
             TextItem name;
             name.text = name.base = elided(entry.name, room, TextRole::Legend, true);
@@ -3448,6 +3529,8 @@ std::string Figure::state(bool withLines) const
             .set("scale", Value::of(line.scale))
             .set("shift", Value::of(line.shift))
             .set("pickable", Value::of(line.pickable))
+            .set("width", Value::of(line.width))
+            .set("dash", Value::of(std::string(dashName(line.dash))))
             .set("markers", line.markers.has_value() ? Value::of(*line.markers) : Value());
         lines.items.push_back(std::move(one));
     }
@@ -3616,6 +3699,8 @@ bool Figure::restore(const std::string& text)
             line.scale = one.numberOr("scale", line.scale);
             line.shift = one.numberOr("shift", line.shift);
             line.pickable = one.boolOr("pickable", line.pickable);
+            line.width = std::max(0.0, one.numberOr("width", line.width));
+            (void)dashOf(one.textOr("dash", dashName(line.dash)), line.dash);
             if (const json::Value* marks = one.find("markers"); marks != nullptr) {
                 line.markers = marks->kind == json::Value::Kind::Bool
                                    ? std::optional<bool>(marks->boolean)

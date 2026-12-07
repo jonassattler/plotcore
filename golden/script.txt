@@ -388,3 +388,25 @@ line_text 0 markers on
 line_text 1 markers
 scene
 line_text 0 markers
+
+# --- a line's width and dash, and a line dashed in stretches ------------------
+clear
+set_bool legend 1
+line ramp 200 0 1 model
+line walk 200 99 runs
+line_number 1 width 3
+line_text 1 dash dotted
+line_dashed 0 200 120 200
+scene
+line_text 0 dash dashed
+style dashLength 9
+style dashGap 3
+set_bool flipped 1
+scene
+set_bool flipped 0
+style dashLength 6
+style dashGap 4
+line_dashed 0 0 0 0
+line_text 0 dash solid
+line_text 1 dash solid
+line_number 1 width 0

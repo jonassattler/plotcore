@@ -326,6 +326,7 @@ unsafe extern "C" {
     ) -> plotcore_status;
     pub fn plotcore_line_ready(figure: *const plotcore_figure, line: i32) -> i32;
     pub fn plotcore_line_has_time(figure: *const plotcore_figure, line: i32) -> i32;
+    pub fn plotcore_line_has_dashes(figure: *const plotcore_figure, line: i32) -> i32;
     pub fn plotcore_line_kind(figure: *const plotcore_figure, line: i32) -> i32;
 
     // --- points
@@ -413,6 +414,12 @@ unsafe extern "C" {
         figure: *mut plotcore_figure,
         line: i32,
         values: *const c_double,
+        count: i64,
+    ) -> plotcore_status;
+    pub fn plotcore_set_line_dashed(
+        figure: *mut plotcore_figure,
+        line: i32,
+        flags: *const u8,
         count: i64,
     ) -> plotcore_status;
 

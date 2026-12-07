@@ -477,8 +477,15 @@ fn run(script: &str) -> Vec<String> {
             "time" if w[1] == "none" => figure.set_time(None),
             "time" => figure.set_time(Some(&generate(&w[1..]).0)),
             "line_time" => figure.set_line_time(index(w[1]), Some(&generate(&w[2..]).0)),
+            "line_dashed" => {
+                let count: usize = w[2].parse().unwrap();
+                let (first, last): (usize, usize) = (w[3].parse().unwrap(), w[4].parse().unwrap());
+                let flags: Vec<bool> = (0..count).map(|i| i >= first && i < last).collect();
+                figure.set_line_dashed(index(w[1]), (count > 0).then_some(&flags[..]))
+            }
             "budget" => figure.set_budget_bytes(w[1].parse().unwrap()),
             "set_bool" => figure.set_bool(w[1], w[2] != "0"),
+            "style" => figure.set_style(w[1], number(w[2])),
             "set_number" => figure.set_number(w[1], number(w[2])),
             "set_text" => figure.set_text(w[1], rest(line, 2)),
             "set_colour" => figure.set_colour(

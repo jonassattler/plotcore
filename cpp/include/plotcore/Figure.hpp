@@ -135,6 +135,11 @@ struct FigureStyle
     /// (Theme.plotLineWidth, plotMarkerSize).
     double lineWidth = 1.0;
     double markerSize = 4.0;
+    /// A dashed line's dash and the gap after it, and a dotted line's gap,
+    /// in pane pixels along the line.
+    double dashLength = 6.0;
+    double dashGap = 4.0;
+    double dotGap = 3.0;
     /// Theme.radiusS: the corners of a veil.
     double radius = 2.0;
     /// How much of the pane a pointer covers, down and to the right of its
@@ -237,6 +242,19 @@ enum class WheelZoom
 
 [[nodiscard]] const char* wheelZoomName(WheelZoom zoom);
 [[nodiscard]] bool wheelZoomOf(const std::string& name, WheelZoom& out);
+
+/// How a line is stroked along its length.
+enum class Dash
+{
+    Solid,
+    /// FigureStyle::dashLength drawn, dashGap left.
+    Dashed,
+    /// Dots as long as the line is wide, dotGap apart.
+    Dotted,
+};
+
+[[nodiscard]] const char* dashName(Dash dash);
+[[nodiscard]] bool dashOf(const std::string& name, Dash& out);
 
 /// What a double click does.
 enum class DoubleClick
@@ -396,6 +414,13 @@ struct LineSettings
     /// axis's positions, decades on a logarithmic one.
     double scale = 1.0;
     double shift = 0.0;
+    /// How wide it is drawn, in pane pixels: the style's lineWidth when
+    /// nought. Doubled while it is highlighted, as the style's is.
+    double width = 0.0;
+    /// How it is stroked: solid, or dashed or dotted all along -- or, where
+    /// its source dashes stretches of it (LineSource::dashedStretches), the
+    /// pattern of those, dashed unless this says dotted.
+    Dash dash = Dash::Solid;
     /// Whether its samples are marked: the figure's `markers` when unset. A
     /// line of two samples drawn as a bound has no samples worth a marker on a
     /// plot whose values have.

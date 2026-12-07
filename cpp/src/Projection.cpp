@@ -195,6 +195,106 @@ std::optional<PlotWindow> windowFor(double low, double high, long long length, l
     return PlotWindow{first, take, bucket, columns};
 }
 
+void dashRuns(std::vector<Point>& points, std::vector<PlotRun>& runs,
+              std::span<const unsigned char> dashed, double on, double off)
+{
+    if (!(on > 0.0) || !(off >= 0.0)) {
+        return;
+    }
+    std::vector<Point> outPoints;
+    std::vector<PlotRun> outRuns;
+    outPoints.reserve(points.size());
+    outRuns.reserve(runs.size());
+    PlotRun piece;
+    bool open = false;
+    const auto start = [&](Point at) {
+        piece.first = static_cast<int>(outPoints.size());
+        piece.count = 1;
+        outPoints.push_back(at);
+        open = true;
+    };
+    const auto add = [&](Point at) {
+        outPoints.push_back(at);
+        ++piece.count;
+    };
+    const auto close = [&] {
+        if (open && piece.count >= 2) {
+            outRuns.push_back(piece);
+        }
+        else if (open) {
+            outPoints.resize(static_cast<std::size_t>(piece.first));
+        }
+        open = false;
+    };
+    const auto along = [](Point p, Point q, double t) {
+        return Point(p.x() + (q.x() - p.x()) * t, p.y() + (q.y() - p.y()) * t);
+    };
+    for (const PlotRun& run : runs) {
+        if (run.count < 2) {
+            // A sample alone is drawn as it is: there is no length to dash.
+            outRuns.push_back(PlotRun{static_cast<int>(outPoints.size()), run.count});
+            outPoints.insert(outPoints.end(), points.begin() + run.first,
+                             points.begin() + run.first + run.count);
+            continue;
+        }
+        double phase = 0.0;
+        const int last = run.first + run.count - 1;
+        for (int i = run.first; i < last; ++i) {
+            const Point p = points[static_cast<std::size_t>(i)];
+            const Point q = points[static_cast<std::size_t>(i) + 1];
+            const bool cut = static_cast<std::size_t>(i) < dashed.size() &&
+                             dashed[static_cast<std::size_t>(i)] != 0;
+            if (!cut) {
+                // A solid stretch, and the next dashed one begins with a dash.
+                phase = 0.0;
+                if (!open) {
+                    start(p);
+                }
+                add(q);
+                continue;
+            }
+            const double length = std::hypot(q.x() - p.x(), q.y() - p.y());
+            double t = 0.0;
+            while (t < length) {
+                if (phase < on) {
+                    if (!open) {
+                        start(along(p, q, t / length));
+                    }
+                    const double room = on - phase;
+                    if (room <= length - t) {
+                        t += room;
+                        phase = on;
+                        add(along(p, q, t / length));
+                        close();
+                    }
+                    else {
+                        phase += length - t;
+                        t = length;
+                    }
+                }
+                else {
+                    close();
+                    const double room = on + off - phase;
+                    if (room <= length - t) {
+                        t += room;
+                        phase = 0.0;
+                    }
+                    else {
+                        phase += length - t;
+                        t = length;
+                    }
+                }
+            }
+            if (open) {
+                add(q); // the segment ended inside a dash
+            }
+        }
+        close();
+    }
+    points = std::move(outPoints);
+    runs = std::move(outRuns);
+}
+
 double xOf(const PlotLine& line, const PlotAxis& axis, long long at)
 {
     if (line.xs != nullptr) {

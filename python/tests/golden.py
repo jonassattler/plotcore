@@ -275,12 +275,19 @@ def run(script: Path) -> List[str]:
             figure.clear()
         elif command == "time":
             figure.set_time(None if w[1] == "none" else generate(w[1:])[0])
+        elif command == "line_dashed":
+            count, first, last = int(w[2]), int(w[3]), int(w[4])
+            flags = np.zeros(count, dtype=bool)
+            flags[first:last] = True
+            figure.set_line_dashed(int(w[1]), flags if count > 0 else None)
         elif command == "line_time":
             figure.set_line_time(int(w[1]), generate(w[2:])[0])
         elif command == "budget":
             figure.budget_bytes = int(w[1])
         elif command == "set_bool":
             figure.settings[w[1]] = w[2] != "0"
+        elif command == "style":
+            figure.style[w[1]] = float(w[2])
         elif command == "set_number":
             figure.settings[w[1]] = float(w[2])
         elif command == "set_text":

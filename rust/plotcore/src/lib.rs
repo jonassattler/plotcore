@@ -1173,6 +1173,12 @@ impl Figure {
         unsafe { sys::plotcore_line_has_time(self.raw(), line) == 1 }
     }
 
+    /// Whether stretches of the line are drawn dashed (`set_line_dashed`).
+    pub fn line_has_dashes(&self, line: i32) -> bool {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_line_has_dashes(self.raw(), line) == 1 }
+    }
+
     /// The smallest and largest finite value of a line.
     pub fn line_extent(&self, line: i32) -> Result<(f64, f64)> {
         let (mut low, mut high) = (0.0, 0.0);
@@ -1209,6 +1215,19 @@ impl Figure {
             times.map_or((std::ptr::null(), 0), |t| (t.as_ptr(), t.len() as i64));
         // SAFETY: copied.
         check(unsafe { sys::plotcore_set_line_time(self.raw(), line, pointer, count) })
+    }
+
+    /// Draw a line dashed where `flags` is true, one an element and as many
+    /// as the line has -- or none, to draw it whole again. A segment is
+    /// dashed when both its ends are flagged, in the line's `dash`.
+    pub fn set_line_dashed(&mut self, line: i32, flags: Option<&[bool]>) -> Result<()> {
+        let bytes: Vec<u8> =
+            flags.map_or_else(Vec::new, |f| f.iter().map(|&d| u8::from(d)).collect());
+        let pointer = if flags.is_some() { bytes.as_ptr() } else { std::ptr::null() };
+        // SAFETY: copied.
+        check(unsafe {
+            sys::plotcore_set_line_dashed(self.raw(), line, pointer, bytes.len() as i64)
+        })
     }
 
     // --- holding
@@ -1760,6 +1779,23 @@ mod tests {
         figure.set_text("wheelZoom", "control").unwrap();
         assert!(!figure.takes_wheel(Modifiers::NONE) && figure.takes_wheel(Modifiers::CONTROL));
         assert!(figure.set_text("wheelZoom", "sometimes").is_err());
+    }
+
+    #[test]
+    fn a_line_s_width_and_dash_and_stretches_of_it_dashed() {
+        let mut figure = figure_of(&[ramp(100, 0.0, 1.0)]);
+        figure.set_line_number(0, "width", 2.5).unwrap();
+        figure.set_line_text(0, "dash", "dashed").unwrap();
+        let drawn = &figure.scene().unwrap().lines[0];
+        assert!(drawn.width == 2.5 && drawn.runs.len() > 10);
+        figure.set_line_text(0, "dash", "solid").unwrap();
+        assert_eq!(figure.scene().unwrap().lines[0].runs.len(), 1);
+        let flags: Vec<bool> = (0..100).map(|i| i >= 60).collect();
+        figure.set_line_dashed(0, Some(&flags)).unwrap();
+        assert!(figure.line_has_dashes(0) && figure.scene().unwrap().lines[0].runs.len() > 3);
+        figure.set_line_dashed(0, None).unwrap();
+        assert!(!figure.line_has_dashes(0));
+        assert!(figure.set_line_dashed(0, Some(&flags[..50])).is_err());
     }
 
     #[test]

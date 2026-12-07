@@ -403,6 +403,8 @@ PLOTCORE_API plotcore_status plotcore_get_line_name(const plotcore_figure* figur
 PLOTCORE_API int32_t plotcore_line_ready(const plotcore_figure* figure, int32_t line);
 /* 1 when a line is drawn against a time base, its own or the shared one. */
 PLOTCORE_API int32_t plotcore_line_has_time(const plotcore_figure* figure, int32_t line);
+/* 1 when stretches of the line are drawn dashed (plotcore_set_line_dashed). */
+PLOTCORE_API int32_t plotcore_line_has_dashes(const plotcore_figure* figure, int32_t line);
 /* A plotcore_kind, or -1 for no line. */
 PLOTCORE_API int32_t plotcore_line_kind(const plotcore_figure* figure, int32_t line);
 
@@ -472,6 +474,12 @@ PLOTCORE_API plotcore_status plotcore_set_time(plotcore_figure* figure, const do
 /* A line's own time base, which beats the shared one. */
 PLOTCORE_API plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line,
                                                     const double* values, int64_t count);
+/* Draw a line dashed where `flags` is nonzero, one flag an element and `count`
+ * as many as the line has -- or count 0, to draw it whole again. A segment of
+ * the stroke is dashed when both its ends are flagged, in the line's `dash`
+ * pattern, dashed unless that says dotted. A scatter refuses it. */
+PLOTCORE_API plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
+                                                      const uint8_t* flags, int64_t count);
 
 /* --- holding ---------------------------------------------------------------------------- */
 
@@ -507,14 +515,15 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *
  * One line:
  *   bool    visible ownAxis axisFixed pickable
- *   number  scale shift
+ *   number  scale shift width (0: the style's lineWidth)
  *   text    axisLabel markers ("" the figure's, "on" "off")
+ *           dash ("solid" "dashed" "dotted")
  *   colour  colour (cleared with plotcore_clear_line_colour)
  *
  * The frame's measurements, every one a number: tickPixels tickMinorPixels
  *   titlePixels axisNamePixels legendPixels notePixels gapXS gapS gapM gapL
  *   s3 s9 labelMargin accentWidth ruleWidth tickLength exponentRaise
- *   lineWidth markerSize radius pointerSize legendSwatch legendRows
+ *   lineWidth markerSize dashLength dashGap dotGap radius pointerSize legendSwatch legendRows
  *   dragDistance tickTarget denseFactor
  *
  * Four of the plot's settings are a host's to decline: `readout` writes the

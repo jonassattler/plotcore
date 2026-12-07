@@ -248,6 +248,7 @@ const Field<bool LineSettings::*> kLineBools[] = {
 const Field<double LineSettings::*> kLineNumbers[] = {
     {"scale", &LineSettings::scale},
     {"shift", &LineSettings::shift},
+    {"width", &LineSettings::width},
 };
 
 const Field<std::string LineSettings::*> kLineTexts[] = {
@@ -280,6 +281,9 @@ const Field<double FigureStyle::*> kStyle[] = {
     {"exponentRaise", &FigureStyle::exponentRaise},
     {"lineWidth", &FigureStyle::lineWidth},
     {"markerSize", &FigureStyle::markerSize},
+    {"dashLength", &FigureStyle::dashLength},
+    {"dashGap", &FigureStyle::dashGap},
+    {"dotGap", &FigureStyle::dotGap},
     {"radius", &FigureStyle::radius},
     {"pointerSize", &FigureStyle::pointerSize},
     {"legendSwatch", &FigureStyle::legendSwatch},
@@ -638,6 +642,19 @@ int32_t plotcore_line_has_time(const plotcore_figure* figure, int32_t line)
                                                                                              : 0;
 }
 
+int32_t plotcore_line_has_dashes(const plotcore_figure* figure, int32_t line)
+{
+    if (figure == nullptr || !hasLine(figure, line)) {
+        return 0;
+    }
+    try {
+        return figure->figure.plot().dashedStretches(line).empty() ? 0 : 1;
+    }
+    catch (...) {
+        return 0;
+    }
+}
+
 int32_t plotcore_line_kind(const plotcore_figure* figure, int32_t line)
 {
     if (figure == nullptr || !hasLine(figure, line)) {
@@ -869,6 +886,25 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     }
     return guarded([&] {
         figure->figure.plot().setLineTime(line, values, count);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
+                                         const uint8_t* flags, int64_t count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (count < 0 || (flags == nullptr && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no flags");
+    }
+    if (isPoints(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's points join nothing to dash");
+    }
+    if (count != 0 && count != figure->figure.plot().length(line)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a flag an element, as many as the line has");
+    }
+    return guarded([&] {
+        figure->figure.plot().setLineDashed(line, flags, count);
         return PLOTCORE_OK;
     });
 }
@@ -1220,6 +1256,9 @@ plotcore_status plotcore_set_line_number(plotcore_figure* figure, int32_t line, 
     if (field->member == &LineSettings::scale && !(value > 0.0)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a scale is above zero");
     }
+    if (field->member == &LineSettings::width && value < 0.0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a width is nought, for the style's, or more");
+    }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
         settings.*(field->member) = value;
@@ -1236,6 +1275,18 @@ plotcore_status plotcore_set_line_text(plotcore_figure* figure, int32_t line, co
         return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
     }
     const std::string_view key = name != nullptr ? name : "";
+    if (key == "dash") {
+        Dash dash = Dash::Solid;
+        if (!dashOf(value, dash)) {
+            return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such dash: ") + value);
+        }
+        return guarded([&] {
+            LineSettings settings = figure->figure.lineSettings(line);
+            settings.dash = dash;
+            figure->figure.setLineSettings(line, settings);
+            return PLOTCORE_OK;
+        });
+    }
     if (key == "markers") {
         const std::string_view text = value;
         if (text != "" && text != "on" && text != "off") {
@@ -1315,6 +1366,12 @@ plotcore_status plotcore_get_line_text(const plotcore_figure* figure, int32_t li
                                        int64_t* length)
 {
     PLOTCORE_NEED_LINE(figure, line)
+    if (name != nullptr && std::string_view(name) == "dash") {
+        return guarded([&] {
+            return copyText(dashName(figure->figure.lineSettings(line).dash), buffer, capacity,
+                            length);
+        });
+    }
     if (name != nullptr && std::string_view(name) == "markers") {
         const std::optional<bool> markers = figure->figure.lineSettings(line).markers;
         return guarded([&] {

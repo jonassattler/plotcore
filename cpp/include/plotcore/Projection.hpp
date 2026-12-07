@@ -669,6 +669,21 @@ inline constexpr double kMiterFloor = 2.0 / (kMiterLimit * kMiterLimit);
 /// what says how heavy a line is -- only a floor under the arithmetic.
 inline constexpr double kMinStrokeWidth = 0.25;
 
+/// Cut the runs of a projected line into dashes where it is dashed: the
+/// segment from `points[i]` to `points[i + 1]` is dashed when `dashed[i]` is
+/// set, and a dashed stretch is drawn `on` pixels and left `off`, by length
+/// along it in the pane, starting with a dash and leaving no gap where it
+/// meets a solid stretch. What is left is runs, each a dash or a solid stretch
+/// with the dashes it runs into, so a stroke, its triangles and its values
+/// are all cut alike.
+///
+/// Here rather than in each host because a host that dashes a line its own way
+/// dashes it in its own lengths: the Qt widget, egui and matplotlib were three
+/// patterns for one line, and a dash cut in a data unit is no dash at all at
+/// another zoom.
+void dashRuns(std::vector<Point>& points, std::vector<PlotRun>& runs,
+              std::span<const unsigned char> dashed, double on, double off);
+
 /// Expand `count` projected points into a triangle strip `width` pixels wide,
 /// calling `place(x, y)` twice per station.
 ///

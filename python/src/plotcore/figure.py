@@ -233,6 +233,11 @@ class Line:
         return _lib.plotcore_line_has_time(self._figure._handle, self.index) == 1
 
     @property
+    def has_dashes(self) -> bool:
+        """Whether stretches of it are drawn dashed (Figure.set_line_dashed)."""
+        return _lib.plotcore_line_has_dashes(self._figure._handle, self.index) == 1
+
+    @property
     def kind(self) -> LineKind:
         """A line, or a scatter's points."""
         return LineKind(_lib.plotcore_line_kind(self._figure._handle, self.index))
@@ -500,6 +505,17 @@ class Figure:
             return
         array = _array(times)
         _check(_lib.plotcore_set_line_time(self._handle, line, _pointer(array), array.size))
+
+    def set_line_dashed(self, line: int, flags) -> None:
+        """Draw a line dashed where `flags` is true, one an element and as
+        many as the line has -- or None, to draw it whole again. A segment
+        is dashed when both its ends are flagged, in the line's `dash`."""
+        if flags is None:
+            _check(_lib.plotcore_set_line_dashed(self._handle, line, None, 0))
+            return
+        array = np.ascontiguousarray(np.asarray(flags, dtype=bool).ravel(), dtype=np.uint8)
+        _check(_lib.plotcore_set_line_dashed(
+            self._handle, line, array.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), array.size))
 
     # --- holding --------------------------------------------------------------
 

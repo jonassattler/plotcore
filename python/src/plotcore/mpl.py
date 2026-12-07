@@ -36,6 +36,7 @@ try:
     from matplotlib.cm import ScalarMappable
     from matplotlib.collections import PolyCollection
     from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
+    from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
     from matplotlib.ticker import MultipleLocator
 except ImportError as error:  # pragma: no cover
@@ -210,8 +211,16 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                 autolim=False,
             )
         if line.line in names:
-            drawn.set_label(names[line.line])
-            handles.append(drawn)
+            handle = drawn
+            # The line is already cut into its dashes, which matplotlib's swatch
+            # would draw whole: the swatch is a stand-in in the line's pattern.
+            own = figure.line(line.line)
+            if own.settings["dash"] != "solid" or own.has_dashes:
+                handle = Line2D([], [], color=line.colour[:3], alpha=line.colour[3],
+                                linewidth=line.width,
+                                linestyle=":" if own.settings["dash"] == "dotted" else "--")
+            handle.set_label(names[line.line])
+            handles.append(handle)
 
     if settings["title"] and full:
         ax.set_title(settings["title"], color=chrome.ink[:3])

@@ -220,6 +220,25 @@ def test_a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page():
         figure.settings["wheelZoom"] = "sometimes"
 
 
+def test_a_line_s_width_and_dash_and_stretches_of_it_dashed():
+    figure = figure_of(np.arange(100.0))
+    line = figure.line(0)
+    line.settings["width"] = 2.5
+    line.settings["dash"] = "dashed"
+    drawn = figure.scene().lines[0]
+    assert drawn.width == 2.5 and len(drawn.runs) > 10
+    line.settings["dash"] = "solid"
+    assert len(figure.scene().lines[0].runs) == 1
+    flags = np.zeros(100, dtype=bool)
+    flags[60:] = True
+    figure.set_line_dashed(0, flags)
+    assert line.has_dashes and len(figure.scene().lines[0].runs) > 3
+    figure.set_line_dashed(0, None)
+    assert not line.has_dashes
+    with pytest.raises(plotcore.Error):
+        figure.set_line_dashed(0, flags[:50])
+
+
 def test_a_dense_line_can_be_drawn_as_a_bar_a_column():
     with plotcore.Figure() as figure:
         figure.add_line(np.arange(200_000) % 977, "dense")
