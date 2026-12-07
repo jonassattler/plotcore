@@ -301,6 +301,21 @@ static void contract(void)
     CHECK(plotcore_set_x_view(figure, 0, NAN) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_reset_view(figure) == PLOTCORE_OK);
 
+    /* A pixel's value and a value's pixel, and the wheel left to the page. */
+    double atX = 0;
+    double atY = 0;
+    double backX = 0;
+    double backY = 0;
+    CHECK(plotcore_data_at(figure, 300, 150, -1, &atX, &atY) == 1);
+    CHECK(plotcore_pixel_at(figure, atX, atY, -1, &backX, &backY) == 1);
+    CHECK(fabs(backX - 300) < 1e-6 && fabs(backY - 150) < 1e-6);
+    CHECK(plotcore_data_at(figure, 300, 150, 9, &atX, &atY) == 0);
+    CHECK(plotcore_takes_wheel(figure, 0) == 1);
+    CHECK(plotcore_set_text(figure, "wheelZoom", "control") == PLOTCORE_OK);
+    CHECK(plotcore_takes_wheel(figure, 0) == 0 && plotcore_takes_wheel(figure, PLOTCORE_CONTROL));
+    CHECK(plotcore_set_text(figure, "wheelZoom", "sometimes") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_text(figure, "wheelZoom", "always") == PLOTCORE_OK);
+
     plotcore_figure_free(figure);
 
     /* A scatter: points in, values and colours on them, markers or an image
@@ -1050,6 +1065,19 @@ static int runScript(const char* path, Out* out)
         }
         else if (strcmp(command, "x_view") == 0) {
             status = plotcore_set_x_view(figure, atof(words[1]), atof(words[2]));
+        }
+        else if (strcmp(command, "data_at") == 0 || strcmp(command, "pixel_at") == 0) {
+            double first = 0;
+            double second = 0;
+            const int found = command[0] == 'd'
+                                  ? plotcore_data_at(figure, atof(words[1]), atof(words[2]),
+                                                     atoi(words[3]), &first, &second)
+                                  : plotcore_pixel_at(figure, atof(words[1]), atof(words[2]),
+                                                      atoi(words[3]), &first, &second);
+            put(out, "%s %d " G " " G "\n", command, found, first, second);
+        }
+        else if (strcmp(command, "takes_wheel") == 0) {
+            put(out, "takes_wheel %d\n", plotcore_takes_wheel(figure, modifiersOf(words[1])));
         }
         else if (strcmp(command, "zoom") == 0) {
             double zoomX = 0;

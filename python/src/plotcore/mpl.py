@@ -430,7 +430,7 @@ class View:
 
     def _scroll(self, event) -> None:
         at = self._pane(event)
-        if at is None:
+        if at is None or not self.figure.takes_wheel(self._modifiers(event)):
             return
         self.figure.wheel(at[0], at[1], 120.0 * event.step, self._modifiers(event))
         self.redraw()

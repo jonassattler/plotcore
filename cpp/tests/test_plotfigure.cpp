@@ -4143,3 +4143,88 @@ TEST_CASE("a window of x is set with y fitted to what the lines hold inside it",
         REQUIRE(empty.y.high == fitted.y.high);
     }
 }
+
+TEST_CASE("the value under a pixel and the pixel of a value undo each other", "[figure][view]")
+{
+    Figure figure = figureOf({ramp(1000, 1.0, 1.0), ramp(1000, 5000.0, 3.0)});
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(1, own);
+    for (const bool log : {false, true}) {
+        for (const bool flipped : {false, true}) {
+            FigureSettings settings = figure.settings();
+            settings.xLog = log;
+            settings.yLog = log;
+            settings.flipped = flipped;
+            figure.setSettings(settings);
+            const Scene scene = figure.scene();
+            const PaneRect& a = scene.area;
+            for (const Point pixel : {Point(a.x + 10.0, a.y + 20.0),
+                                      Point(a.x + a.width * 0.7, a.y + a.height * 0.4)}) {
+                INFO("log " << log << " flipped " << flipped);
+                const std::optional<Point> value = figure.dataAt(pixel.x(), pixel.y());
+                REQUIRE(value.has_value());
+                const std::optional<Point> back = figure.pixelAt(value->x(), value->y());
+                REQUIRE(back.has_value());
+                REQUIRE(back->x() == Approx(pixel.x()));
+                REQUIRE(back->y() == Approx(pixel.y()));
+                // The own axis reads y in its own window, and x as every line does.
+                const std::optional<Point> owned = figure.dataAt(pixel.x(), pixel.y(), 1);
+                REQUIRE(owned.has_value());
+                REQUIRE(owned->x() == Approx(value->x()));
+                REQUIRE(owned->y() > 4000.0);
+            }
+            // The pane's top-left corner is the window's low x and high y, upright.
+            if (!flipped) {
+                const std::optional<Point> corner = figure.dataAt(a.x, a.y);
+                REQUIRE(corner->x() == Approx(scene.x.low));
+                REQUIRE(corner->y() == Approx(scene.y.high));
+            }
+        }
+    }
+    REQUIRE_FALSE(figure.dataAt(10.0, 10.0, 7).has_value());
+    REQUIRE_FALSE(figure.pixelAt(-1.0, 5.0).has_value()); // a log x has no place for it
+}
+
+TEST_CASE("a wheel the figure does not take is left to the page", "[figure][view]")
+{
+    Figure figure = figureOf({walk(5000)});
+    const Scene first = figure.scene();
+    const double px = first.area.x + 200.0;
+    const double py = first.area.y + 100.0;
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    const Modifiers control{false, true, false};
+    const Modifiers controlShift{true, true, false};
+    REQUIRE(figure.takesWheel(none));
+
+    FigureSettings settings = figure.settings();
+    settings.wheelZoom = WheelZoom::Never;
+    figure.setSettings(settings);
+    REQUIRE_FALSE(figure.takesWheel(none));
+    REQUIRE_FALSE(figure.takesWheel(control));
+    figure.wheel(px, py, 240.0, control);
+    REQUIRE(figure.zoom().x == 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+
+    settings.wheelZoom = WheelZoom::Control;
+    figure.setSettings(settings);
+    REQUIRE_FALSE(figure.takesWheel(none));
+    REQUIRE_FALSE(figure.takesWheel(shift));
+    REQUIRE(figure.takesWheel(control));
+    figure.wheel(px, py, 240.0, none);
+    REQUIRE(figure.zoom().x == 1.0);
+    // Control lets the wheel in and is read no further: both axes, and x with
+    // Shift.
+    figure.wheel(px, py, 240.0, control);
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.zoom().y > 1.0);
+    figure.resetView();
+    figure.wheel(px, py, 240.0, controlShift);
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+
+    Figure again = figureOf({walk(5000)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.settings().wheelZoom == WheelZoom::Control);
+}

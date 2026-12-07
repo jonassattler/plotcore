@@ -1922,7 +1922,7 @@ legend_rect 58 393 78 63
 reading 1 2 52.649999999999999 53 50.191120455602281 426.87171493605564 |52.6500|53
 reading_element 53 |
 band 0 0 0 0 0
-state |{"plotcore":1,"grid":"loose","gridStepX":25000,"gridStepY":10,"xLog":false,"yLog":false,"xLogBase":2,"yLogBase":2.718281828459045,"flipped":false,"minorNumbers":true,"markers":true,"cursor":true,"readout":true,"bandReadout":true,"paneMessage":true,"lineGestures":true,"drawing":"stroke","pointDrawing":"adaptive","pointGestures":true,"colourMap":"viridis","colourReversed":false,"colourLog":false,"colourLogBase":10,"colourLow":0,"colourHigh":0,"colourLabel":"","colourBar":true,"title":"Signal and noise","xLabel":"sample","yLabel":"volts","legend":true,"legendCorner":"bottom-left","colours":{"mode":"okabe-ito","single":"#336699","rangeFrom":"#ffffff","rangeTo":"#4de1ff","reversed":true,"from":0.2,"to":0.8,"custom":true},"highlighted":-1,"bundle":true,"dark":true,"paper":false,"stacked":false,"lines":[{"visible":true,"colour":null,"ownAxis":false,"axisFixed":false,"axisLabel":"","scale":1,"shift":0},{"visible":true,"colour":"#e61a1a","ownAxis":false,"axisFixed":false,"axisLabel":"square wave","scale":1,"shift":0},{"visible":true,"colour":null,"ownAxis":false,"axisFixed":false,"axisLabel":"","scale":1,"shift":0}],"view":{"zoomX":2.44140625,"panX":-10246.56033719008,"zoomY":2.44140625,"panY":-62.102251437150244}}
+state |{"plotcore":1,"grid":"loose","gridStepX":25000,"gridStepY":10,"xLog":false,"yLog":false,"xLogBase":2,"yLogBase":2.718281828459045,"flipped":false,"minorNumbers":true,"markers":true,"cursor":true,"readout":true,"bandReadout":true,"paneMessage":true,"lineGestures":true,"drawing":"stroke","wheelZoom":"always","pointDrawing":"adaptive","pointGestures":true,"colourMap":"viridis","colourReversed":false,"colourLog":false,"colourLogBase":10,"colourLow":0,"colourHigh":0,"colourLabel":"","colourBar":true,"title":"Signal and noise","xLabel":"sample","yLabel":"volts","legend":true,"legendCorner":"bottom-left","colours":{"mode":"okabe-ito","single":"#336699","rangeFrom":"#ffffff","rangeTo":"#4de1ff","reversed":true,"from":0.2,"to":0.8,"custom":true},"highlighted":-1,"bundle":true,"dark":true,"paper":false,"stacked":false,"lines":[{"visible":true,"colour":null,"ownAxis":false,"axisFixed":false,"axisLabel":"","scale":1,"shift":0},{"visible":true,"colour":"#e61a1a","ownAxis":false,"axisFixed":false,"axisLabel":"square wave","scale":1,"shift":0},{"visible":true,"colour":null,"ownAxis":false,"axisFixed":false,"axisLabel":"","scale":1,"shift":0}],"view":{"zoomX":2.44140625,"panX":-10246.56033719008,"zoomY":2.44140625,"panY":-62.102251437150244}}
 scene 34
 size 800 500
 area 50 29 726 435
@@ -4797,7 +4797,7 @@ over text 2 0 1 1 0 123 45 1 1 1 1 |x 15194   y -0.416623
 reading 1 0 15194 -0.41662343211158887 427.08439999999996 431.23318863423253 |15194|-0.416623
 reading_element 15194 |
 band 0 0 0 0 0
-view_state |{"plotcore":1,"grid":"loose","gridStepX":25000,"gridStepY":10,"xLog":false,"yLog":false,"xLogBase":2,"yLogBase":2.718281828459045,"flipped":false,"minorNumbers":true,"markers":true,"cursor":true,"readout":true,"bandReadout":true,"paneMessage":true,"lineGestures":true,"drawing":"stroke","pointDrawing":"adaptive","pointGestures":true,"colourMap":"inferno","colourReversed":true,"colourLog":false,"colourLogBase":10,"colourLow":-0.5,"colourHigh":0.5,"colourLabel":"rank","colourBar":true,"title":"Signal and noise","xLabel":"sample","yLabel":"volts","legend":false,"legendCorner":"bottom-left","colours":{"mode":"okabe-ito","single":"#336699","rangeFrom":"#ffffff","rangeTo":"#4de1ff","reversed":true,"from":0.2,"to":0.8,"custom":true},"highlighted":-1,"bundle":true,"dark":true,"paper":false,"stacked":false,"view":{"zoomX":4.9999,"panX":-9999.5,"zoomY":1.0537248428727557,"panY":-2.089655751213172}}
+view_state |{"plotcore":1,"grid":"loose","gridStepX":25000,"gridStepY":10,"xLog":false,"yLog":false,"xLogBase":2,"yLogBase":2.718281828459045,"flipped":false,"minorNumbers":true,"markers":true,"cursor":true,"readout":true,"bandReadout":true,"paneMessage":true,"lineGestures":true,"drawing":"stroke","wheelZoom":"always","pointDrawing":"adaptive","pointGestures":true,"colourMap":"inferno","colourReversed":true,"colourLog":false,"colourLogBase":10,"colourLow":-0.5,"colourHigh":0.5,"colourLabel":"rank","colourBar":true,"title":"Signal and noise","xLabel":"sample","yLabel":"volts","legend":false,"legendCorner":"bottom-left","colours":{"mode":"okabe-ito","single":"#336699","rangeFrom":"#ffffff","rangeTo":"#4de1ff","reversed":true,"from":0.2,"to":0.8,"custom":true},"highlighted":-1,"bundle":true,"dark":true,"paper":false,"stacked":false,"view":{"zoomX":4.9999,"panX":-9999.5,"zoomY":1.0537248428727557,"panY":-2.089655751213172}}
 scene 83
 size 800 500
 area 50 29 726 435
@@ -4845,4 +4845,52 @@ over box 2 1 0 58 37 188 53 0 0 0 0.78000000000000003 0 0 0 0 0 2
 over text 2 0 1 1 0 123 45 1 1 1 1 |x 15194   y -0.416623
 reading 1 0 15194 -0.41662343211158887 427.08439999999996 431.23318863423253 |15194|-0.416623
 reading_element 15194 |
+band 0 0 0 0 0
+data_at 1 13443.526170798898 325.23534047606773
+pixel_at 1 413 359.9311281478503
+pixel_at 0 0 0
+takes_wheel 0
+takes_wheel 1
+zoom 1 1
+zoom 1.5625 1.5625
+zoom 2.44140625 1.5625
+scene 84
+size 800 500
+area 50 29 726 435
+view 10165.085950413217 30644.676350413218 53.396657455619248 466.53926263766232
+ground 0 0 0 1
+chrome 1 1 1 1 0.72549019607843135 0.76078431372549016 0.7803921568627451 1 1 1 1 1
+message |
+line 0 1 1 1 1 1 1 1282 7686 0 529975.21570743911 620885.67588809761
+window 53.396657455619248 466.53926263766232 0 0 0 26173422 43725.151066621976
+under box 0 0 0 221 29 222 464 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+under box 0 0 0 399 29 400 464 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+under box 0 0 0 576 29 577 464 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+under box 0 0 0 753 29 754 464 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+under box 0 0 0 50 415 776 416 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+under box 0 0 0 50 310 776 311 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+under box 0 0 0 50 204 776 205 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+under box 0 0 0 50 99 776 100 0.22745098039215686 0.25098039215686274 0.27058823529411763 1 0 0 0 0 0 0
+over box 1 0 0 50 29 777 30 0.72549019607843135 0.76078431372549016 0.7803921568627451 1 0 0 0 0 0 0
+over box 1 0 0 50 464 777 465 0.72549019607843135 0.76078431372549016 0.7803921568627451 1 0 0 0 0 0 0
+over box 1 0 0 50 29 51 465 0.72549019607843135 0.76078431372549016 0.7803921568627451 1 0 0 0 0 0 0
+over box 1 0 0 776 29 777 465 0.72549019607843135 0.76078431372549016 0.7803921568627451 1 0 0 0 0 0 0
+over text 1 0 2 1 0 44 415 1 1 1 1 |100
+over text 1 0 2 1 0 44 310 1 1 1 1 |200
+over text 1 0 2 1 0 44 204 1 1 1 1 |300
+over text 1 0 2 1 0 44 99 1 1 1 1 |400
+over text 1 0 1 0 0 221 468 1 1 1 1 |15000
+over text 1 0 1 0 0 399 468 1 1 1 1 |20000
+over text 1 0 1 0 0 576 468 1 1 1 1 |25000
+over text 1 0 1 0 0 753 468 1 1 1 1 |30000
+over text 1 3 1 1 -90 8 246.5 1 1 1 1 |volts
+over text 1 3 1 0 0 413 482 1 1 1 1 |sample
+over text 1 2 1 0 0 413 6 1 1 1 1 |Signal and noise
+over box 2 1 0 50 481 776 482 0.72549019607843135 0.76078431372549016 0.7803921568627451 1 0 0 0 0 0 0
+over box 2 1 0 427 29 428 464 0.72549019607843135 0.76078431372549016 0.7803921568627451 1 0 0 0 0 0 0
+over circle 2 1 426.86513495894934 481.26205341850977 2 0 0 0 0 1 1 1 1 2
+over box 2 1 0 58 37 176 53 0 0 0 0.78000000000000003 0 0 0 0 0 2
+over text 2 0 1 1 0 117 45 1 1 1 1 |x 20796   y 37.0020
+reading 1 0 20796 37.001968443861301 426.86513495894934 481.26205341850977 |20796|37.0020
+reading_element 20796 |
 band 0 0 0 0 0

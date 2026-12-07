@@ -506,6 +506,23 @@ fn run(script: &str) -> Vec<String> {
             "reset" => figure.reset_view(),
             "view" => figure.set_view(number(w[1]), number(w[2]), number(w[3]), number(w[4])),
             "x_view" => figure.set_x_view(number(w[1]), number(w[2])),
+            "data_at" | "pixel_at" => {
+                let line = w[3].parse::<i32>().unwrap();
+                let line = (line >= 0).then_some(line);
+                let found = if w[0] == "data_at" {
+                    figure.data_at(number(w[1]), number(w[2]), line)
+                } else {
+                    figure.pixel_at(number(w[1]), number(w[2]), line)
+                };
+                let [a, b] = found.unwrap_or([0.0, 0.0]);
+                out.push(format!("{} {} {} {}", w[0], i32::from(found.is_some()), g(a), g(b)));
+                Ok(())
+            }
+            "takes_wheel" => {
+                let taken = figure.takes_wheel(modifiers(w[1]));
+                out.push(format!("takes_wheel {}", i32::from(taken)));
+                Ok(())
+            }
             "zoom" => {
                 let [x, y] = figure.zoom();
                 out.push(format!("zoom {} {}", g(x), g(y)));

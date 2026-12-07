@@ -304,3 +304,18 @@ view_state
 reset
 restore
 scene
+data_at 300 200 -1
+pixel_at 15000 100 -1
+pixel_at 15000 100 3
+reset
+set_text wheelZoom control
+takes_wheel none
+takes_wheel control
+wheel 300 250 240 none
+zoom
+wheel 300 250 240 control
+zoom
+wheel 300 250 240 shift|control
+zoom
+scene
+set_text wheelZoom always

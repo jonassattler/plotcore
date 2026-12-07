@@ -315,6 +315,13 @@ def run(script: Path) -> List[str]:
             figure.set_view(*(float(v) for v in w[1:5]))
         elif command == "x_view":
             figure.set_x_view(float(w[1]), float(w[2]))
+        elif command in ("data_at", "pixel_at"):
+            call = figure.data_at if command == "data_at" else figure.pixel_at
+            found = call(float(w[1]), float(w[2]), None if w[3] == "-1" else int(w[3]))
+            first, second = found if found is not None else (0.0, 0.0)
+            out.append(f"{command} {int(found is not None)} {_g(first)} {_g(second)}")
+        elif command == "takes_wheel":
+            out.append(f"takes_wheel {int(figure.takes_wheel(_modifiers(w[1])))}")
         elif command == "zoom":
             x, y = figure.zoom
             out.append(f"zoom {_g(x)} {_g(y)}")

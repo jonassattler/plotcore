@@ -597,6 +597,31 @@ class Figure:
         _check(_lib.plotcore_zoom(self._handle, *(ctypes.byref(v) for v in values)))
         return (values[0].value, values[1].value)
 
+    def takes_wheel(self, modifiers: Modifiers = Modifiers.NONE) -> bool:
+        """Whether a wheel turned with these keys held is the figure's, or the
+        page's around it (the setting `wheelZoom`)."""
+        return bool(_lib.plotcore_takes_wheel(self._handle, int(modifiers)))
+
+    def data_at(self, x: float, y: float,
+                line: Optional[int] = None) -> Optional[Tuple[float, float]]:
+        """The value under the pane pixel (x, y), through the axes as drawn or
+        through `line`'s own window; None for a line not drawn."""
+        values = [ctypes.c_double() for _ in range(2)]
+        found = _lib.plotcore_data_at(self._handle, float(x), float(y),
+                                      -1 if line is None else int(line),
+                                      *(ctypes.byref(v) for v in values))
+        return (values[0].value, values[1].value) if found else None
+
+    def pixel_at(self, x: float, y: float,
+                 line: Optional[int] = None) -> Optional[Tuple[float, float]]:
+        """Where the value (x, y) is drawn, in pane pixels; None where a
+        logarithmic axis has no place for it."""
+        values = [ctypes.c_double() for _ in range(2)]
+        found = _lib.plotcore_pixel_at(self._handle, float(x), float(y),
+                                       -1 if line is None else int(line),
+                                       *(ctypes.byref(v) for v in values))
+        return (values[0].value, values[1].value) if found else None
+
     def line_at(self, x: float, y: float, reach: float = 12.0) -> Optional[int]:
         found = _lib.plotcore_line_at(self._handle, float(x), float(y), float(reach))
         return None if found < 0 else int(found)

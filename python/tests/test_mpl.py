@@ -111,6 +111,10 @@ def test_the_live_view_is_moved_by_the_figure_s_gestures():
         fig.canvas.callbacks.process(name, MouseEvent(name, fig.canvas, x, middle[1],
                                                       button=button))
     assert figure.view[0] < zoomed[0], "a drag to the right shows what is to the left"
+    figure.settings["wheelZoom"] = "never"
+    moved = figure.view
+    fig.canvas.callbacks.process("scroll_event", scroll)
+    assert figure.view == moved, "a wheel left to the page zooms nothing"
 
 
 def test_a_scatter_is_dots_at_its_values_or_its_image_and_a_bar_beside():

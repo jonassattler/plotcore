@@ -590,6 +590,23 @@ unsafe extern "C" {
         x: *mut c_double,
         y: *mut c_double,
     ) -> plotcore_status;
+    pub fn plotcore_takes_wheel(figure: *const plotcore_figure, modifiers: i32) -> i32;
+    pub fn plotcore_data_at(
+        figure: *mut plotcore_figure,
+        px: c_double,
+        py: c_double,
+        line: i32,
+        x: *mut c_double,
+        y: *mut c_double,
+    ) -> i32;
+    pub fn plotcore_pixel_at(
+        figure: *mut plotcore_figure,
+        x: c_double,
+        y: c_double,
+        line: i32,
+        px: *mut c_double,
+        py: *mut c_double,
+    ) -> i32;
     pub fn plotcore_line_at(
         figure: *mut plotcore_figure,
         px: c_double,

@@ -958,6 +958,11 @@ plotcore_status plotcore_set_text(plotcore_figure* figure, const char* name, con
                 return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such drawing: ") + value);
             }
         }
+        else if (key == "wheelZoom") {
+            if (!wheelZoomOf(value, settings.wheelZoom)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such wheel: ") + value);
+            }
+        }
         else if (key == "pointDrawing") {
             if (!pointDrawingOf(value, settings.pointDrawing)) {
                 return fail(PLOTCORE_ERROR_ARGUMENT,
@@ -1083,6 +1088,9 @@ plotcore_status plotcore_get_text(const plotcore_figure* figure, const char* nam
         }
         if (key == "drawing") {
             return copyText(drawingName(settings.drawing), buffer, capacity, length);
+        }
+        if (key == "wheelZoom") {
+            return copyText(wheelZoomName(settings.wheelZoom), buffer, capacity, length);
         }
         if (key == "pointDrawing") {
             return copyText(pointDrawingName(settings.pointDrawing), buffer, capacity, length);
@@ -1469,6 +1477,59 @@ plotcore_status plotcore_view(const plotcore_figure* figure, double* x0, double*
         *y1 = camera.viewMaxY();
     }
     return PLOTCORE_OK;
+}
+
+int32_t plotcore_takes_wheel(const plotcore_figure* figure, int32_t modifiers)
+{
+    return figure != nullptr && figure->figure.takesWheel(modifiersOf(modifiers)) ? 1 : 0;
+}
+
+int32_t plotcore_data_at(plotcore_figure* figure, double px, double py, int32_t line, double* x,
+                         double* y)
+{
+    if (figure == nullptr) {
+        return 0;
+    }
+    try {
+        const std::optional<Point> at = figure->figure.dataAt(px, py, line);
+        if (!at.has_value()) {
+            return 0;
+        }
+        if (x != nullptr) {
+            *x = at->x();
+        }
+        if (y != nullptr) {
+            *y = at->y();
+        }
+        return 1;
+    }
+    catch (...) {
+        return 0;
+    }
+}
+
+int32_t plotcore_pixel_at(plotcore_figure* figure, double x, double y, int32_t line, double* px,
+                          double* py)
+{
+    if (figure == nullptr) {
+        return 0;
+    }
+    try {
+        const std::optional<Point> at = figure->figure.pixelAt(x, y, line);
+        if (!at.has_value()) {
+            return 0;
+        }
+        if (px != nullptr) {
+            *px = at->x();
+        }
+        if (py != nullptr) {
+            *py = at->y();
+        }
+        return 1;
+    }
+    catch (...) {
+        return 0;
+    }
 }
 
 int32_t plotcore_line_at(plotcore_figure* figure, double px, double py, double reach)

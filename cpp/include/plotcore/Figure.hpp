@@ -221,6 +221,23 @@ enum class PointDrawing
 [[nodiscard]] const char* pointDrawingName(PointDrawing drawing);
 [[nodiscard]] bool pointDrawingOf(const std::string& name, PointDrawing& out);
 
+/// What the wheel does over the pane.
+enum class WheelZoom
+{
+    /// Zooms, every turn of it: Shift is x, Control is y, Alt and Control
+    /// scale the line under the pointer.
+    Always,
+    /// Zooms only with Control held -- Control is both axes, Control and Shift
+    /// is x, Control and Alt the line under the pointer -- and is the page's
+    /// otherwise: a figure in a page that scrolls.
+    Control,
+    /// Is the page's.
+    Never,
+};
+
+[[nodiscard]] const char* wheelZoomName(WheelZoom zoom);
+[[nodiscard]] bool wheelZoomOf(const std::string& name, WheelZoom& out);
+
 /// Everything a reader chooses about the plot as a whole -- PlotSurface's
 /// drawing settings.
 struct FigureSettings
@@ -262,6 +279,10 @@ struct FigureSettings
     /// or Alt and a drag, Alt and Control and the wheel, and Control and a
     /// click to put it back (#30).
     bool lineGestures = true;
+    /// What the wheel does: a host whose figures sit in a page that scrolls
+    /// leaves the plain wheel to the page, and asks takesWheel() which turns
+    /// to hand over.
+    WheelZoom wheelZoom = WheelZoom::Always;
     /// The ground the picture is for.
     bool dark = true;
     /// The picture a page would draw: the light scope, whatever is on screen.
@@ -742,8 +763,11 @@ public:
     // --- gestures, in pane pixels with y down -----------------------------
     /// A wheel turned by `angleDelta` eighths of a degree, as Qt counts them:
     /// 120 is one notch. Shift is x, Control is y; Alt and Control together
-    /// scale the line under the pointer and nothing else.
+    /// scale the line under the pointer and nothing else. See WheelZoom.
     void wheel(double px, double py, double angleDelta, Modifiers modifiers);
+    /// Whether a wheel turned with these keys held is the figure's -- or the
+    /// page's around it, which a host then leaves it to (WheelZoom).
+    [[nodiscard]] bool takesWheel(Modifiers modifiers) const;
     /// Left drags the view; right draws a band to zoom to; middle, or left
     /// with Alt, moves the line under the pointer up and down its axis.
     /// Control and a left click puts that line back.
@@ -777,6 +801,15 @@ public:
     /// its own asks.
     [[nodiscard]] std::string xNumber(double value);
     [[nodiscard]] std::string yNumber(double value);
+
+    /// The value under a pane pixel, x and y, through the axes as they are
+    /// drawn -- or through the window of `line` where it has one of its own,
+    /// for a host that places something by a line's y. Not clamped to the
+    /// pane; nothing for a line that is not drawn.
+    [[nodiscard]] std::optional<Point> dataAt(double px, double py, int line = -1);
+    /// Where the value (`x`, `y`) is drawn, in pane pixels: the inverse of
+    /// dataAt. Nothing for a value a logarithmic axis has no place for.
+    [[nodiscard]] std::optional<Point> pixelAt(double x, double y, int line = -1);
 
     /// The line drawn nearest (`px`, `py`), within `reach` pixels, or -1.
     [[nodiscard]] int lineAt(double px, double py, double reach = 12.0);

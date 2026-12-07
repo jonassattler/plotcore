@@ -488,6 +488,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *   text    title xLabel yLabel grid ("none" "loose" "dense" "custom")
  *           legendCorner ("top-left" "top-right" "bottom-left" "bottom-right")
  *           drawing ("stroke" "bars" "adaptive")
+ *           wheelZoom ("always" "control" "never")
  *           colours.mode (a palette, a ramp, "same" or "range")
  *           pointDrawing ("markers" "image" "adaptive")
  *           colourMap (a ramp) colourLabel
@@ -610,6 +611,18 @@ PLOTCORE_API plotcore_status plotcore_view(const plotcore_figure* figure, double
 PLOTCORE_API plotcore_status plotcore_set_x_view(plotcore_figure* figure, double x0, double x1);
 /* How far the view is zoomed in on each axis: 1 is not at all. */
 PLOTCORE_API plotcore_status plotcore_zoom(const plotcore_figure* figure, double* x, double* y);
+/* Whether a wheel turned with these modifiers is the figure's: 0 when it is
+ * the page's around it, which a host then leaves it to (`wheelZoom`). */
+PLOTCORE_API int32_t plotcore_takes_wheel(const plotcore_figure* figure, int32_t modifiers);
+/* The value under the pane pixel (px, py), through the axes as they are drawn,
+ * or through line `line`'s own window where it has one (-1 for the common
+ * axes): 1 when found, 0 for a line not drawn or a figure with no pane. */
+PLOTCORE_API int32_t plotcore_data_at(plotcore_figure* figure, double px, double py, int32_t line,
+                                      double* x, double* y);
+/* Where (x, y) is drawn, in pane pixels: the inverse of plotcore_data_at. 0
+ * for a value a logarithmic axis has no place for. */
+PLOTCORE_API int32_t plotcore_pixel_at(plotcore_figure* figure, double x, double y, int32_t line,
+                                       double* px, double* py);
 /* The line drawn nearest (px, py) within `reach` pixels, or -1. */
 PLOTCORE_API int32_t plotcore_line_at(plotcore_figure* figure, double px, double py, double reach);
 

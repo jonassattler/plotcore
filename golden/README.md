@@ -52,6 +52,8 @@ title, a mode) is the rest of the line.
 | `view_state` | write the state down without the lines' settings, and keep it |
 | `x_view X0 X1` | `set_x_view`: a window of x, y fitted to what lies in it |
 | `zoom` | write down the zoom of each axis |
+| `data_at PX PY LINE` / `pixel_at X Y LINE` | write down the value under a pixel, or the pixel of a value, through line `LINE`'s window (`-1` for the common axes) |
+| `takes_wheel MODS` | write down whether the figure takes a wheel with these keys |
 | `restore` | restore the state that was kept |
 | `scene` | digest a scene |
 
@@ -109,7 +111,8 @@ relative 1e-9, everything after a `|` character for character.
     selection LINE COUNT SUM_ELEMENTS
 
 A `state` command writes `state |JSON`, and `view_state` writes
-`view_state |JSON`. `zoom` writes `zoom X Y`.
+`view_state |JSON`. `zoom` writes `zoom X Y`, `data_at` and `pixel_at` write
+their name, `FOUND A B`, and `takes_wheel` writes `takes_wheel TAKEN`.
 
 `WHERE` is `under`, for the marks painted under the lines, and then `over`,
 for those painted over them. The segments of each layer that has any are one

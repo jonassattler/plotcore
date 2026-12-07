@@ -1025,6 +1025,30 @@ bool drawingOf(const std::string& name, LineDrawing& out)
     return false;
 }
 
+const char* wheelZoomName(WheelZoom zoom)
+{
+    switch (zoom) {
+    case WheelZoom::Control:
+        return "control";
+    case WheelZoom::Never:
+        return "never";
+    case WheelZoom::Always:
+        break;
+    }
+    return "always";
+}
+
+bool wheelZoomOf(const std::string& name, WheelZoom& out)
+{
+    for (const WheelZoom zoom : {WheelZoom::Always, WheelZoom::Control, WheelZoom::Never}) {
+        if (name == wheelZoomName(zoom)) {
+            out = zoom;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* pointDrawingName(PointDrawing drawing)
 {
     switch (drawing) {
@@ -2862,6 +2886,72 @@ int Figure::lineAt(double px, double py, double reach)
     return picked.has_value() ? picked->line : -1;
 }
 
+std::optional<Point> Figure::dataAt(double px, double py, int line)
+{
+    refresh();
+    camera_.area = layout().area;
+    const PaneRect& a = camera_.area;
+    if (!(a.width > 0.0) || !(a.height > 0.0)) {
+        return std::nullopt;
+    }
+    double low = camera_.viewMinY();
+    double high = camera_.viewMaxY();
+    bool log = settings_.yLog;
+    if (line >= 0) {
+        const int k = positionOf(line);
+        if (k < 0) {
+            return std::nullopt;
+        }
+        const LineWindow window = windowOf(k);
+        if (window.own) {
+            low = window.low;
+            high = window.high;
+            log = window.logarithmic;
+        }
+    }
+    // The fraction along x and up y, before the pane was turned.
+    const double across = (px - a.x) / a.width;
+    const double down = (py - a.y) / a.height;
+    const double alongX = settings_.flipped ? 1.0 - down : across;
+    const double upY = settings_.flipped ? across : 1.0 - down;
+    return Point(valueAlong(camera_.viewMinX(), camera_.viewMaxX(), alongX, settings_.xLog,
+                            settings_.xLogBase),
+                 valueAlong(low, high, upY, log, settings_.yLogBase));
+}
+
+std::optional<Point> Figure::pixelAt(double x, double y, int line)
+{
+    refresh();
+    camera_.area = layout().area;
+    const PaneRect& a = camera_.area;
+    double low = camera_.viewMinY();
+    double high = camera_.viewMaxY();
+    bool log = settings_.yLog;
+    if (line >= 0) {
+        const int k = positionOf(line);
+        if (k < 0) {
+            return std::nullopt;
+        }
+        const LineWindow window = windowOf(k);
+        if (window.own) {
+            low = window.low;
+            high = window.high;
+            log = window.logarithmic;
+        }
+    }
+    if (!std::isfinite(x) || !std::isfinite(y) || (settings_.xLog && !(x > 0.0)) ||
+        (log && !(y > 0.0))) {
+        return std::nullopt;
+    }
+    const double alongX =
+        fractionOn(x, camera_.viewMinX(), camera_.viewMaxX(), settings_.xLog, settings_.xLogBase);
+    const double upY = fractionOn(y, low, high, log, settings_.yLogBase);
+    if (settings_.flipped) {
+        return Point(a.x + upY * a.width, a.y + (1.0 - alongX) * a.height);
+    }
+    return Point(a.x + alongX * a.width, a.y + (1.0 - upY) * a.height);
+}
+
 std::optional<Picked> Figure::pointAt(double px, double py, double reach, bool pointsOnly)
 {
     refresh();
@@ -2994,6 +3084,9 @@ void Figure::wheel(double px, double py, double angleDelta, Modifiers modifiers)
     if (!reason().empty()) {
         return; // a pane explaining why it cannot draw takes no gestures
     }
+    if (!takesWheel(modifiers)) {
+        return; // the page's, which the host leaves it to
+    }
     const double factor = std::pow(1.25, angleDelta / 120.0);
     if (modifiers.alt && modifiers.control && settings_.lineGestures) {
         const int line = lineAt(px, py);
@@ -3005,10 +3098,31 @@ void Figure::wheel(double px, double py, double angleDelta, Modifiers modifiers)
     // Where the zoom is heading goes to the lines before the window it makes
     // does (PlotSurface.pushZoomFocus), so that whatever is read for it is read
     // towards the pointer.
-    if (const std::optional<GestureFocus> focus =
-            camera_.zoomAt(px, py, factor, zoomAxesFor(modifiers.shift, modifiers.control))) {
+    // Under WheelZoom::Control, Control is what lets the wheel in, and it is
+    // read no further: Control is both axes and Shift with it is x.
+    const ZoomAxes axes = settings_.wheelZoom == WheelZoom::Control
+                              ? (modifiers.shift ? ZoomAxes::X : ZoomAxes::Both)
+                              : zoomAxesFor(modifiers.shift, modifiers.control);
+    if (const std::optional<GestureFocus> focus = camera_.zoomAt(px, py, factor, axes)) {
         source().focus(*focus);
     }
+}
+
+bool Figure::takesWheel(Modifiers modifiers) const
+{
+    // A page of figures that scrolls is a page the wheel cannot scroll while
+    // every figure under the pointer takes it as a zoom (egui_plot's
+    // allow_scroll). So a host asks first, and hands over only what is the
+    // figure's.
+    switch (settings_.wheelZoom) {
+    case WheelZoom::Never:
+        return false;
+    case WheelZoom::Control:
+        return modifiers.control;
+    case WheelZoom::Always:
+        break;
+    }
+    return true;
 }
 
 void Figure::press(double px, double py, Button button, Modifiers modifiers)
@@ -3201,6 +3315,7 @@ std::string Figure::state(bool withLines) const
         .set("paneMessage", Value::of(settings_.paneMessage))
         .set("lineGestures", Value::of(settings_.lineGestures))
         .set("drawing", Value::of(std::string(drawingName(settings_.drawing))))
+        .set("wheelZoom", Value::of(std::string(wheelZoomName(settings_.wheelZoom))))
         .set("pointDrawing", Value::of(std::string(pointDrawingName(settings_.pointDrawing))))
         .set("pointGestures", Value::of(settings_.pointGestures))
         .set("colourMap", Value::of(settings_.colourMap))
@@ -3254,6 +3369,7 @@ bool Figure::restore(const std::string& text)
     next.paneMessage = root.boolOr("paneMessage", next.paneMessage);
     next.lineGestures = root.boolOr("lineGestures", next.lineGestures);
     (void)drawingOf(root.textOr("drawing", drawingName(next.drawing)), next.drawing);
+    (void)wheelZoomOf(root.textOr("wheelZoom", wheelZoomName(next.wheelZoom)), next.wheelZoom);
     (void)pointDrawingOf(root.textOr("pointDrawing", pointDrawingName(next.pointDrawing)),
                          next.pointDrawing);
     next.pointGestures = root.boolOr("pointGestures", next.pointGestures);

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import plotcore
-from plotcore import Figure
+from plotcore import Figure, Modifiers
 from plotcore.figure import _readers
 
 
@@ -202,6 +202,22 @@ def test_a_view_without_its_lines_a_zoom_and_a_window_of_x_with_y_fitted():
     figure.restore(view)
     assert figure.view[0] == pytest.approx(100)
     assert figure.line(1).settings["ownAxis"] is False
+
+
+def test_a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page():
+    figure = figure_of(np.arange(1000.0), np.arange(1000.0) + 1e6)
+    figure.line(1).settings["ownAxis"] = True
+    area = figure.scene().area
+    x, y = figure.data_at(area.x, area.y + area.height)
+    assert x == pytest.approx(figure.view[0]) and y == pytest.approx(figure.view[2])
+    assert figure.pixel_at(x, y) == pytest.approx((area.x, area.y + area.height))
+    assert figure.data_at(area.x, area.y + area.height, line=1)[1] > 1e6 - 100
+    assert figure.data_at(0, 0, line=5) is None
+    assert figure.takes_wheel()
+    figure.settings["wheelZoom"] = "control"
+    assert not figure.takes_wheel() and figure.takes_wheel(Modifiers.CONTROL)
+    with pytest.raises(plotcore.Error):
+        figure.settings["wheelZoom"] = "sometimes"
 
 
 def test_a_dense_line_can_be_drawn_as_a_bar_a_column():

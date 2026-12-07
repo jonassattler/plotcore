@@ -1456,6 +1456,33 @@ impl Figure {
         v
     }
 
+    /// Whether a wheel turned with these keys held is the figure's, or the
+    /// page's around it (the setting `wheelZoom`), which a host leaves it to.
+    pub fn takes_wheel(&self, modifiers: Modifiers) -> bool {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_takes_wheel(self.raw(), modifiers.0) != 0 }
+    }
+
+    /// The value under the pane pixel (x, y), through the axes as drawn or
+    /// through `line`'s own window; nothing for a line not drawn.
+    pub fn data_at(&mut self, x: f64, y: f64, line: Option<i32>) -> Option<[f64; 2]> {
+        let mut v = [0.0; 2];
+        let [vx, vy] = &mut v;
+        // SAFETY: plain arguments and two out-parameters.
+        let found = unsafe { sys::plotcore_data_at(self.raw(), x, y, line.unwrap_or(-1), vx, vy) };
+        (found != 0).then_some(v)
+    }
+
+    /// Where the value (x, y) is drawn, in pane pixels: the inverse of
+    /// `data_at`. Nothing where a logarithmic axis has no place for it.
+    pub fn pixel_at(&mut self, x: f64, y: f64, line: Option<i32>) -> Option<[f64; 2]> {
+        let mut v = [0.0; 2];
+        let [px, py] = &mut v;
+        // SAFETY: plain arguments and two out-parameters.
+        let found = unsafe { sys::plotcore_pixel_at(self.raw(), x, y, line.unwrap_or(-1), px, py) };
+        (found != 0).then_some(v)
+    }
+
     /// The line drawn nearest (x, y) within `reach` pixels.
     pub fn line_at(&mut self, x: f64, y: f64, reach: f64) -> Option<i32> {
         // SAFETY: plain arguments.
@@ -1686,6 +1713,24 @@ mod tests {
         figure.restore(&view).unwrap();
         assert!((figure.view()[0] - 100.0).abs() < 1e-9);
         assert!(!figure.line_bool(1, "ownAxis").unwrap());
+    }
+
+    #[test]
+    fn a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page() {
+        let mut figure = figure_of(&[ramp(1000, 0.0, 1.0), ramp(1000, 1e6, 1.0)]);
+        figure.set_line_bool(1, "ownAxis", true).unwrap();
+        let area = figure.scene().unwrap().area;
+        let [x, y] = figure.data_at(area.x, area.y + area.height, None).unwrap();
+        let view = figure.view();
+        assert!((x - view[0]).abs() < 1e-9 && (y - view[2]).abs() < 1e-9);
+        let [px, py] = figure.pixel_at(x, y, None).unwrap();
+        assert!((px - area.x).abs() < 1e-6 && (py - area.y - area.height).abs() < 1e-6);
+        assert!(figure.data_at(area.x, area.y + area.height, Some(1)).unwrap()[1] > 1e6 - 100.0);
+        assert!(figure.data_at(0.0, 0.0, Some(5)).is_none());
+        assert!(figure.takes_wheel(Modifiers::NONE));
+        figure.set_text("wheelZoom", "control").unwrap();
+        assert!(!figure.takes_wheel(Modifiers::NONE) && figure.takes_wheel(Modifiers::CONTROL));
+        assert!(figure.set_text("wheelZoom", "sometimes").is_err());
     }
 
     #[test]
