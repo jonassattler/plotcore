@@ -99,7 +99,7 @@ each define their own targets.
 
 | Path | What it is |
 |---|---|
-| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives). `cpp/src/Json.*` and `cpp/src/Numbers.*` are private. |
+| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Markers` (the shapes a point is drawn as, and the painter of an image of them), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives). `cpp/src/Json.*`, `cpp/src/Numbers.*` and `cpp/src/References.*` (a reference turned into marks) are private. |
 | `cpp/bench/` | `plotcore-bench`, what each way of drawing a line costs and how still it holds, over the demos' signals; `plotcore-bench-qt` is the same through the widget, where painting is most of a frame. `plotcore-bench-scatter` (and `-qt`) is the same for scatters, over clouds that tell the walk's cases apart, and with `--grid` a pairs grid of 36 bare figures, what metasim's design view draws. Each `--smoke` is a ctest test, and asserts counts. |
 | `cpp/tests/` | The Catch2 suites: `test_plotprojection`, `test_plotlevels`, `test_plotruns`, `test_plotscatter` (the point tree, against brute force), `test_plotfigure`, `test_plotaxes` (the rules the viewer's suite held its QML axes to), and `test_plotviewer`, which asks again every question H5Scope's parity suite asked and holds the answers to the ones recorded in `viewer/answers.jsonl`. |
 | `cpp/qt/`, `cpp/qt-demo/` | `plotcore::qt`, a `QWidget` over a `Figure`, and the Qt demo. |
@@ -168,7 +168,7 @@ answered:
   A host measures text, forwards events and translates each mark into its
   toolkit's call; it decides nothing. The hosts used to draw the crosshair, the
   legend and the band themselves, and no two drew the same ones. A mark's
-  *layer* (grid, frame, overlay) is for a host that draws some of it its own
+  *layer* (grid, frame, overlay, data) is for a host that draws some of it its own
   way: matplotlib draws its own frame and paints the overlay. The picture is
   **the viewer's, exactly** — its frame, its crosshair, PlotOverlayLegend's
   legend and PlotBand's readout, `FigureStyle`'s defaults being Theme's — and
@@ -223,6 +223,35 @@ view). **plotcore cuts dashes itself** (`dashRuns`): a dashed line reaches a
 host as more runs, its swatch as pieces, so every host shows the same dashes
 and none has a dash of its own to get wrong; a stretch of one line is dashed
 through `Plot::setLineDashed`, which `LineSource::dashedStretches` answers.
+
+**What a host draws in the data's units is a `Reference`**: a rule across
+the pane on either axis, a slope through a point, a box, or text, added and
+removed by id (`addReference`, `plotcore_add_rule` and its kin). It was a line
+of two samples, which ended where the data ended, took a legend row and
+markers, and was picked and read; a reference is none of that, is drawn
+across the pane at any zoom and on a logarithmic axis, and is not written into
+a view's state, because it is data the host holds. It reaches a host as marks
+on their own layer, **`Layer::Data`** (clipped to the pane; matplotlib paints
+it as it paints the overlay), dashes already cut, under the lines unless it is
+`over`, and a fit takes it in when it is `inFit`. `cpp/src/References.cpp`
+draws it, in the pane's upright square so a flipped view is one mapping. An
+axis may be numbered in the host's words (`setTicks`: its ticks and its grid
+rules at the host's values, which with `xAxis`/`yAxis` is parallel
+coordinates). A selection may be shown as a square round each selected point
+rather than by dimming the rest (`selectionStyle`), one element ringed over
+everything (`focusLine`, `focusElement`, which asks the source for the sample
+through `LineSource::sampleAt`), and a line drawn last at the accent's width
+without dimming any other (`emphasised`, per line where `highlighted` is per
+series). A line's points or marked samples are drawn as a circle, square,
+diamond, cross or plus, filled or hollow, at a size of its own (`marker`,
+`markerFilled`, `markerSize`), and its legend swatch is that marker:
+`Markers.hpp` says each shape's geometry once, the image of a dense scatter
+paints the same shapes (`paintMarkers`, whose filled circle is the old disc to
+the bit), and a swatch of a scatter coloured by value is drawn in ink. A
+scatter's points may carry labels (`Plot::setPointLabels`, answered by
+`LineSource::pointLabels`), drawn beside the points drawn, the top point's
+first, one that would overlap a label already placed left out, at most
+`kMaxPointLabels`, and none at all under `pointLabels` false.
 
 A line is drawn three ways (`FigureSettings::drawing`, the text setting
 `drawing`), and stroke is the default, so nothing else changes until a host
