@@ -42,6 +42,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -66,11 +67,18 @@ GRIDS = ["none", "loose", "dense", "custom"]
 CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"]
 BASES = ["10", "2", "e", "custom"]
 COLUMNS = ["Show", "Name", "Colour", "Own y", "Fixed", "y label", "Scale", "Shift", "Own time",
-           "Pickable", "Markers", "Width", "Dash", "In legend", "Group", ""]
+           "Pickable", "Markers", "Width", "Dash", "In legend", "Group", "Emphasised", "Marker",
+           "Filled", "Size", ""]
 (SHOW, NAME, COLOUR, OWN, FIXED, LABEL, SCALE, SHIFT, TIME, PICKABLE, MARKERS, WIDTH, DASH,
- IN_LEGEND, GROUP, BACK) = range(len(COLUMNS))
+ IN_LEGEND, GROUP, EMPHASISED, MARKER, FILLED, MARKER_SIZE, BACK) = range(len(COLUMNS))
 DASHES = ["solid", "dashed", "dotted", "last third dashed"]
 MARKS = ["figure's", "on", "off"]
+SHAPES = ["circle", "square", "diamond", "cross", "plus"]
+#: The words a parallel coordinates' axis is numbered in.
+NAMED = ["one", "two", "three", "four", "five"]
+#: The most points the demo labels with their ids: a label each is a string
+#: each, and ten million of them are a gigabyte.
+MOST_LABELLED = 500_000
 
 
 def qcolor(colour) -> QColor:
@@ -108,6 +116,7 @@ class DemoWindow(QMainWindow):
         tabs.addTab(self._axes_panel(), "Axes")
         tabs.addTab(self._lines_panel(), "Lines")
         tabs.addTab(self._points_panel(), "Points")
+        tabs.addTab(self._marks_panel(), "Marks")
         tabs.addTab(self._gestures_panel(), "Gestures")
         tabs.addTab(self._view_panel(), "View")
         scroll = QScrollArea()
@@ -411,6 +420,34 @@ class DemoWindow(QMainWindow):
         self.point_gestures.setChecked(True)
         self.point_gestures.toggled.connect(changed)
         form.addRow("Select", self.point_gestures)
+        self.selection_style = QComboBox()
+        self.selection_style.addItems(["dim", "mark"])
+        self.selection_style.setToolTip("dim: what is not selected at part strength. mark: a "
+                                        "square round each selected point, and nothing dimmed")
+        self.selection_style.currentIndexChanged.connect(changed)
+        form.addRow("A selection shown by", self.selection_style)
+        # An element ringed over everything: a table's cursor, say.
+        self.focus_line = QSpinBox()
+        self.focus_element = QSpinBox()
+        focus = QHBoxLayout()
+        for label, box in (("line", self.focus_line), ("element", self.focus_element)):
+            box.setRange(-1, 2**31 - 1)
+            box.setValue(-1)
+            box.valueChanged.connect(changed)
+            focus.addWidget(QLabel(label))
+            focus.addWidget(box, 1)
+        form.addRow("Focus", focus)
+        self.point_labels = QCheckBox("drawn")
+        self.point_labels.setChecked(True)
+        self.point_labels.toggled.connect(changed)
+        label_ids = QPushButton("Label the points with their ids")
+        label_ids.clicked.connect(lambda: self.label_points(True))
+        no_labels = QPushButton("No labels")
+        no_labels.clicked.connect(lambda: self.label_points(False))
+        labels = QHBoxLayout()
+        for widget in (self.point_labels, label_ids, no_labels):
+            labels.addWidget(widget)
+        form.addRow("Labels", labels)
         self.selected = QLabel("nothing selected")
         self.selected.setWordWrap(True)
         clear = QPushButton("Clear the selection")
@@ -419,6 +456,63 @@ class DemoWindow(QMainWindow):
         form.addRow("", self.selected)
         form.addRow("", clear)
         return panel
+
+    def _marks_panel(self) -> QWidget:
+        panel = QWidget()
+        form = QFormLayout(panel)
+        add = QPushButton("Rules, a slope, a box and a note")
+        add.clicked.connect(self.add_references)
+        none = QPushButton("No references")
+        none.clicked.connect(lambda: (self.figure.clear_references(), self.plot.update()))
+        row = QHBoxLayout()
+        row.addWidget(add)
+        row.addWidget(none)
+        form.addRow("In the data's units", row)
+        words = QPushButton("in words")
+        words.clicked.connect(lambda: self.name_ticks(True))
+        numbers = QPushButton("in its numbers")
+        numbers.clicked.connect(lambda: self.name_ticks(False))
+        row = QHBoxLayout()
+        row.addWidget(words)
+        row.addWidget(numbers)
+        form.addRow("x numbered", row)
+        return panel
+
+    def add_references(self) -> None:
+        """Rules across the middle of the view, a slope through it, a box over
+        its middle third and a note: what a host draws in the data's units."""
+        x0, x1, y0, y1 = self.figure.view
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        self.figure.add_rule("x", mx, "middle")
+        self.figure.add_rule("y", y0 + 0.75 * (y1 - y0), "three quarters", dash="dotted")
+        self.figure.add_slope(mx, my, (y1 - y0) / (x1 - x0), "slope", dash="dashed")
+        third = (x1 - x0) / 3
+        self.figure.add_box(x0 + third, x1 - third, y0, y1, "a window",
+                            fill=(0.3, 0.6, 1.0, 0.12))
+        self.figure.add_text(x0 + third / 2, my, "a note")
+        self.plot.update()
+
+    def name_ticks(self, in_words: bool) -> None:
+        """The x axis numbered in words at five places across the view, or in
+        its own numbers again."""
+        if in_words:
+            x0, x1 = self.figure.view[:2]
+            values = [x0 + (x1 - x0) * (0.1 + 0.2 * k) for k in range(5)]
+            self.figure.set_ticks("x", values, NAMED)
+        else:
+            self.figure.set_ticks("x")
+        self.plot.update()
+
+    def label_points(self, on: bool) -> None:
+        """Every scatter of at most MOST_LABELLED points labelled with its
+        ids, or none."""
+        for index, line in enumerate(self.figure.lines()):
+            if line.kind != plotcore.LineKind.POINTS or not line.ready \
+                    or line.length > MOST_LABELLED:
+                continue
+            self.figure.set_point_labels(
+                index, [f"#{k}" for k in range(line.length)] if on else None)
+        self.plot.update()
 
     def _gestures_panel(self) -> QWidget:
         panel = QWidget()
@@ -667,6 +761,10 @@ class DemoWindow(QMainWindow):
         s["colourBar"] = self.colour_bar.isChecked()
         s["colourLabel"] = self.colour_label.text()
         s["pointGestures"] = self.point_gestures.isChecked()
+        s["selectionStyle"] = self.selection_style.currentText()
+        s["focusLine"] = float(self.focus_line.value())
+        s["focusElement"] = float(self.focus_element.value())
+        s["pointLabels"] = self.point_labels.isChecked()
         s["frame"] = self.frame.currentText()
         s["xAxis"] = self.x_numbered.isChecked()
         s["yAxis"] = self.y_numbered.isChecked()
@@ -756,6 +854,17 @@ class DemoWindow(QMainWindow):
                 text(WIDTH, f"{settings['width']:.4g}")
                 check(IN_LEGEND, settings["legend"])
                 text(GROUP, settings["legendGroup"])
+                check(EMPHASISED, settings["emphasised"])
+                check(FILLED, settings["markerFilled"])
+                # 0: the style's.
+                text(MARKER_SIZE, f"{settings['markerSize']:.4g}")
+                # What its points, or its marked samples, are drawn as.
+                shape = QComboBox()
+                shape.addItems(SHAPES)
+                shape.setCurrentText(settings["marker"])
+                shape.currentTextChanged.connect(
+                    lambda name, index=i: self._line_marker(index, name))
+                self.lines.setCellWidget(i, MARKER, shape)
                 # The figure's markers, or the line's own.
                 marks = QComboBox()
                 marks.addItems(MARKS)
@@ -806,6 +915,10 @@ class DemoWindow(QMainWindow):
 
     def _line_markers(self, index: int, mode: int) -> None:
         self.figure.line(index).settings["markers"] = ["", "on", "off"][mode]
+        self.plot.update()
+
+    def _line_marker(self, index: int, name: str) -> None:
+        self.figure.line(index).settings["marker"] = name
         self.plot.update()
 
     def _line_dash(self, index: int, mode: int) -> None:
@@ -873,6 +986,15 @@ class DemoWindow(QMainWindow):
             line.settings["legend"] = checked
         elif column == GROUP:
             line.settings["legendGroup"] = item.text()
+        elif column == EMPHASISED:
+            line.settings["emphasised"] = checked
+        elif column == FILLED:
+            line.settings["markerFilled"] = checked
+        elif column == MARKER_SIZE:
+            try:
+                line.settings["markerSize"] = max(0.0, float(item.text()))
+            except ValueError:
+                pass
         self.plot.update()
 
     def _after_gesture(self) -> None:
@@ -962,6 +1084,10 @@ class DemoWindow(QMainWindow):
             self.colour_bar.setChecked(s["colourBar"])
             self.colour_label.setText(s["colourLabel"])
             self.point_gestures.setChecked(s["pointGestures"])
+            self.selection_style.setCurrentText(s["selectionStyle"])
+            self.focus_line.setValue(int(s["focusLine"]))
+            self.focus_element.setValue(int(min(s["focusElement"], 2**31 - 1)))
+            self.point_labels.setChecked(s["pointLabels"])
             self.frame.setCurrentText(s["frame"])
             self.x_numbered.setChecked(s["xAxis"])
             self.y_numbered.setChecked(s["yAxis"])
@@ -1386,6 +1512,59 @@ class DemoWindow(QMainWindow):
         self.point_drawing.setCurrentText("adaptive")
         self.add_every_signal()
         check(len(frame().lines) == 8, "scatters and lines on one pane")
+
+        # What a host draws in the data's units, the words it numbers an axis
+        # in, how a selection and a focus are shown, a line drawn over the
+        # rest, markers of a shape, and labels at points: line 0 is the cloud
+        # of a million, 1 the spiral, the rest signals.
+        def data_marks(scene, kind) -> int:
+            return sum(1 for m in scene.under + scene.over
+                       if m.layer == plotcore.Layer.DATA and m.kind == kind)
+
+        kinds = plotcore.MarkKind
+        self.figure.reset_view()
+        press("Rules, a slope, a box and a note")
+        referenced = frame()
+        check(data_marks(referenced, kinds.SEGMENT) >= 3 and data_marks(referenced, kinds.BOX) >= 1
+              and data_marks(referenced, kinds.TEXT) >= 4 and len(referenced.lines) == 8,
+              "rules, a slope, a box and a note in the data's units, and no line")
+        press("No references")
+        press("in words")
+        said = {m.text for m in frame().texts}
+        check(all(word in said for word in NAMED), "an axis numbered in the host's words")
+        press("in its numbers")
+        self.legend.setChecked(True)
+        self.point_drawing.setCurrentText("markers")
+        self.figure.set_view(-0.2, 0.2, -0.2, 0.2)
+        chosen = [int(k) for k in frame().lines[1].marker_elements[:3]]
+        self.figure.set_selection(1, chosen)
+        self.selection_style.setCurrentText("mark")
+        check(1 <= data_marks(frame(), kinds.BOX) <= len(chosen),
+              "a selection shown as squares round its points")
+        self.selection_style.setCurrentText("dim")
+        self.figure.clear_selection()
+        self.focus_line.setValue(1)
+        self.focus_element.setValue(chosen[0] if chosen else 0)
+        check(data_marks(frame(), kinds.CIRCLE) == 1, "a focus ringed over everything")
+        self.focus_line.setValue(-1)
+        self.focus_element.setValue(-1)
+        self.lines.item(4, EMPHASISED).setCheckState(Qt.CheckState.Checked)
+        check(frame().lines[-1].line == 4, "an emphasised line drawn over the rest")
+        self.lines.item(4, EMPHASISED).setCheckState(Qt.CheckState.Unchecked)
+        self.lines.cellWidget(1, MARKER).setCurrentText("cross")
+        self.lines.item(0, FILLED).setCheckState(Qt.CheckState.Unchecked)
+        shaped = frame()
+        check(shaped.lines[1].marker_shape == plotcore.MarkerShape.CROSS
+              and not shaped.lines[0].marker_filled
+              and sum(1 for m in shaped.over if m.kind == kinds.MARKER) == 2,
+              "crosses and hollow circles, each swatch its marker")
+        self.lines.cellWidget(1, MARKER).setCurrentText("circle")
+        self.lines.item(0, FILLED).setCheckState(Qt.CheckState.Checked)
+        press("Label the points with their ids")
+        check(data_marks(frame(), kinds.TEXT) > 10, "points labelled with their ids")
+        press("No labels")
+        self.point_drawing.setCurrentText("adaptive")
+        self.figure.reset_view()
 
         self.open_in_matplotlib()
         QApplication.processEvents()

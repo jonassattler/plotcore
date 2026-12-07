@@ -23,6 +23,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSlider;
+class QSpinBox;
 class QTableWidget;
 
 namespace demo {
@@ -51,6 +52,16 @@ private:
     QWidget* viewPanel();
     QWidget* pointsPanel();
     QWidget* gesturesPanel();
+    QWidget* marksPanel();
+    /// Rules across the middle of the view, a slope through it, a box over its
+    /// middle third and a note: what a host draws in the data's units.
+    void addReferences();
+    /// The x axis numbered in words at five places across the view, or in its
+    /// own numbers again.
+    void nameTicks(bool inWords);
+    /// Every scatter of at most kMostLabelled points labelled with its ids,
+    /// or none.
+    void labelPoints(bool on);
     /// How many points the pane holds, as a host asks for a band of its own.
     void countPointsInView();
 
@@ -149,6 +160,10 @@ private:
     QCheckBox* colourBar_ = nullptr;
     QLineEdit* colourLabel_ = nullptr;
     QCheckBox* pointGestures_ = nullptr;
+    QComboBox* selectionStyle_ = nullptr;
+    QSpinBox* focusLine_ = nullptr;
+    QSpinBox* focusElement_ = nullptr;
+    QCheckBox* pointLabels_ = nullptr;
     QLabel* selected_ = nullptr;
 
     // Gestures.

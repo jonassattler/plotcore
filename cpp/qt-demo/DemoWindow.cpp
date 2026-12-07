@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -95,9 +96,19 @@ enum Column
     Dash,
     InLegend,
     Group,
+    Emphasised,
+    Marker,
+    Filled,
+    MarkerSize,
     PutBack,
     Columns,
 };
+
+/// The words a parallel coordinates' axis is numbered in.
+const std::vector<std::string> kNamed{"one", "two", "three", "four", "five"};
+/// The most points the demo labels with their ids: a label each is a string
+/// each, and ten million of them are a gigabyte.
+constexpr long long kMostLabelled = 500000;
 
 double baseOf(QComboBox* mode, QDoubleSpinBox* custom)
 {
@@ -146,6 +157,7 @@ DemoWindow::DemoWindow(QWidget* parent) : QMainWindow(parent)
     tabs->addTab(axesPanel(), QStringLiteral("Axes"));
     tabs->addTab(linesPanel(), QStringLiteral("Lines"));
     tabs->addTab(pointsPanel(), QStringLiteral("Points"));
+    tabs->addTab(marksPanel(), QStringLiteral("Marks"));
     tabs->addTab(gesturesPanel(), QStringLiteral("Gestures"));
     tabs->addTab(viewPanel(), QStringLiteral("View"));
     auto* scroll = new QScrollArea;
@@ -501,12 +513,16 @@ QWidget* DemoWindow::linesPanel()
     form->addRow(QStringLiteral("Ground"), ground);
 
     lines_ = new QTableWidget(0, Columns);
-    lines_->setHorizontalHeaderLabels(
-        {QStringLiteral("Show"), QStringLiteral("Name"), QStringLiteral("Colour"),
-         QStringLiteral("Own y"), QStringLiteral("Fixed"), QStringLiteral("y label"),
-         QStringLiteral("Scale"), QStringLiteral("Shift"), QStringLiteral("Own time"),
-         QStringLiteral("Pickable"), QStringLiteral("Markers"), QStringLiteral("Width"),
-         QStringLiteral("Dash"), QStringLiteral("In legend"), QStringLiteral("Group"), QString()});
+    lines_->setHorizontalHeaderLabels({QStringLiteral("Show"),     QStringLiteral("Name"),
+                                       QStringLiteral("Colour"),   QStringLiteral("Own y"),
+                                       QStringLiteral("Fixed"),    QStringLiteral("y label"),
+                                       QStringLiteral("Scale"),    QStringLiteral("Shift"),
+                                       QStringLiteral("Own time"), QStringLiteral("Pickable"),
+                                       QStringLiteral("Markers"),  QStringLiteral("Width"),
+                                       QStringLiteral("Dash"),     QStringLiteral("In legend"),
+                                       QStringLiteral("Group"),    QStringLiteral("Emphasised"),
+                                       QStringLiteral("Marker"),   QStringLiteral("Filled"),
+                                       QStringLiteral("Size"),     QString()});
     lines_->verticalHeader()->setVisible(false);
     lines_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     lines_->setMinimumHeight(220);
@@ -558,6 +574,39 @@ QWidget* DemoWindow::pointsPanel()
     pointGestures_->setChecked(true);
     connect(pointGestures_, &QCheckBox::toggled, this, settingsChanged);
     form->addRow(QStringLiteral("Select"), pointGestures_);
+    selectionStyle_ = new QComboBox;
+    selectionStyle_->addItems({QStringLiteral("dim"), QStringLiteral("mark")});
+    selectionStyle_->setToolTip(
+        QStringLiteral("dim: what is not selected at part strength. mark: a square round each "
+                       "selected point, and nothing dimmed"));
+    connect(selectionStyle_, &QComboBox::currentIndexChanged, this, settingsChanged);
+    form->addRow(QStringLiteral("A selection shown by"), selectionStyle_);
+    // An element ringed over everything: a table's cursor, say.
+    focusLine_ = new QSpinBox;
+    focusElement_ = new QSpinBox;
+    for (QSpinBox* box : {focusLine_, focusElement_}) {
+        box->setRange(-1, std::numeric_limits<int>::max());
+        box->setValue(-1);
+        connect(box, &QSpinBox::valueChanged, this, settingsChanged);
+    }
+    auto* focus = new QHBoxLayout;
+    focus->addWidget(new QLabel(QStringLiteral("line")));
+    focus->addWidget(focusLine_, 1);
+    focus->addWidget(new QLabel(QStringLiteral("element")));
+    focus->addWidget(focusElement_, 1);
+    form->addRow(QStringLiteral("Focus"), focus);
+    pointLabels_ = new QCheckBox(QStringLiteral("drawn"));
+    pointLabels_->setChecked(true);
+    connect(pointLabels_, &QCheckBox::toggled, this, settingsChanged);
+    auto* labelIds = new QPushButton(QStringLiteral("Label the points with their ids"));
+    connect(labelIds, &QPushButton::clicked, this, [this] { labelPoints(true); });
+    auto* noLabels = new QPushButton(QStringLiteral("No labels"));
+    connect(noLabels, &QPushButton::clicked, this, [this] { labelPoints(false); });
+    auto* labels = new QHBoxLayout;
+    labels->addWidget(pointLabels_);
+    labels->addWidget(labelIds);
+    labels->addWidget(noLabels);
+    form->addRow(QStringLiteral("Labels"), labels);
     selected_ = new QLabel(QStringLiteral("nothing selected"));
     selected_->setWordWrap(true);
     auto* clear = new QPushButton(QStringLiteral("Clear the selection"));
@@ -627,6 +676,118 @@ QWidget* DemoWindow::gesturesPanel()
     row->addWidget(inView_, 1);
     form->addRow(QStringLiteral("Points in a box"), row);
     return panel;
+}
+
+QWidget* DemoWindow::marksPanel()
+{
+    auto* panel = new QWidget;
+    auto* form = new QFormLayout(panel);
+    auto* add = new QPushButton(QStringLiteral("Rules, a slope, a box and a note"));
+    connect(add, &QPushButton::clicked, this, &DemoWindow::addReferences);
+    auto* none = new QPushButton(QStringLiteral("No references"));
+    connect(none, &QPushButton::clicked, this, [this] {
+        plot_->figure().clearReferences();
+        plot_->update();
+    });
+    auto* references = new QHBoxLayout;
+    references->addWidget(add);
+    references->addWidget(none);
+    form->addRow(QStringLiteral("In the data's units"), references);
+    auto* words = new QPushButton(QStringLiteral("in words"));
+    connect(words, &QPushButton::clicked, this, [this] { nameTicks(true); });
+    auto* numbers = new QPushButton(QStringLiteral("in its numbers"));
+    connect(numbers, &QPushButton::clicked, this, [this] { nameTicks(false); });
+    auto* ticks = new QHBoxLayout;
+    ticks->addWidget(words);
+    ticks->addWidget(numbers);
+    form->addRow(QStringLiteral("x numbered"), ticks);
+    return panel;
+}
+
+void DemoWindow::addReferences()
+{
+    plotcore::Figure& figure = plot_->figure();
+    const plotcore::Scene& last = plot_->lastScene();
+    const double x0 = last.x.low;
+    const double x1 = last.x.high;
+    const double y0 = last.y.low;
+    const double y1 = last.y.high;
+    const double mx = (x0 + x1) / 2.0;
+    const double my = (y0 + y1) / 2.0;
+    const auto add = [&](plotcore::Reference r) { return figure.addReference(std::move(r)); };
+    plotcore::Reference middle;
+    middle.kind = plotcore::Reference::Kind::XRule;
+    middle.x0 = mx;
+    middle.label = "middle";
+    (void)add(middle);
+    plotcore::Reference quarters;
+    quarters.kind = plotcore::Reference::Kind::YRule;
+    quarters.y0 = y0 + 0.75 * (y1 - y0);
+    quarters.label = "three quarters";
+    quarters.dash = plotcore::Dash::Dotted;
+    (void)add(quarters);
+    plotcore::Reference slope;
+    slope.kind = plotcore::Reference::Kind::Slope;
+    slope.x0 = mx;
+    slope.y0 = my;
+    slope.slope = (y1 - y0) / (x1 - x0);
+    slope.label = "slope";
+    slope.dash = plotcore::Dash::Dashed;
+    (void)add(slope);
+    const double third = (x1 - x0) / 3.0;
+    plotcore::Reference window;
+    window.kind = plotcore::Reference::Kind::Box;
+    window.x0 = x0 + third;
+    window.x1 = x1 - third;
+    window.y0 = y0;
+    window.y1 = y1;
+    window.fill = Rgba::of(0.3, 0.6, 1.0, 0.12);
+    window.label = "a window";
+    (void)add(window);
+    plotcore::Reference note;
+    note.kind = plotcore::Reference::Kind::Text;
+    note.x0 = x0 + third / 2.0;
+    note.y0 = my;
+    note.label = "a note";
+    (void)add(note);
+    plot_->update();
+}
+
+void DemoWindow::nameTicks(bool inWords)
+{
+    plotcore::Figure& figure = plot_->figure();
+    if (!inWords) {
+        figure.setTicks(plotcore::FigureAxis::X, {}, {});
+    }
+    else {
+        const plotcore::Scene& last = plot_->lastScene();
+        std::vector<double> values;
+        for (int k = 0; k < 5; ++k) {
+            values.push_back(last.x.low + (last.x.high - last.x.low) * (0.1 + 0.2 * k));
+        }
+        figure.setTicks(plotcore::FigureAxis::X, values, kNamed);
+    }
+    plot_->update();
+}
+
+void DemoWindow::labelPoints(bool on)
+{
+    plotcore::Plot& plot = plot_->figure().plot();
+    for (int line = 0; line < plot.lineCount(); ++line) {
+        if (plot.kind(line) != plotcore::LineKind::Points || !plot.ready(line) ||
+            plot.length(line) > kMostLabelled) {
+            continue;
+        }
+        std::vector<std::string> names;
+        if (on) {
+            names.reserve(static_cast<std::size_t>(plot.length(line)));
+            for (long long k = 0; k < plot.length(line); ++k) {
+                names.push_back("#" + std::to_string(k));
+            }
+        }
+        plot.setPointLabels(line, std::move(names));
+    }
+    plot_->update();
 }
 
 void DemoWindow::countPointsInView()
@@ -918,6 +1079,11 @@ plotcore::FigureSettings DemoWindow::settings() const
     out.colourBar = colourBar_->isChecked();
     out.colourLabel = colourLabel_->text().toStdString();
     out.pointGestures = pointGestures_->isChecked();
+    (void)plotcore::selectionStyleOf(selectionStyle_->currentText().toStdString(),
+                                     out.selectionStyle);
+    out.focusLine = focusLine_->value();
+    out.focusElement = focusElement_->value();
+    out.pointLabels = pointLabels_->isChecked();
     out.frame = frame_->currentIndex() == 1 ? plotcore::FrameKind::Bare : plotcore::FrameKind::Full;
     out.xAxis = xNumbered_->isChecked();
     out.yAxis = yNumbered_->isChecked();
@@ -1030,6 +1196,23 @@ void DemoWindow::refreshLines()
         text(Width, QString::number(line.width, 'g', 4), true);
         check(InLegend, line.legend);
         text(Group, QString::fromStdString(line.legendGroup), true);
+        check(Emphasised, line.emphasised);
+        check(Filled, line.markerFilled);
+        // 0: the style's.
+        text(MarkerSize, QString::number(line.markerSize, 'g', 4), true);
+        // What its points, or its marked samples, are drawn as.
+        auto* shape = new QComboBox;
+        for (const char* name : {"circle", "square", "diamond", "cross", "plus"}) {
+            shape->addItem(QString::fromLatin1(name));
+        }
+        shape->setCurrentText(QString::fromLatin1(plotcore::markerShapeName(line.marker)));
+        connect(shape, &QComboBox::currentTextChanged, this, [this, i](const QString& name) {
+            plotcore::LineSettings own = plot_->figure().lineSettings(i);
+            (void)plotcore::markerShapeOf(name.toStdString(), own.marker);
+            plot_->figure().setLineSettings(i, own);
+            plot_->update();
+        });
+        lines_->setCellWidget(i, Marker, shape);
 
         // The figure's markers, or the line's own.
         auto* marks = new QComboBox;
@@ -1181,6 +1364,15 @@ void DemoWindow::lineChanged(int row, int column)
     case Group:
         line.legendGroup = item->text().toStdString();
         break;
+    case Emphasised:
+        line.emphasised = item->checkState() == Qt::Checked;
+        break;
+    case Filled:
+        line.markerFilled = item->checkState() == Qt::Checked;
+        break;
+    case MarkerSize:
+        line.markerSize = std::max(0.0, item->text().toDouble());
+        break;
     default:
         return;
     }
@@ -1310,6 +1502,9 @@ void DemoWindow::loadView()
     colourBar_->setChecked(s.colourBar);
     colourLabel_->setText(QString::fromStdString(s.colourLabel));
     pointGestures_->setChecked(s.pointGestures);
+    selectionStyle_->setCurrentText(
+        QString::fromLatin1(plotcore::selectionStyleName(s.selectionStyle)));
+    pointLabels_->setChecked(s.pointLabels);
     frame_->setCurrentIndex(s.frame == plotcore::FrameKind::Bare ? 1 : 0);
     xNumbered_->setChecked(s.xAxis);
     yNumbered_->setChecked(s.yAxis);
@@ -1795,6 +1990,79 @@ int DemoWindow::selfTest(const QString& picture)
     stacked_->setChecked(false);
     plot_->figure().clearSelection();
     refreshSelection();
+
+    // What a host draws in the data's units, the words it numbers an axis
+    // in, how a selection and a focus are shown, a line drawn over the rest,
+    // markers of a shape, and labels at points: line 0 is the cloud of a
+    // million, 1 the spiral.
+    const auto dataMarks = [](const plotcore::Scene& scene, plotcore::Mark::Kind kind) {
+        long long count = 0;
+        for (const std::vector<plotcore::Mark>* marks : {&scene.under, &scene.over}) {
+            for (const plotcore::Mark& mark : *marks) {
+                count += mark.layer == plotcore::Mark::Layer::Data && mark.kind == kind ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    plot_->figure().resetView();
+    frame();
+    press(QStringLiteral("Rules, a slope, a box and a note"));
+    const plotcore::Scene referenced = frame();
+    check(dataMarks(referenced, plotcore::Mark::Kind::Segment) >= 3 &&
+              dataMarks(referenced, plotcore::Mark::Kind::Box) >= 1 &&
+              dataMarks(referenced, plotcore::Mark::Kind::Text) >= 4 &&
+              referenced.lines.size() == 2,
+          "rules, a slope, a box and a note in the data's units, and no line");
+    press(QStringLiteral("No references"));
+    press(QStringLiteral("in words"));
+    const std::vector<plotcore::TextItem> said = frame().texts();
+    check(std::all_of(kNamed.begin(), kNamed.end(),
+                      [&](const std::string& word) {
+                          return std::any_of(said.begin(), said.end(),
+                                             [&](const auto& t) { return t.text == word; });
+                      }),
+          "an axis numbered in the host's words");
+    press(QStringLiteral("in its numbers"));
+    legend_->setChecked(true);
+    pointDrawing_->setCurrentText(QStringLiteral("markers"));
+    plot_->figure().setViewRange(-0.2, 0.2, -0.2, 0.2);
+    const plotcore::Scene close = frame();
+    std::vector<long long> chosen;
+    for (std::size_t k = 0; k < 3 && k < close.lines[1].markerElements.size(); ++k) {
+        chosen.push_back(close.lines[1].markerElements[k]);
+    }
+    plot_->figure().setSelection(1, chosen);
+    selectionStyle_->setCurrentText(QStringLiteral("mark"));
+    const long long squares = dataMarks(frame(), plotcore::Mark::Kind::Box);
+    check(!chosen.empty() && squares >= 1 && squares <= static_cast<long long>(chosen.size()),
+          "a selection shown as squares round its points");
+    selectionStyle_->setCurrentText(QStringLiteral("dim"));
+    plot_->figure().clearSelection();
+    focusLine_->setValue(1);
+    focusElement_->setValue(static_cast<int>(chosen.empty() ? 0 : chosen.front()));
+    check(dataMarks(frame(), plotcore::Mark::Kind::Circle) == 1, "a focus ringed over everything");
+    focusLine_->setValue(-1);
+    focusElement_->setValue(-1);
+    lines_->item(0, Emphasised)->setCheckState(Qt::Checked);
+    check(frame().lines.back().line == 0, "an emphasised line drawn over the rest");
+    lines_->item(0, Emphasised)->setCheckState(Qt::Unchecked);
+    static_cast<QComboBox*>(lines_->cellWidget(1, Marker))->setCurrentText(QStringLiteral("cross"));
+    lines_->item(0, Filled)->setCheckState(Qt::Unchecked);
+    const plotcore::Scene shaped = frame();
+    check(shaped.lines[1].markerShape == plotcore::MarkerShape::Cross &&
+              !shaped.lines[0].markerFilled &&
+              std::count_if(shaped.over.begin(), shaped.over.end(),
+                            [](const plotcore::Mark& m) {
+                                return m.kind == plotcore::Mark::Kind::Marker;
+                            }) == 2 &&
+              inkOf(plot_->render(QSize(800, 500), 1.0)) > 1000,
+          "crosses and hollow circles, each swatch its marker, painted");
+    static_cast<QComboBox*>(lines_->cellWidget(1, Marker))
+        ->setCurrentText(QStringLiteral("circle"));
+    lines_->item(0, Filled)->setCheckState(Qt::Checked);
+    press(QStringLiteral("Label the points with their ids"));
+    check(dataMarks(frame(), plotcore::Mark::Kind::Text) > 10, "points labelled with their ids");
+    press(QStringLiteral("No labels"));
     pointDrawing_->setCurrentText(QStringLiteral("adaptive"));
 
     // The picture: of the whole of it, in the cycle the plot opens on.

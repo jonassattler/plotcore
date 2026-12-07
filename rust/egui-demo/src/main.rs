@@ -21,7 +21,7 @@ mod signals;
 use std::f64::consts::E;
 
 use egui::{Color32, ComboBox, DragValue, Ui};
-use plotcore::{Appetite, Figure, LineKind, Rgba};
+use plotcore::{Appetite, Axis, Figure, LineKind, Rgba};
 use plotcore_egui::{PlotView, Strokes};
 
 const GRIDS: [&str; 4] = ["none", "loose", "dense", "custom"];
@@ -32,6 +32,12 @@ const TIMES: [&str; 4] = ["shared", "own, steady", "own, wandering", "own index 
 const DASHES: [&str; 4] = ["solid", "dashed", "dotted", "last third dashed"];
 const MARKS: [(&str, &str); 3] = [("", "figure's"), ("on", "on"), ("off", "off")];
 const FITS: [&str; 4] = ["fitXLow", "fitXHigh", "fitYLow", "fitYHigh"];
+const SHAPES: [&str; 5] = ["circle", "square", "diamond", "cross", "plus"];
+/// The words a parallel coordinates' axis is numbered in.
+const NAMED: [&str; 5] = ["one", "two", "three", "four", "five"];
+/// The most points the demo labels with their ids: a label each is a string
+/// each, and ten million of them are a gigabyte.
+const MOST_LABELLED: i64 = 500_000;
 
 struct Stream {
     line: i32,
@@ -426,6 +432,77 @@ impl DemoApp {
         }
     }
 
+    /// Every scatter of at most MOST_LABELLED points labelled with its ids, or
+    /// none.
+    fn label_points(&mut self, on: bool) {
+        let figure = &mut self.view.figure;
+        for line in 0..figure.line_count() {
+            let length = figure.line_length(line);
+            if figure.line_kind(line) != LineKind::Points || length > MOST_LABELLED {
+                continue;
+            }
+            let names: Vec<String> =
+                if on { (0..length).map(|k| format!("#{k}")).collect() } else { Vec::new() };
+            let said: Vec<&str> = names.iter().map(String::as_str).collect();
+            let _ = figure.set_point_labels(line, &said);
+        }
+    }
+
+    /// A rule across the middle of the view each way, a slope of the view's
+    /// own through its middle, dashed, a box over its middle third, and a note:
+    /// what a host draws in the data's units.
+    fn add_references(&mut self) {
+        let figure = &mut self.view.figure;
+        let [x0, x1, y0, y1] = figure.view();
+        let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let _ = figure.add_rule(Axis::X, mx, "middle");
+        if let Ok(rule) = figure.add_rule(Axis::Y, y0 + 0.75 * (y1 - y0), "three quarters") {
+            let _ = figure.set_reference_text(rule, "dash", "dotted");
+        }
+        if let Ok(slope) = figure.add_slope(mx, my, (y1 - y0) / (x1 - x0), "slope") {
+            let _ = figure.set_reference_text(slope, "dash", "dashed");
+        }
+        let third = (x1 - x0) / 3.0;
+        if let Ok(window) = figure.add_box([x0 + third, x1 - third], [y0, y1], "a window") {
+            let veil = Rgba { red: 0.3, green: 0.6, blue: 1.0, alpha: 0.12 };
+            let _ = figure.set_reference_colour(window, "fill", Some(veil));
+        }
+        let _ = figure.add_text(x0 + third / 2.0, my, "a note");
+    }
+
+    /// The x axis numbered in words at five places across the view, or in its
+    /// own numbers again.
+    fn name_ticks(&mut self, on: bool) {
+        let figure = &mut self.view.figure;
+        if !on {
+            let _ = figure.set_ticks(Axis::X, &[], &[]);
+            return;
+        }
+        let [x0, x1, ..] = figure.view();
+        let values: Vec<f64> = (0..5).map(|k| x0 + (x1 - x0) * (0.1 + 0.2 * k as f64)).collect();
+        let _ = figure.set_ticks(Axis::X, &values, &NAMED);
+    }
+
+    fn marks_panel(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("Rules, a slope, a box and a note").clicked() {
+                self.add_references();
+            }
+            if ui.button("None").clicked() {
+                let _ = self.view.figure.clear_references();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("x numbered");
+            if ui.button("in words").clicked() {
+                self.name_ticks(true);
+            }
+            if ui.button("in its numbers").clicked() {
+                self.name_ticks(false);
+            }
+        });
+    }
+
     fn lines_panel(&mut self, ui: &mut Ui) {
         let figure = &mut self.view.figure;
         ui.horizontal(|ui| {
@@ -543,6 +620,31 @@ impl DemoApp {
         });
         text(ui, figure, "colourLabel", "its name");
         toggle(ui, figure, "pointGestures", "a click and a Shift-band select");
+        let styles: Vec<String> = ["dim", "mark"].map(str::to_owned).into();
+        choice(ui, figure, "selectionStyle", "a selection shown by", &styles);
+        ui.horizontal(|ui| {
+            // An element ringed over everything: a table's cursor, say.
+            ui.label("focus: line");
+            for (name, low) in [("focusLine", -1), ("focusElement", -1)] {
+                let mut value = figure.get_number(name).unwrap_or(-1.0) as i64;
+                if ui.add(DragValue::new(&mut value).range(low..=i64::MAX)).changed() {
+                    let _ = figure.set_number(name, value as f64);
+                }
+                if name == "focusLine" {
+                    ui.label("element");
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            toggle(ui, &mut self.view.figure, "pointLabels", "labels");
+            if ui.button("Label the points with their ids").clicked() {
+                self.label_points(true);
+            }
+            if ui.button("No labels").clicked() {
+                self.label_points(false);
+            }
+        });
+        let figure = &mut self.view.figure;
         let said: Vec<String> = (0..figure.line_count())
             .filter(|&line| figure.line_kind(line) == LineKind::Points)
             .filter_map(|line| {
@@ -575,6 +677,10 @@ impl DemoApp {
                 "width",
                 "in legend",
                 "group",
+                "emphasised",
+                "marker",
+                "filled",
+                "size",
                 "dash",
                 "time",
                 "",
@@ -643,6 +749,28 @@ impl DemoApp {
                 let mut group = figure.line_text(line, "legendGroup").unwrap_or_default();
                 if ui.add(egui::TextEdit::singleline(&mut group).desired_width(50.0)).changed() {
                     let _ = figure.set_line_text(line, "legendGroup", &group);
+                }
+                let mut emphasised = figure.line_bool(line, "emphasised").unwrap_or(false);
+                if ui.checkbox(&mut emphasised, "").changed() {
+                    let _ = figure.set_line_bool(line, "emphasised", emphasised);
+                }
+                // What its points, or its marked samples, are drawn as.
+                let shape = figure.line_text(line, "marker").unwrap_or_default();
+                ComboBox::from_id_salt(("marker", line)).selected_text(&shape).show_ui(ui, |ui| {
+                    for name in SHAPES {
+                        if ui.selectable_label(shape == name, name).clicked() {
+                            let _ = figure.set_line_text(line, "marker", name);
+                        }
+                    }
+                });
+                let mut filled = figure.line_bool(line, "markerFilled").unwrap_or(true);
+                if ui.checkbox(&mut filled, "").changed() {
+                    let _ = figure.set_line_bool(line, "markerFilled", filled);
+                }
+                // 0: the style's.
+                let mut size = figure.line_number(line, "markerSize").unwrap_or(0.0);
+                if ui.add(DragValue::new(&mut size).speed(0.1).range(0.0..=24.0)).changed() {
+                    let _ = figure.set_line_number(line, "markerSize", size);
                 }
                 if figure.line_kind(line) == LineKind::Points {
                     // A scatter's x is its own, and it takes no time base.
@@ -832,6 +960,9 @@ impl DemoApp {
                 egui::CollapsingHeader::new("Points")
                     .default_open(true)
                     .show(ui, |ui| self.points_panel(ui));
+                egui::CollapsingHeader::new("Marks")
+                    .default_open(true)
+                    .show(ui, |ui| self.marks_panel(ui));
                 egui::CollapsingHeader::new("Gestures")
                     .default_open(true)
                     .show(ui, |ui| self.gestures_panel(ui));
@@ -880,6 +1011,18 @@ mod self_test {
         Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput,
         TouchPhase, Vec2,
     };
+    use plotcore::{Layer, MarkKind, MarkerShape, Scene};
+
+    /// How many marks of the data layer of `kind` a scene has, under the
+    /// lines and over them.
+    fn data_marks(scene: &Scene, kind: MarkKind) -> usize {
+        scene
+            .under
+            .iter()
+            .chain(&scene.over)
+            .filter(|m| m.layer == Layer::Data && m.kind == kind)
+            .count()
+    }
 
     struct Walk {
         ctx: egui::Context,
@@ -1412,6 +1555,78 @@ mod self_test {
         walk.app.add_every_signal();
         let both = walk.frame(vec![]).lines.len();
         walk.check(both == 8, "scatters and lines on one pane");
+
+        // What a host draws in the data's units, and the words it numbers an
+        // axis in: line 0 is the cloud of a million, 1 the spiral, the rest
+        // signals.
+        walk.app.view.figure.reset_view().unwrap();
+        walk.app.add_references();
+        let marked = walk.frame(vec![]);
+        walk.check(
+            data_marks(&marked, MarkKind::Segment) >= 3
+                && data_marks(&marked, MarkKind::Box) >= 1
+                && data_marks(&marked, MarkKind::Text) >= 4
+                && marked.lines.len() == 8,
+            "rules, a slope, a box and a note in the data's units, and no line",
+        );
+        walk.app.view.figure.clear_references().unwrap();
+        walk.app.name_ticks(true);
+        let named = walk.frame(vec![]);
+        walk.check(
+            NAMED.iter().all(|word| named.over.iter().any(|m| m.text == *word)),
+            "an axis numbered in the host's words",
+        );
+        walk.app.name_ticks(false);
+        let figure = &mut walk.app.view.figure;
+        figure.set_bool("legend", true).unwrap();
+        figure.set_text("pointDrawing", "markers").unwrap();
+        figure.set_view(-0.2, 0.2, -0.2, 0.2).unwrap();
+        let close = walk.frame(vec![]);
+        let chosen: Vec<i64> = close.lines[1].marker_elements.iter().take(3).copied().collect();
+        let figure = &mut walk.app.view.figure;
+        figure.set_selection(1, &chosen).unwrap();
+        figure.set_text("selectionStyle", "mark").unwrap();
+        let squared = walk.frame(vec![]);
+        walk.check(
+            (1..=chosen.len()).contains(&data_marks(&squared, MarkKind::Box)),
+            "a selection shown as squares round its points",
+        );
+        let figure = &mut walk.app.view.figure;
+        figure.set_text("selectionStyle", "dim").unwrap();
+        figure.clear_selection().unwrap();
+        figure.set_number("focusLine", 1.0).unwrap();
+        figure.set_number("focusElement", chosen[0] as f64).unwrap();
+        let ringed = walk.frame(vec![]);
+        walk.check(data_marks(&ringed, MarkKind::Circle) == 1, "a focus ringed over everything");
+        let figure = &mut walk.app.view.figure;
+        figure.set_number("focusLine", -1.0).unwrap();
+        figure.set_line_bool(4, "emphasised", true).unwrap();
+        let emphasised = walk.frame(vec![]);
+        walk.check(
+            emphasised.lines.last().is_some_and(|line| line.line == 4),
+            "an emphasised line drawn over the rest",
+        );
+        let figure = &mut walk.app.view.figure;
+        figure.set_line_bool(4, "emphasised", false).unwrap();
+        figure.set_line_text(1, "marker", "cross").unwrap();
+        figure.set_line_bool(0, "markerFilled", false).unwrap();
+        let shaped = walk.frame(vec![]);
+        walk.check(
+            shaped.lines[1].marker_shape == MarkerShape::Cross
+                && !shaped.lines[0].marker_filled
+                && shaped.over.iter().filter(|m| m.kind == MarkKind::Marker).count() == 2,
+            "crosses and hollow circles, each swatch its marker",
+        );
+        let figure = &mut walk.app.view.figure;
+        figure.set_line_text(1, "marker", "circle").unwrap();
+        figure.set_line_bool(0, "markerFilled", true).unwrap();
+        walk.app.label_points(true);
+        let labelled = walk.frame(vec![]);
+        walk.check(data_marks(&labelled, MarkKind::Text) > 10, "points labelled with their ids");
+        walk.app.label_points(false);
+        let figure = &mut walk.app.view.figure;
+        figure.set_text("pointDrawing", "adaptive").unwrap();
+        figure.reset_view().unwrap();
 
         println!("{}", if walk.failed == 0 { "all checks passed" } else { "checks failed" });
         walk.failed
