@@ -2814,6 +2814,8 @@ Scene Figure::compose(const SceneRequest& request)
         double py = 0.0;
         long long element = -1;
         double value = std::numeric_limits<double>::quiet_NaN();
+        /// A bin's edges, which it is read as in place of its x.
+        std::optional<Span> xRange = std::nullopt;
     };
     std::optional<Taken> taken;
     if (!request.picture && settings_.cursor && pointer_.has_value() && !banding_ &&
@@ -2867,8 +2869,9 @@ Scene Figure::compose(const SceneRequest& request)
                     const double distance = pick->covers ? 0.0 : pick->distance * pick->distance;
                     if (distance < bestDistance) {
                         bestDistance = distance;
-                        taken = Taken{static_cast<int>(k), pick->x,    pick->y, pick->px, pick->py,
-                                      pick->element,       pick->value};
+                        taken =
+                            Taken{static_cast<int>(k), pick->x,     pick->y,     pick->px, pick->py,
+                                  pick->element,       pick->value, pick->xRange};
                     }
                     continue;
                 }
@@ -2921,7 +2924,10 @@ Scene Figure::compose(const SceneRequest& request)
         reading.x = taken->x;
         reading.y = taken->y;
         reading.at = Point(a.x + taken->px, a.y + taken->py);
-        reading.xText = readingText(taken->x);
+        reading.xText = taken->xRange.has_value()
+                            ? readingText(taken->xRange->low) + "\xE2\x80\x93" +
+                                  readingText(taken->xRange->high)
+                            : readingText(taken->x);
         reading.yText = readingText(taken->y);
         reading.element = taken->element;
         if (const LineSettings own = lineSettings(reading.line); own.colourByValue) {
@@ -3049,6 +3055,16 @@ Scene Figure::compose(const SceneRequest& request)
                     dot.fill = marker.stroked() ? clear : entry.colour;
                 }
                 scene.over.push_back(dot);
+            }
+            else if (entry.kind == LineKind::Bins) {
+                // A bar: filled as the bars are, and edged in the line's
+                // colour as their outline is.
+                const double tall = std::round(row * 0.6);
+                Rgba filled = entry.colour;
+                filled.alpha *= s.binFill;
+                scene.over.push_back(
+                    boxed(PaneRect{left, middle - tall / 2.0, s.legendSwatch, tall}, filled,
+                          entry.colour, hairline, Mark::Layer::Frame, 0.0));
             }
             else {
                 // As heavy as the line where it is heavier than the accent,

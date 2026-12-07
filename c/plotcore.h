@@ -170,17 +170,24 @@ enum
     /* A host that paints plotcore_scene_line_image asks for this. One that does
      * not is handed every point as a marker, whatever `pointDrawing` says. */
     PLOTCORE_FORM_IMAGE = 32,
-    PLOTCORE_FORM_ALL = 63
+    /* A host that fills a line's area -- a histogram's bars -- asks for this,
+     * and is handed it as triangles and as rings, and as rings in the data's
+     * units with PLOTCORE_FORM_VALUES. One that does not is handed the area's
+     * edge alone. */
+    PLOTCORE_FORM_AREAS = 64,
+    PLOTCORE_FORM_ALL = 127
 };
 
 /* What a line is: elements along the x the figure gives them, a scatter's
- * points, which each carry an x of their own, or a path's, drawn as a stroke
- * in the order given. A path reaches a host as a line does, as runs. */
+ * points, which each carry an x of their own, a path's, drawn as a stroke in
+ * the order given, or a histogram's bins. A path reaches a host as a line
+ * does, as runs; bins as an area and its edge as runs. */
 typedef enum plotcore_kind
 {
     PLOTCORE_LINE = 0,
     PLOTCORE_POINTS = 1,
-    PLOTCORE_PATH = 2
+    PLOTCORE_PATH = 2,
+    PLOTCORE_BINS = 3
 } plotcore_kind;
 
 typedef enum plotcore_appetite
@@ -249,6 +256,13 @@ typedef struct plotcore_line_info
     int32_t marker_shape;
     int32_t marker_filled;
     double marker_edge;
+    /* Its area, filled in `fill` under every line: a host paints every line's
+     * area before any line. `area_points` points of triangles, three a
+     * triangle (plotcore_scene_line_area), or `ring_count` closed rings
+     * (plotcore_scene_line_ring), whose edge is the line's runs. */
+    plotcore_rgba fill;
+    int64_t area_points;
+    int64_t ring_count;
 } plotcore_line_info;
 
 /* One thing to paint, in pane pixels with y down, which a host translates into
@@ -505,6 +519,19 @@ PLOTCORE_API plotcore_status plotcore_add_path(plotcore_figure* figure, const do
                                                const double* y, int64_t count, const char* name,
                                                int32_t* line);
 
+/* --- bins ------------------------------------------------------------------------- */
+
+/* Copy a histogram in: `count` bins, each a count between two of `count + 1`
+ * `edges`, finite and ascending; a NaN count is a bin with nothing drawn.
+ * Named `name` (UTF-8, or null); its index, among the lines, is written to
+ * `line`. Drawn as bars from zero filled in the style's `binFill` of its
+ * colour, with their outline; on a logarithmic x a bin spans its edges as the
+ * axis places them, and one from an edge at or below zero is not drawn. Read
+ * as its edges and its count, its element the bin. */
+PLOTCORE_API plotcore_status plotcore_add_bins(plotcore_figure* figure, const double* edges,
+                                               const double* counts, int64_t count,
+                                               const char* name, int32_t* line);
+
 /* What is under (px, py): the point of a scatter whose dot covers it, the
  * last drawn of any, or else the point or sample nearest it within `reach`
  * pixels; `points_only` asks of the scatters alone. 1 and `out` filled when
@@ -613,7 +640,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * The frame's measurements, every one a number: tickPixels tickMinorPixels
  *   titlePixels axisNamePixels legendPixels notePixels gapXS gapS gapM gapL
  *   s3 s9 labelMargin accentWidth ruleWidth tickLength exponentRaise
- *   lineWidth markerSize dashLength dashGap dotGap radius pointerSize legendSwatch
+ *   lineWidth markerSize dashLength dashGap dotGap binFill radius pointerSize legendSwatch
  *   dragDistance tickTarget denseFactor
  * and the legend's: legendRows (0: as many as fit), legendWidth (the share of
  *   the pane's width it may take, 0.5), legendReach (1: of the figure's,
@@ -862,6 +889,19 @@ PLOTCORE_API const double* plotcore_scene_line_bars(const plotcore_scene* scene,
  * PLOTCORE_FORM_VALUES as well. For a host whose axes are its own. */
 PLOTCORE_API const double* plotcore_scene_line_bar_values(const plotcore_scene* scene,
                                                           int64_t index);
+/* A line's area as triangles, three x, y pairs each, `area_points` points;
+ * and as rings, each a closed polygon that does not repeat its first point,
+ * which a host fills with the nonzero rule. Asked for with
+ * PLOTCORE_FORM_AREAS. */
+PLOTCORE_API const double* plotcore_scene_line_area(const plotcore_scene* scene, int64_t index);
+PLOTCORE_API int64_t plotcore_scene_line_ring_length(const plotcore_scene* scene, int64_t index,
+                                                     int64_t ring);
+PLOTCORE_API const double* plotcore_scene_line_ring(const plotcore_scene* scene, int64_t index,
+                                                    int64_t ring);
+/* The same ring in the data's own units, when the scene was asked for
+ * PLOTCORE_FORM_VALUES as well. */
+PLOTCORE_API const double* plotcore_scene_line_ring_values(const plotcore_scene* scene,
+                                                           int64_t index, int64_t ring);
 /* A scatter's markers, as plotcore_scene_line_markers has them: each one's
  * colour as red, green, blue and alpha, not premultiplied, when `coloured`
  * says they have their own; which point each is, by its element; and where

@@ -657,6 +657,47 @@ static void contract(void)
     }
     plotcore_figure_free(figure);
 
+    /* Bins: an area under every line, as triangles and rings, and its edge. */
+    figure = plotcore_figure_new();
+    plotcore_set_size(figure, 800, 500, 1);
+    {
+        const double edges[5] = {0.0, 1.0, 2.0, 3.0, 4.0};
+        const double counts[4] = {2.0, 5.0, NAN, 1.0};
+        const double backwards[3] = {0.0, 2.0, 1.0};
+        int32_t bins = -1;
+        CHECK(plotcore_add_bins(figure, backwards, counts, 2, "no", &bins) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_bins(figure, NULL, counts, 4, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_bins(figure, edges, counts, 4, "counts", &bins) == PLOTCORE_OK &&
+              bins == 0);
+        CHECK(plotcore_line_kind(figure, 0) == PLOTCORE_BINS);
+        CHECK(plotcore_line_length(figure, 0) == 4);
+        CHECK(plotcore_set_line_time(figure, 0, edges, 4) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_style(figure, "binFill", 0.5) == PLOTCORE_OK);
+        scene = plotcore_scene_new(figure);
+        CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
+        CHECK(info.kind == PLOTCORE_BINS &&
+              fabs(info.fill.alpha - info.colour.alpha * 0.5) < 1e-12);
+        /* Three bars, two stretches either side of the bin with no count. */
+        CHECK(info.area_points == 18 && info.ring_count == 2 && info.run_count == 2);
+        CHECK(plotcore_scene_line_area(scene, 0) != NULL);
+        CHECK(plotcore_scene_line_ring_length(scene, 0, 0) == 6);
+        const double* ring = plotcore_scene_line_ring_values(scene, 0, 0);
+        /* From the first bar's top, along the tops and back along zero. */
+        CHECK(ring != NULL && fabs(ring[0]) < 1e-9 && fabs(ring[1] - 2.0) < 1e-9);
+        CHECK(plotcore_scene_line_ring(scene, 0, 2) == NULL);
+        plotcore_scene_free(scene);
+        /* A host that fills no area is handed its edge alone. */
+        plotcore_scene_request request;
+        memset(&request, 0, sizeof request);
+        request.forms = PLOTCORE_FORM_ALL & ~PLOTCORE_FORM_AREAS;
+        scene = plotcore_scene_request_new(figure, &request);
+        CHECK(plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK && info.area_points == 0 &&
+              info.ring_count == 0 && info.run_count == 2);
+        plotcore_scene_free(scene);
+    }
+    plotcore_figure_free(figure);
+
     /* ...and when the figure goes. */
     figure = plotcore_figure_new();
     double one = 1.0;
@@ -843,6 +884,40 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
                 bv += corners_values[2 * k + 1];
             }
             put(out, "bars %lld " G " " G " " G " " G "\n", (long long)bars, bx, by, bu, bv);
+        }
+        /* Written only for a line with an area, which no line had. */
+        if (info.area_points > 0 || info.ring_count > 0) {
+            const double* triangles = plotcore_scene_line_area(scene, i);
+            double ax = 0;
+            double ay = 0;
+            double rx = 0;
+            double ry = 0;
+            double ru = 0;
+            double rv = 0;
+            long long corners = 0;
+            for (int64_t k = 0; k < info.area_points; ++k) {
+                ax += triangles[2 * k];
+                ay += triangles[2 * k + 1];
+            }
+            for (int64_t r = 0; r < info.ring_count; ++r) {
+                const int64_t n = plotcore_scene_line_ring_length(scene, i, r);
+                const double* ring = plotcore_scene_line_ring(scene, i, r);
+                const double* values = plotcore_scene_line_ring_values(scene, i, r);
+                for (int64_t k = 0; ring != NULL && k < n; ++k) {
+                    rx += ring[2 * k];
+                    ry += ring[2 * k + 1];
+                }
+                for (int64_t k = 0; values != NULL && k < n; ++k) {
+                    ru += values[2 * k];
+                    rv += values[2 * k + 1];
+                }
+                corners += ring != NULL ? n : 0;
+            }
+            put(out, "area");
+            colour(out, info.fill);
+            put(out, " %lld %lld %lld " G " " G " " G " " G " " G " " G "\n",
+                (long long)info.area_points, (long long)info.ring_count, corners, ax, ay, rx, ry,
+                ru, rv);
         }
         if (info.kind == PLOTCORE_POINTS) {
             const double* centres = plotcore_scene_line_markers(scene, i);
@@ -1158,6 +1233,22 @@ static int runScript(const char* path, Out* out)
                 status = plotcore_add_path(figure, xy, xy + n, n, rest(line, 1 + used), NULL);
             }
             free(xy);
+        }
+        else if (strcmp(command, "bins") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            const double start = atof(words[1]);
+            const double step = atof(words[2]);
+            double* counts = generate(words + 3, count - 3, &n, &used);
+            double* edges = malloc((size_t)(n + 1) * sizeof(double));
+            for (int64_t k = 0; k <= n; ++k) {
+                edges[k] = start + step * (double)k;
+            }
+            status = counts == NULL
+                         ? PLOTCORE_ERROR_ARGUMENT
+                         : plotcore_add_bins(figure, edges, counts, n, rest(line, 3 + used), NULL);
+            free(edges);
+            free(counts);
         }
         else if (strcmp(command, "point_values") == 0) {
             int64_t n = 0;

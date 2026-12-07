@@ -35,8 +35,10 @@
 //
 // The other kinds are the same bargain. A path is points drawn in the order
 // given, which a contour needs and a line's x that never goes back cannot
-// give; each kind is a question with an answer that is no such line, so a
-// source that has none of them answers nothing and is asked nothing more.
+// give; bins are a histogram, counts between edges, drawn as filled bars from
+// zero rather than as a stroke through a step; each kind is a question with an
+// answer that is no such line, so a source that has none of them answers
+// nothing and is asked nothing more.
 
 #include "plotcore/Camera.hpp"
 #include "plotcore/Levels.hpp"
@@ -75,12 +77,14 @@ struct DrawnColumns
 };
 
 /// What a line is: elements along an x the plot gives them, points that each
-/// carry an x of their own, or points drawn as a stroke in the order given.
+/// carry an x of their own, points drawn as a stroke in the order given, or a
+/// histogram's bins.
 enum class LineKind
 {
     Line,
     Points,
     Path,
+    Bins,
 };
 
 /// A path's points, in the order they are drawn: an x and a y each, NaN in
@@ -89,6 +93,14 @@ struct PathPoints
 {
     std::span<const double> x;
     std::span<const double> y;
+};
+
+/// A histogram: a count a bin, NaN for none, and one more edge than counts,
+/// ascending. Borrowed from the source, on the terms of drawPoints.
+struct BinCounts
+{
+    std::span<const double> edges;
+    std::span<const double> counts;
 };
 
 class LineSource
@@ -227,6 +239,12 @@ public:
     /// A path's points, or nothing for a line that is not one. Held whole: a
     /// contour is a few thousand points, and a frame walks them all.
     [[nodiscard]] virtual std::optional<PathPoints> drawPath(int line) const
+    {
+        (void)line;
+        return std::nullopt;
+    }
+    /// A histogram's bins, or nothing for a line that is not one.
+    [[nodiscard]] virtual std::optional<BinCounts> drawBins(int line) const
     {
         (void)line;
         return std::nullopt;

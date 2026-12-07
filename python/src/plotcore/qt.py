@@ -27,6 +27,7 @@ try:
         QImage,
         QLinearGradient,
         QPainter,
+        QPainterPath,
         QPen,
         QPolygonF,
     )
@@ -281,6 +282,18 @@ class PlotWidget(QWidget):
         painter.save()
         painter.setClipRect(area)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Every line's area before any line, so a line drawn over a histogram
+        # reads through it: each stretch one ring, filled whole, so no seam
+        # shows between its bars.
+        for line in scene.lines:
+            if not line.rings or line.fill[3] <= 0.0:
+                continue
+            path = QPainterPath()
+            path.setFillRule(Qt.FillRule.WindingFill)
+            for ring in line.rings:
+                path.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring.tolist()]))
+                path.closeSubpath()
+            painter.fillPath(path, _qcolor(line.fill))
         for line in scene.lines:
             # Antialiased, which on a bar's two ends is what the fraction of a
             # pixel they carry is for; its sides are on device pixels, so they

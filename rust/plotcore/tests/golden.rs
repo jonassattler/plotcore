@@ -282,6 +282,40 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
                 g(sum(&line.bar_values, 1))
             ));
         }
+        if !line.area.is_empty() || !line.rings.is_empty() || !line.ring_values.is_empty() {
+            let (mut ax, mut ay, mut rx, mut ry, mut ru, mut rv) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            let mut corners = 0;
+            for p in &line.area {
+                ax += p[0];
+                ay += p[1];
+            }
+            for ring in &line.rings {
+                for p in ring {
+                    rx += p[0];
+                    ry += p[1];
+                }
+                corners += ring.len();
+            }
+            for ring in &line.ring_values {
+                for p in ring {
+                    ru += p[0];
+                    rv += p[1];
+                }
+            }
+            out.push(format!(
+                "area{} {} {} {} {} {} {} {} {} {}",
+                colour(&line.fill),
+                line.area.len(),
+                line.rings.len().max(line.ring_values.len()),
+                corners,
+                g(ax),
+                g(ay),
+                g(rx),
+                g(ry),
+                g(ru),
+                g(rv)
+            ));
+        }
         if line.kind == LineKind::Points {
             let (mut mx, mut my, mut me, mut ux, mut uy) = (0.0, 0.0, 0.0, 0.0, 0.0);
             let mut rgba = [0.0f64; 4];
@@ -456,6 +490,13 @@ fn run(script: &str) -> Vec<String> {
                 let (xy, used) = generate(&w[1..]);
                 let half = xy.len() / 2;
                 figure.add_path(&xy[..half], &xy[half..], rest(line, 1 + used)).map(|_| ())
+            }
+            "bins" => {
+                let start: f64 = w[1].parse().unwrap();
+                let step: f64 = w[2].parse().unwrap();
+                let (counts, used) = generate(&w[3..]);
+                let edges: Vec<f64> = (0..=counts.len()).map(|k| start + step * k as f64).collect();
+                figure.add_bins(&edges, &counts, rest(line, 3 + used)).map(|_| ())
             }
             "point_values" => figure.set_point_values(index(w[1]), Some(&generate(&w[2..]).0)),
             "point_colours" => {

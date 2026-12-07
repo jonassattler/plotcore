@@ -32,7 +32,8 @@ use egui::{
 };
 use plotcore::{
     Align, Button, Figure, Image, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
-    SceneRequest, TextRole, FORM_BARS, FORM_IMAGE, FORM_RUNS, FORM_TRIANGLES, MARKER_SQUARE,
+    SceneRequest, TextRole, FORM_AREAS, FORM_BARS, FORM_IMAGE, FORM_RUNS, FORM_TRIANGLES,
+    MARKER_SQUARE,
 };
 
 /// The textures a scene's images are painted from, kept from frame to frame:
@@ -331,7 +332,7 @@ fn forms(strokes: Strokes) -> i32 {
         Strokes::Triangles => FORM_TRIANGLES,
         Strokes::Feathered => 0,
     };
-    FORM_RUNS | FORM_BARS | FORM_IMAGE | stroke
+    FORM_RUNS | FORM_BARS | FORM_IMAGE | FORM_AREAS | stroke
 }
 
 fn pos(offset: Vec2, x: f64, y: f64) -> Pos2 {
@@ -524,6 +525,24 @@ pub fn paint_scene(
     let pane = painter.with_clip_rect(area);
     for mark in &scene.under {
         paint_mark(painter, &pane, offset, mark, fonts);
+    }
+
+    // Every line's area before any line, so a line drawn over a histogram
+    // reads through it: triangles, since egui fills a path only where it is
+    // convex, and one mesh, so no seam is blended twice.
+    let mut areas = Mesh::default();
+    for line in &scene.lines {
+        if line.fill.alpha <= 0.0 {
+            continue;
+        }
+        let fill = colour(line.fill);
+        for p in &line.area {
+            areas.colored_vertex(pos(offset, p[0], p[1]), fill);
+        }
+    }
+    if !areas.vertices.is_empty() {
+        areas.indices = (0..areas.vertices.len() as u32).collect();
+        pane.add(Shape::mesh(areas));
     }
 
     let mut slot = 0;

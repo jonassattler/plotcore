@@ -151,17 +151,17 @@ struct Plot::Line
     std::vector<std::string> labels;
     double pointXPositive = 0.0;
     LineExtent values;
-    // A path's points, in its order: what it spans is kept in pointX, pointY
-    // and pointXPositive, as a scatter's is.
+    // A path's points, in its order, and a histogram's edges and counts: what
+    // each spans is kept in pointX, pointY and pointXPositive, as a scatter's
+    // is.
     std::vector<double> pathX;
     std::vector<double> pathY;
+    std::vector<double> binEdges;
+    std::vector<double> binCounts;
 
-    /// Whether it is held whole and spans what its points span: a scatter or
-    /// a path, which a time base or the plot's x has no say in.
-    [[nodiscard]] bool pointed() const
-    {
-        return kind == LineKind::Points || kind == LineKind::Path;
-    }
+    /// Whether it is held whole and spans what it was given: every kind but a
+    /// line, which a time base or the plot's x has no say in.
+    [[nodiscard]] bool pointed() const { return kind != LineKind::Line; }
 
     void forget() const
     {
@@ -228,7 +228,8 @@ long long Plot::pointDoubles() const
             held += (line->points.bytes() + static_cast<long long>(sizeof(double)) - 1) /
                     static_cast<long long>(sizeof(double));
         }
-        held += static_cast<long long>(line->pathX.size() + line->pathY.size());
+        held += static_cast<long long>(line->pathX.size() + line->pathY.size() +
+                                       line->binEdges.size() + line->binCounts.size());
     }
     return held;
 }
@@ -495,6 +496,60 @@ std::optional<PathPoints> Plot::drawPath(int line) const
     return PathPoints{held.pathX, held.pathY};
 }
 
+int Plot::addBins(const double* edges, const double* counts, long long count, std::string name)
+{
+    if (count < 0) {
+        throw std::invalid_argument("plotcore::Plot: a histogram has no fewer than no bins");
+    }
+    if (count > 0 && (edges == nullptr || counts == nullptr)) {
+        throw std::invalid_argument("plotcore::Plot: bins need their edges and their counts");
+    }
+    for (long long i = 0; count > 0 && i <= count; ++i) {
+        if (!std::isfinite(edges[i]) || (i > 0 && !(edges[i] > edges[i - 1]))) {
+            throw std::invalid_argument("plotcore::Plot: a histogram's edges are finite and "
+                                        "ascending");
+        }
+    }
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Bins;
+    line->length = count;
+    if (count > 0) {
+        line->binEdges.assign(edges, edges + count + 1);
+        line->binCounts.assign(counts, counts + count);
+    }
+    // A bar rises from zero, so zero is part of what a linear y spans; the
+    // smallest positive count is still what a logarithmic one starts at.
+    std::vector<double> ys = line->binCounts;
+    if (count > 0) {
+        ys.push_back(0.0);
+    }
+    line->pointY = extentOf(ys);
+    line->pointX = count > 0 ? Span{edges[0], edges[count]} : Span{0.0, 0.0};
+    // On a logarithmic x a bin is drawn from a positive edge: the first one,
+    // if a bin starts there.
+    line->pointXPositive = 0.0;
+    for (long long i = 0; i < count; ++i) {
+        if (edges[i] > 0.0) {
+            line->pointXPositive = edges[i];
+            break;
+        }
+    }
+    line->finished = true;
+    lines_.push_back(std::move(line));
+    fitAll();
+    return lineCount() - 1;
+}
+
+std::optional<BinCounts> Plot::drawBins(int line) const
+{
+    const Line& held = at(line);
+    if (held.kind != LineKind::Bins) {
+        return std::nullopt;
+    }
+    return BinCounts{held.binEdges, held.binCounts};
+}
+
 LineKind Plot::kind(int line) const
 {
     return at(line).kind;
@@ -616,8 +671,8 @@ void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
     }
     // A stretch is kept as a span of x, which a path that turns back has no
     // use for: a path takes a dash whole, as LineSettings::dash.
-    if (held.kind == LineKind::Path) {
-        throw std::logic_error("plotcore::Plot: a path is dashed whole, by its setting");
+    if (held.pointed()) {
+        throw std::logic_error("plotcore::Plot: a path or bins are dashed whole, by the setting");
     }
     if (count != 0 && (flags == nullptr || count != held.length)) {
         throw std::invalid_argument("plotcore::Plot: a flag an element, as many as the line has");
@@ -668,6 +723,15 @@ std::optional<Point> Plot::sampleAt(int line, long long element) const
         const double y = held.pathY[at];
         return std::isfinite(x) && std::isfinite(y) ? std::optional<Point>(Point(x, y))
                                                     : std::nullopt;
+    }
+    if (held.kind == LineKind::Bins) {
+        // The middle of the bin's top, as its edges' mean: where a ring round
+        // it is drawn on a linear x, and inside the bin on any.
+        const auto at = static_cast<std::size_t>(element);
+        const double count = held.binCounts[at];
+        return std::isfinite(count) ? std::optional<Point>(Point(
+                                          (held.binEdges[at] + held.binEdges[at + 1]) / 2.0, count))
+                                    : std::nullopt;
     }
     double value = std::numeric_limits<double>::quiet_NaN();
     if (held.pyramid.baseBucket() == 1) {

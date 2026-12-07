@@ -141,6 +141,10 @@ struct FigureStyle
     double dashLength = 6.0;
     double dashGap = 4.0;
     double dotGap = 3.0;
+    /// How strongly a histogram's bars are filled, as a fraction of its
+    /// colour's: enough to read as an area, little enough that a line drawn
+    /// over them reads through.
+    double binFill = 0.35;
     /// Theme.radiusS: the corners of a veil.
     double radius = 2.0;
     /// How much of the pane a pointer covers, down and to the right of its
@@ -745,6 +749,18 @@ struct DrawnLine
     std::vector<Point> markerValues;
     /// A scatter drawn as an image of the pane, in place of markers.
     std::optional<PaneImage> image;
+    /// An area -- a histogram's bars -- filled in `fill`, under every line: a
+    /// host paints every line's area first, and then every line. As
+    /// triangles, three points each, for a host that fills them...
+    Rgba fill = Rgba::of(0.0, 0.0, 0.0, 0.0);
+    std::vector<Point> area;
+    /// ...and as closed rings, one a stretch with nothing missing, for a host
+    /// that fills a path; a ring does not repeat its first point. Its edge is
+    /// the line's runs.
+    std::vector<std::vector<Point>> rings;
+    /// ...and the rings again in the data's own units, for the host `values`
+    /// is for.
+    std::vector<std::vector<Point>> ringValues;
     /// The runs again in the data's own units, point for point: x as the x
     /// axis reads it and y as `y` reads it. For a host whose axes are its own
     /// -- matplotlib's -- and which is handed values to draw rather than
@@ -906,6 +922,11 @@ struct SceneOptions
     /// Whether this host paints DrawnLine::image. One that does not is handed
     /// markers, every one, whatever FigureSettings::pointDrawing says.
     bool images = true;
+    /// Whether this host fills DrawnLine::area or `rings` in DrawnLine::fill:
+    /// both, since a host that strokes its own lines may still fill only
+    /// triangles, and an area is no more bars than the pane has columns; and
+    /// `ringValues` with `values`. One that does not is handed the edge alone.
+    bool areas = true;
 };
 
 /// A sample to draw the crosshair on, named rather than pointed at: the line,
@@ -1261,6 +1282,9 @@ private:
         /// Whether what it found is under the pointer, which beats anything
         /// only near it, as a scatter's dot does.
         bool covers = false;
+        /// What it is read as, where that is a span rather than a value: a
+        /// bin's edges.
+        std::optional<Span> xRange;
     };
     [[nodiscard]] std::optional<ShapePick> pickShape(int position, const PlotView& pane, double px,
                                                      double py) const;

@@ -74,6 +74,9 @@ class LineInfo(Structure):
         ("marker_shape", c_int32),
         ("marker_filled", c_int32),
         ("marker_edge", c_double),
+        ("fill", Rgba),
+        ("area_points", c_int64),
+        ("ring_count", c_int64),
     ]
 
 
@@ -208,6 +211,10 @@ _DECLARATIONS = {
         _status,
         [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
     ),
+    "plotcore_add_bins": (
+        _status,
+        [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
+    ),
     "plotcore_begin_points": (_status, [_figure, c_int64, c_char_p, POINTER(c_int32)]),
     "plotcore_append_points": (_status, [_figure, c_int32, _doubles, _doubles, c_int64]),
     "plotcore_set_point_values": (_status, [_figure, c_int32, _doubles, c_int64]),
@@ -317,6 +324,10 @@ _DECLARATIONS = {
     "plotcore_scene_line_bar_count": (c_int64, [_scene, c_int64]),
     "plotcore_scene_line_bars": (_doubles, [_scene, c_int64]),
     "plotcore_scene_line_bar_values": (_doubles, [_scene, c_int64]),
+    "plotcore_scene_line_area": (_doubles, [_scene, c_int64]),
+    "plotcore_scene_line_ring_length": (c_int64, [_scene, c_int64, c_int64]),
+    "plotcore_scene_line_ring": (_doubles, [_scene, c_int64, c_int64]),
+    "plotcore_scene_line_ring_values": (_doubles, [_scene, c_int64, c_int64]),
     "plotcore_scene_line_marker_colours": (_doubles, [_scene, c_int64]),
     "plotcore_scene_line_marker_elements": (_longs, [_scene, c_int64]),
     "plotcore_scene_line_marker_values": (_doubles, [_scene, c_int64]),

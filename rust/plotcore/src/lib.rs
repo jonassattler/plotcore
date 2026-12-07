@@ -331,15 +331,16 @@ pub struct Chrome {
     pub cursor_ink: Rgba,
 }
 
-/// What a line is: elements along the figure's x, a scatter's points, or a
+/// What a line is: elements along the figure's x, a scatter's points, a
 /// path's, drawn as a stroke in the order given -- which reaches a host as a
-/// line does, as runs.
+/// line does, as runs -- or a histogram's bins, an area and its edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineKind {
     #[default]
     Line,
     Points,
     Path,
+    Bins,
 }
 
 impl LineKind {
@@ -347,6 +348,7 @@ impl LineKind {
         match raw {
             sys::PLOTCORE_POINTS => LineKind::Points,
             sys::PLOTCORE_PATH => LineKind::Path,
+            sys::PLOTCORE_BINS => LineKind::Bins,
             _ => LineKind::Line,
         }
     }
@@ -391,6 +393,12 @@ pub struct Picked {
 /// painted in this order, or, when it is dense, an `image` of the pane.
 /// `marker_elements` says which point each marker is, and `marker_values`
 /// where, in the data's own units.
+///
+/// A histogram (`kind` Bins) has an area, filled in `fill` under every line --
+/// a host paints every line's area before any line -- as `area`, triangles
+/// three points each, and as `rings`, closed polygons that do not repeat their
+/// first point, the same in the data's units as `ring_values`; its runs are
+/// the area's edge.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawnLine {
     pub line: i32,
@@ -424,6 +432,10 @@ pub struct DrawnLine {
     pub marker_shape: MarkerShape,
     pub marker_filled: bool,
     pub marker_edge: f64,
+    pub fill: Rgba,
+    pub area: Vec<[f64; 2]>,
+    pub rings: Vec<Vec<[f64; 2]>>,
+    pub ring_values: Vec<Vec<[f64; 2]>>,
 }
 
 /// What a point, or a line's sample, is drawn as, centred on it, `r` its
@@ -572,6 +584,10 @@ pub const FORM_BARS: i32 = sys::PLOTCORE_FORM_BARS;
 /// A host that paints images asks for this; one that does not is handed every
 /// point of a scatter as a marker.
 pub const FORM_IMAGE: i32 = sys::PLOTCORE_FORM_IMAGE;
+/// A host that fills a line's area -- a histogram's bars -- asks for this, and
+/// is handed it as triangles and as rings, and as rings of values with
+/// `FORM_VALUES`. One that does not is handed the area's edge alone.
+pub const FORM_AREAS: i32 = sys::PLOTCORE_FORM_AREAS;
 pub const FORM_ALL: i32 = sys::PLOTCORE_FORM_ALL;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -817,6 +833,19 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
                 if strip > 0 {
                     line.strips
                         .push(points(sys::plotcore_scene_line_strip(scene, index, run), strip));
+                }
+            }
+            line.fill = info.fill.into();
+            line.area = points(sys::plotcore_scene_line_area(scene, index), info.area_points);
+            for ring in 0..info.ring_count {
+                let count = sys::plotcore_scene_line_ring_length(scene, index, ring);
+                let placed = sys::plotcore_scene_line_ring(scene, index, ring);
+                if count > 0 && !placed.is_null() {
+                    line.rings.push(points(placed, count));
+                }
+                let values = sys::plotcore_scene_line_ring_values(scene, index, ring);
+                if count > 0 && !values.is_null() {
+                    line.ring_values.push(points(values, count));
                 }
             }
             out.lines.push(line);
@@ -1095,6 +1124,34 @@ impl Figure {
                 x.as_ptr(),
                 y.as_ptr(),
                 x.len() as i64,
+                name.as_ptr(),
+                &mut line,
+            )
+        })?;
+        Ok(line)
+    }
+
+    /// Copy a histogram in: a count a bin, between edges one more than the
+    /// counts, finite and ascending; a NaN count draws nothing. Drawn as bars
+    /// from zero, filled, with their outline, and read as a bin's edges and
+    /// its count. Its index, among the lines.
+    pub fn add_bins(&mut self, edges: &[f64], counts: &[f64], name: &str) -> Result<i32> {
+        if !counts.is_empty() && edges.len() != counts.len() + 1 {
+            return Err(Error {
+                status: Status::Argument,
+                message: "bins have one more edge than counts".into(),
+            });
+        }
+        let name = c_string(name)?;
+        let mut line = -1;
+        // SAFETY: the edges are one more than the counts, and both are copied
+        // in the call.
+        check(unsafe {
+            sys::plotcore_add_bins(
+                self.raw(),
+                edges.as_ptr(),
+                counts.as_ptr(),
+                counts.len() as i64,
                 name.as_ptr(),
                 &mut line,
             )
@@ -2304,6 +2361,26 @@ mod tests {
         assert_eq!((picked.line, picked.element), (0, 1));
         assert!(figure.set_line_time(line, Some(&[0.0; 6])).is_err());
         assert!(figure.add_path(&[0.0, 1.0], &[0.0], "short").is_err());
+    }
+
+    #[test]
+    fn bins_are_an_area_under_every_line_and_its_edge() {
+        let mut figure = Figure::new();
+        let line = figure
+            .add_bins(&[0.0, 1.0, 2.0, 3.0, 4.0], &[2.0, 5.0, f64::NAN, 1.0], "counts")
+            .unwrap();
+        assert_eq!(figure.line_kind(line), LineKind::Bins);
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        let scene = figure.scene().unwrap();
+        let bins = &scene.lines[0];
+        assert_eq!(bins.kind, LineKind::Bins);
+        assert_eq!((bins.area.len(), bins.rings.len(), bins.runs.len()), (18, 2, 2));
+        // From the first bar's top, through pixels and back.
+        let start = bins.ring_values[0][0];
+        assert!(start[0].abs() < 1e-9 && (start[1] - 2.0).abs() < 1e-9);
+        assert!((bins.fill.alpha - bins.colour.alpha * 0.35).abs() < 1e-12);
+        assert!(figure.add_bins(&[0.0, 1.0], &[1.0, 2.0], "short").is_err());
+        assert!(figure.add_bins(&[0.0, 2.0, 1.0], &[1.0, 2.0], "backwards").is_err());
     }
 
     #[test]

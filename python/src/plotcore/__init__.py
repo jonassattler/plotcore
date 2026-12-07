@@ -27,6 +27,7 @@ from . import _native
 from .figure import Button, Error, Figure, Line, Modifiers, Reference
 from .scene import (
     FORM_ALL,
+    FORM_AREAS,
     FORM_BARS,
     FORM_IMAGE,
     FORM_RUNS,
@@ -51,6 +52,7 @@ from .scene import (
 
 __all__ = [
     "FORM_ALL",
+    "FORM_AREAS",
     "FORM_BARS",
     "FORM_IMAGE",
     "FORM_RUNS",

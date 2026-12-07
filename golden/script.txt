@@ -707,3 +707,41 @@ reset
 scene
 set_bool flipped 0
 reset
+
+# --- bins -------------------------------------------------------------------------
+# A histogram with bins missing, under a line drawn over it: bars from zero
+# filled at a fraction of their colour, a stretch broken where a bin has no
+# count, read as a bin's edges and its count; dashed, zoomed into its tops,
+# fitted to a window of x, on a logarithmic x and y, flipped, and filled more
+# strongly.
+clear
+bins 0 0.25 holes 40 10 counts
+line quadratic 40 0.02 density
+line_index 1 0 0.25
+scene
+hover 520 300
+scene
+hover 331 292
+scene
+leave
+line_text 0 dash dashed
+scene
+line_text 0 dash solid
+view 2 6 10 30
+scene
+x_view 1 3
+scene
+set_bool xLog 1
+set_bool yLog 1
+reset
+scene
+set_bool xLog 0
+set_bool yLog 0
+set_bool flipped 1
+reset
+scene
+set_bool flipped 0
+reset
+style binFill 0.6
+scene
+style binFill 0.35

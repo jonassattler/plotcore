@@ -6037,3 +6037,156 @@ TEST_CASE("a path fits y over a window of x, takes a dash, and keeps its x its o
     CHECK_THROWS_AS(figure.plot().setLineReader(0, LineReader{}), std::logic_error);
     CHECK(figure.plot().sampleAt(0, 2) == std::optional<Point>(Point(2.0, 1.0)));
 }
+
+// --- bins ---------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one histogram, with no legend.
+Figure binsOf(const std::vector<double>& edges, const std::vector<double>& counts)
+{
+    Figure figure;
+    figure.plot().addBins(edges.data(), counts.data(), static_cast<long long>(counts.size()),
+                          "histogram");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+/// The bars of a histogram's area: two triangles each, the first's corners
+/// its top left, top right and bottom right.
+std::vector<PaneRect> barsOf(const DrawnLine& line)
+{
+    std::vector<PaneRect> bars;
+    for (std::size_t i = 0; i + 5 < line.area.size(); i += 6) {
+        const Point& topLeft = line.area[i];
+        const Point& bottomRight = line.area[i + 2];
+        bars.push_back(PaneRect{topLeft.x(), topLeft.y(), bottomRight.x() - topLeft.x(),
+                                bottomRight.y() - topLeft.y()});
+    }
+    return bars;
+}
+
+} // namespace
+
+TEST_CASE("bins are drawn as filled bars from zero, each stretch one ring and its outline",
+          "[bins][figure]")
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    Figure figure = binsOf({0.0, 1.0, 2.0, 3.0, 4.0, 5.0}, {1.0, 3.0, nan, 2.0, 2.0});
+    CHECK(figure.plot().kind(0) == LineKind::Bins);
+    // Zero is part of what it spans: its bars rise from it.
+    CHECK(figure.plot().extent(0).minimum == 0.0);
+    CHECK(figure.plot().extent(0).maximum == 3.0);
+    CHECK(figure.plot().xExtent(0).low == 0.0);
+    CHECK(figure.plot().xExtent(0).high == 5.0);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.lines.size() == 1);
+    const DrawnLine& bins = scene.lines.front();
+    CHECK(bins.kind == LineKind::Bins);
+    CHECK(bins.fill.alpha == Approx(bins.colour.alpha * FigureStyle{}.binFill));
+    // Four bars, two stretches either side of the bin with no count.
+    const std::vector<PaneRect> bars = barsOf(bins);
+    REQUIRE(bars.size() == 4);
+    REQUIRE(bins.rings.size() == 2);
+    REQUIRE(bins.runs.size() == 2);
+    // Every bar stands on zero; the second is three times the first.
+    const double zero = bars[0].y + bars[0].height;
+    for (const PaneRect& bar : bars) {
+        CHECK(bar.y + bar.height == Approx(zero));
+    }
+    CHECK(bars[1].height == Approx(bars[0].height * 3.0));
+    // The two bins of one count are one edge along the top: a ring of four
+    // corners, and its outline closed on itself.
+    CHECK(bins.rings[1].size() == 4);
+    CHECK(bins.runs[1].size() == 5);
+    CHECK(bins.runs[1].front().x() == bins.runs[1].back().x());
+    REQUIRE(bins.ringValues.size() == 2);
+    CHECK(bins.ringValues[0].front().x() == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("bins narrower than a device pixel are merged, and the tallest is never lost",
+          "[bins][figure]")
+{
+    const int n = 100000;
+    std::vector<double> edges(n + 1);
+    std::vector<double> counts(n);
+    for (int i = 0; i <= n; ++i) {
+        edges[static_cast<std::size_t>(i)] = i;
+    }
+    for (int i = 0; i < n; ++i) {
+        counts[static_cast<std::size_t>(i)] = (i * 7919) % 100;
+    }
+    counts[54321] = 1000.0;
+    Figure figure = binsOf(edges, counts);
+    const Scene scene = figure.scene();
+    const DrawnLine& bins = scene.lines.front();
+    const std::vector<PaneRect> bars = barsOf(bins);
+    CHECK(bars.size() <= static_cast<std::size_t>(scene.area.width) + 2);
+    // Each a little over a pixel: merging stops past one.
+    CHECK(static_cast<double>(bars.size()) >= scene.area.width * 0.99);
+    double highest = std::numeric_limits<double>::infinity();
+    for (const PaneRect& bar : bars) {
+        highest = std::min(highest, bar.y);
+    }
+    const Point top = figure.pixelAt(0.0, 1000.0).value();
+    CHECK(highest == Approx(top.y()).margin(1e-6));
+}
+
+TEST_CASE("on a logarithmic x bins span their edges as the axis places them, and on a "
+          "logarithmic y they rise from below the pane",
+          "[bins][figure]")
+{
+    Figure figure = binsOf({-1.0, 0.1, 1.0, 10.0, 100.0}, {5.0, 1.0, 10.0, 100.0});
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene across = figure.scene();
+    // The bin from -1 has no place on the axis; the three after it, a decade
+    // each, are as wide as each other.
+    std::vector<PaneRect> bars = barsOf(across.lines.front());
+    REQUIRE(bars.size() == 3);
+    CHECK(bars[1].width == Approx(bars[0].width).epsilon(1e-6));
+    CHECK(bars[2].width == Approx(bars[0].width).epsilon(1e-6));
+    settings.yLog = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene up = figure.scene();
+    bars = barsOf(up.lines.front());
+    REQUIRE(bars.size() == 3);
+    for (const PaneRect& bar : bars) {
+        CHECK(bar.y + bar.height > up.area.y + up.area.height);
+    }
+}
+
+TEST_CASE("a bin is read as its edges and its count, and a window of x fits y to the bins in it "
+          "and to zero",
+          "[bins][figure]")
+{
+    Figure figure = binsOf({0.0, 1.0, 2.0, 3.0, 4.0}, {4.0, 8.0, 6.0, 2.0});
+    (void)figure.scene();
+    const Point inside = figure.pixelAt(1.5, 3.0).value();
+    figure.hover(inside.x(), inside.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.element == 1);
+    CHECK(read.reading.y == 8.0);
+    CHECK(read.reading.xText == "1\xE2\x80\x93"
+                                "2");
+    CHECK(read.reading.yText == "8");
+    const std::optional<Picked> picked = figure.pointAt(inside.x(), figure.pixelAt(1.5, 8.0)->y());
+    REQUIRE(picked.has_value());
+    CHECK(picked->element == 1);
+    figure.leave();
+    figure.setXView(2.5, 3.5);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low <= 0.0);
+    CHECK(fitted.y.high >= 6.0);
+    CHECK(fitted.y.high < 8.0);
+    const double edges[] = {0.0, 2.0, 1.0};
+    const double counts[] = {1.0, 1.0};
+    CHECK_THROWS_AS(figure.plot().addBins(edges, counts, 2), std::invalid_argument);
+}

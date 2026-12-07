@@ -435,6 +435,27 @@ def test_a_path_turns_back_on_itself_and_is_picked_by_its_segments():
         figure.add_path([0.0, 1.0], [0.0], "short")
 
 
+def test_bins_are_an_area_under_every_line_and_read_as_their_edges():
+    figure = Figure()
+    line = figure.add_bins([0.0, 1.0, 2.0, 3.0, 4.0], [2.0, 5.0, math.nan, 1.0], "counts")
+    figure.add_line(np.linspace(0.0, 6.0, 5), "over")
+    assert figure.line(line).kind == plotcore.LineKind.BINS
+    figure.set_size(800, 500)
+    scene = figure.scene()
+    bins = scene.lines[0]
+    assert bins.kind == plotcore.LineKind.BINS
+    assert len(bins.area) == 18 and len(bins.rings) == 2 and len(bins.ring_values) == 2
+    assert np.allclose(bins.ring_values[0][0], (0.0, 2.0))
+    assert math.isclose(bins.fill[3], bins.colour[3] * 0.35)
+    # Asked for no areas, the edge alone.
+    bare = figure.scene(forms=plotcore.FORM_ALL & ~plotcore.FORM_AREAS).lines[0]
+    assert len(bare.area) == 0 and not bare.rings and len(bare.runs) == 2
+    with pytest.raises(ValueError):
+        figure.add_bins([0.0, 1.0], [1.0, 2.0])
+    with pytest.raises(plotcore.Error):
+        figure.add_bins([0.0, 2.0, 1.0], [1.0, 2.0])
+
+
 def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     x, y = cloud(400)
     figure = scatter_of(x, y)

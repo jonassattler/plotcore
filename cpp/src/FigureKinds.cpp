@@ -199,6 +199,119 @@ void pathOnPane(const PathPoints& path, const AxisMapping& xMap, const AxisMappi
     end();
 }
 
+// One bar of a histogram on the upright pane: across from `left` to `right`,
+// and from `upper` down to `lower` -- a count and zero, whichever is higher.
+struct Bar
+{
+    double left = 0.0;
+    double right = 0.0;
+    double upper = 0.0;
+    double lower = 0.0;
+};
+
+// Adds `at` to a ring, leaving out a point where the last is, and the middle of
+// three in a line across or along: a histogram's outline is steps, and a run of
+// bars of one height is one edge.
+void addCorner(std::vector<Point>& ring, Point at)
+{
+    if (!ring.empty() && ring.back().x() == at.x() && ring.back().y() == at.y()) {
+        return;
+    }
+    if (ring.size() >= 2) {
+        const Point& a = ring[ring.size() - 2];
+        const Point& b = ring.back();
+        if ((a.x() == b.x() && b.x() == at.x()) || (a.y() == b.y() && b.y() == at.y())) {
+            ring.back() = at;
+            return;
+        }
+    }
+    ring.push_back(at);
+}
+
+// A histogram on the upright pane of `view`: a bar a bin, from its count to
+// zero -- or from below the pane, on a logarithmic y, which has no zero -- and
+// each stretch of bars with nothing missing as one ring, which is the area and
+// whose edge is the outline. Bins narrower than `narrow` pixels are merged into
+// one bar from the lowest of them to the highest, so a histogram of a million
+// bins is as many bars as the pane has device columns and its tallest bin is
+// never lost. Only the bins the pane shows are walked: the edges ascend.
+void binsOnPane(const BinCounts& bins, const AxisMapping& xMap, const AxisMapping& yMap,
+                const PlotView& view, double narrow, std::vector<Bar>& bars,
+                std::vector<std::vector<Point>>& rings)
+{
+    const double low = -kOverPixels;
+    const double right = view.width + kOverPixels;
+    const double foot = view.height + kOverPixels;
+    const auto down = [&](double value) {
+        return std::clamp(view.height - yMap.fractionOf(value) * view.height, low, foot);
+    };
+    const double base = yMap.draws(0.0) ? down(0.0) : foot;
+    const std::size_t n =
+        std::min(bins.counts.size(), bins.edges.empty() ? 0 : bins.edges.size() - 1);
+    if (n == 0) {
+        return;
+    }
+    // A bin either side of the window as well: its bar may reach into the
+    // margin past the pane's edge.
+    const double from = std::min(view.xMin, view.xMax);
+    const double to = std::max(view.xMin, view.xMax);
+    const auto upper = std::upper_bound(bins.edges.begin(), bins.edges.end(), from);
+    const auto past = std::lower_bound(bins.edges.begin(), bins.edges.end(), to);
+    const std::size_t first =
+        static_cast<std::size_t>(std::max<std::ptrdiff_t>(upper - bins.edges.begin() - 2, 0));
+    const std::size_t last = std::min(static_cast<std::size_t>(past - bins.edges.begin()) + 1, n);
+
+    std::vector<Bar> stretch;
+    std::optional<Bar> open;
+    const auto flush = [&] {
+        if (open.has_value()) {
+            stretch.push_back(*open);
+            open.reset();
+        }
+    };
+    const auto close = [&] {
+        flush();
+        if (stretch.empty()) {
+            return;
+        }
+        std::vector<Point> ring;
+        for (const Bar& bar : stretch) {
+            addCorner(ring, Point(bar.left, bar.upper));
+            addCorner(ring, Point(bar.right, bar.upper));
+        }
+        for (auto bar = stretch.rbegin(); bar != stretch.rend(); ++bar) {
+            addCorner(ring, Point(bar->right, bar->lower));
+            addCorner(ring, Point(bar->left, bar->lower));
+        }
+        rings.push_back(std::move(ring));
+        bars.insert(bars.end(), stretch.begin(), stretch.end());
+        stretch.clear();
+    };
+    for (std::size_t i = first; i < last; ++i) {
+        const double count = bins.counts[i];
+        if (!yMap.draws(count) || !xMap.draws(bins.edges[i]) || !xMap.draws(bins.edges[i + 1])) {
+            close();
+            continue;
+        }
+        const double l = xMap.fractionOf(bins.edges[i]) * view.width;
+        const double r = xMap.fractionOf(bins.edges[i + 1]) * view.width;
+        if (r <= low || l >= right) {
+            close();
+            continue;
+        }
+        const double top = down(count);
+        if (open.has_value() && open->right - open->left < narrow) {
+            open->right = std::min(r, right);
+            open->upper = std::min(open->upper, top);
+            open->lower = std::max(open->lower, top);
+            continue;
+        }
+        flush();
+        open = Bar{std::max(l, low), std::min(r, right), std::min(top, base), std::max(top, base)};
+    }
+    close();
+}
+
 } // namespace
 
 void Figure::drawShape(int position, const PlotView& upright, const PlotView& pane,
@@ -278,6 +391,47 @@ void Figure::drawShape(int position, const PlotView& upright, const PlotView& pa
                         out.markers.push_back(onPane(at));
                     }
                 }
+            }
+        }
+    }
+    if (drawn.kind == LineKind::Bins) {
+        if (const std::optional<BinCounts> bins = source().drawBins(index)) {
+            std::vector<Bar> bars;
+            std::vector<std::vector<Point>> rings;
+            binsOnPane(*bins, xMap, yMap, view, 1.0 / ratio, bars, rings);
+            // Filled at a fraction of the line's strength, which dims and
+            // brightens with it.
+            out.fill = ink;
+            out.fill.alpha *= s.binFill;
+            if (want.areas) {
+                for (const Bar& bar : bars) {
+                    const Point corners[4] = {
+                        onPane(Point(bar.left, bar.upper)), onPane(Point(bar.right, bar.upper)),
+                        onPane(Point(bar.right, bar.lower)), onPane(Point(bar.left, bar.lower))};
+                    for (const int corner : {0, 1, 2, 0, 2, 3}) {
+                        out.area.push_back(corners[corner]);
+                    }
+                }
+                for (const std::vector<Point>& ring : rings) {
+                    std::vector<Point>& placed = out.rings.emplace_back();
+                    for (const Point& at : ring) {
+                        placed.push_back(onPane(at));
+                    }
+                    if (want.values) {
+                        std::vector<Point>& valued = out.ringValues.emplace_back();
+                        for (const Point& at : ring) {
+                            valued.emplace_back(xMap.valueAt(at.x() / view.width),
+                                                yMap.valueAt(1.0 - at.y() / view.height));
+                        }
+                    }
+                }
+            }
+            // The outline: each ring, closed.
+            for (const std::vector<Point>& ring : rings) {
+                runs.push_back(
+                    PlotRun{static_cast<int>(points.size()), static_cast<int>(ring.size() + 1)});
+                points.insert(points.end(), ring.begin(), ring.end());
+                points.push_back(ring.front());
             }
         }
     }
@@ -389,6 +543,43 @@ std::optional<Figure::ShapePick> Figure::pickShape(int position, const PlotView&
         pick.distance = std::sqrt(nearest);
         best = pick;
     }
+    if (drawn.kind == LineKind::Bins) {
+        // The bin under the pointer, or the one at the end it is past, read at
+        // its top: how far the pointer is from that edge is how near it is,
+        // as a line is near by its stroke, so a line drawn over the bars is
+        // still the one read where it is nearer.
+        const std::optional<BinCounts> bins = source().drawBins(drawn.line);
+        const std::size_t n = !bins.has_value() || bins->edges.empty()
+                                  ? 0
+                                  : std::min(bins->counts.size(), bins->edges.size() - 1);
+        if (n == 0) {
+            return std::nullopt;
+        }
+        const double x = xMap.valueAt(at.x() / view.width);
+        const auto above = std::upper_bound(bins->edges.begin(), bins->edges.end(), x);
+        const auto i = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
+            above - bins->edges.begin() - 1, 0, static_cast<std::ptrdiff_t>(n) - 1));
+        const double count = bins->counts[i];
+        if (!yMap.draws(count) || !xMap.draws(bins->edges[i]) || !xMap.draws(bins->edges[i + 1])) {
+            return std::nullopt;
+        }
+        const double left = xMap.fractionOf(bins->edges[i]) * view.width;
+        const double right = xMap.fractionOf(bins->edges[i + 1]) * view.width;
+        const double top = view.height - yMap.fractionOf(count) * view.height;
+        const double across = std::max({left - at.x(), 0.0, at.x() - right});
+        ShapePick pick;
+        // Its middle as the axis places it: on a logarithmic x, the edges'
+        // geometric mean.
+        pick.x = xMap.valueAt((left + right) / 2.0 / view.width);
+        pick.y = count;
+        const Point on = placeOn(position, pane, pick.x, pick.y);
+        pick.px = on.x();
+        pick.py = on.y();
+        pick.element = static_cast<long long>(i);
+        pick.distance = std::hypot(across, at.y() - top);
+        pick.xRange = Span{bins->edges[i], bins->edges[i + 1]};
+        best = pick;
+    }
     return best;
 }
 
@@ -407,6 +598,25 @@ std::optional<Span> Figure::shapeYWithin(int position, double low, double high) 
                     least = std::min(least, y);
                     most = std::max(most, y);
                 }
+            }
+        }
+    }
+    if (drawn.kind == LineKind::Bins) {
+        if (const std::optional<BinCounts> bins = source().drawBins(drawn.line)) {
+            const std::size_t n =
+                bins->edges.empty() ? 0 : std::min(bins->counts.size(), bins->edges.size() - 1);
+            for (std::size_t i = 0; i < n; ++i) {
+                const double y = bins->counts[i];
+                if (bins->edges[i + 1] >= low && bins->edges[i] <= high && std::isfinite(y) &&
+                    (!settings_.yLog || y > 0.0)) {
+                    least = std::min(least, y);
+                    most = std::max(most, y);
+                }
+            }
+            // Its bars rise from zero.
+            if (!settings_.yLog && most >= least) {
+                least = std::min(least, 0.0);
+                most = std::max(most, 0.0);
             }
         }
     }

@@ -49,6 +49,9 @@ struct plotcore_scene
         std::vector<double> markerColours;
         std::vector<int64_t> markerElements;
         std::vector<double> markerValues;
+        std::vector<double> area;
+        std::vector<std::vector<double>> rings;
+        std::vector<std::vector<double>> ringValues;
     };
     std::vector<Line> lines;
 };
@@ -171,7 +174,8 @@ bool isLine(const plotcore_figure* figure, int32_t line)
 
 static_assert(static_cast<int>(LineKind::Line) == PLOTCORE_LINE &&
               static_cast<int>(LineKind::Points) == PLOTCORE_POINTS &&
-              static_cast<int>(LineKind::Path) == PLOTCORE_PATH);
+              static_cast<int>(LineKind::Path) == PLOTCORE_PATH &&
+              static_cast<int>(LineKind::Bins) == PLOTCORE_BINS);
 
 bool isRamp(std::string_view name)
 {
@@ -310,6 +314,7 @@ const Field<double FigureStyle::*> kStyle[] = {
     {"dashLength", &FigureStyle::dashLength},
     {"dashGap", &FigureStyle::dashGap},
     {"dotGap", &FigureStyle::dotGap},
+    {"binFill", &FigureStyle::binFill},
     {"legendWidth", &FigureStyle::legendWidth},
     {"legendHeight", &FigureStyle::legendHeight},
     {"radius", &FigureStyle::radius},
@@ -738,6 +743,29 @@ plotcore_status plotcore_add_path(plotcore_figure* figure, const double* x, cons
     }
     return guarded([&] {
         const int index = figure->figure.plot().addPath(x, y, count, name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_bins(plotcore_figure* figure, const double* edges,
+                                  const double* counts, int64_t count, const char* name,
+                                  int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || ((edges == nullptr || counts == nullptr) && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "bins need their edges and their counts");
+    }
+    for (int64_t i = 0; count > 0 && i <= count; ++i) {
+        if (!std::isfinite(edges[i]) || (i > 0 && !(edges[i] > edges[i - 1]))) {
+            return fail(PLOTCORE_ERROR_ARGUMENT, "a histogram's edges are finite and ascending");
+        }
+    }
+    return guarded([&] {
+        const int index =
+            figure->figure.plot().addBins(edges, counts, count, name != nullptr ? name : "");
         if (line != nullptr) {
             *line = index;
         }
@@ -2179,6 +2207,13 @@ plotcore_scene* snapshot(plotcore_figure* figure, const SceneRequest& request)
             }
             flattened.markerElements.assign(line.markerElements.begin(), line.markerElements.end());
             flattened.markerValues = flat(line.markerValues);
+            flattened.area = flat(line.area);
+            for (const std::vector<Point>& ring : line.rings) {
+                flattened.rings.push_back(flat(ring));
+            }
+            for (const std::vector<Point>& ring : line.ringValues) {
+                flattened.ringValues.push_back(flat(ring));
+            }
             out->lines.push_back(std::move(flattened));
         }
         return out.release();
@@ -2212,6 +2247,7 @@ plotcore_scene* plotcore_scene_request_new(plotcore_figure* figure,
     asked.geometry.values = (request->forms & PLOTCORE_FORM_VALUES) != 0;
     asked.geometry.bars = (request->forms & PLOTCORE_FORM_BARS) != 0;
     asked.geometry.images = (request->forms & PLOTCORE_FORM_IMAGE) != 0;
+    asked.geometry.areas = (request->forms & PLOTCORE_FORM_AREAS) != 0;
     asked.picture = request->picture != 0;
     asked.width = request->width;
     asked.height = request->height;
@@ -2332,6 +2368,9 @@ plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,
     out->marker_shape = static_cast<int32_t>(line.markerShape);
     out->marker_filled = line.markerFilled ? 1 : 0;
     out->marker_edge = line.markerEdge;
+    out->fill = rgbaOf(line.fill);
+    out->area_points = static_cast<int64_t>(line.area.size());
+    out->ring_count = static_cast<int64_t>(std::max(line.rings.size(), line.ringValues.size()));
     return PLOTCORE_OK;
 }
 
@@ -2367,6 +2406,52 @@ const double* plotcore_scene_line_run_values(const plotcore_scene* scene, int64_
     return run >= 0 && static_cast<std::size_t>(run) < values.size()
                ? values[static_cast<std::size_t>(run)].data()
                : nullptr;
+}
+
+const double* plotcore_scene_line_area(const plotcore_scene* scene, int64_t index)
+{
+    return hasDrawn(scene, index) ? scene->lines[static_cast<std::size_t>(index)].area.data()
+                                  : nullptr;
+}
+
+namespace {
+
+/// A ring of a drawn line, or null.
+const std::vector<double>* ringOf(const plotcore_scene* scene, int64_t index, int64_t ring,
+                                  bool values)
+{
+    if (!hasDrawn(scene, index)) {
+        return nullptr;
+    }
+    const plotcore_scene::Line& line = scene->lines[static_cast<std::size_t>(index)];
+    const auto& rings = values ? line.ringValues : line.rings;
+    return ring >= 0 && static_cast<std::size_t>(ring) < rings.size()
+               ? &rings[static_cast<std::size_t>(ring)]
+               : nullptr;
+}
+
+} // namespace
+
+int64_t plotcore_scene_line_ring_length(const plotcore_scene* scene, int64_t index, int64_t ring)
+{
+    const std::vector<double>* found = ringOf(scene, index, ring, false);
+    if (found == nullptr) {
+        found = ringOf(scene, index, ring, true);
+    }
+    return found != nullptr ? static_cast<int64_t>(found->size() / 2) : 0;
+}
+
+const double* plotcore_scene_line_ring(const plotcore_scene* scene, int64_t index, int64_t ring)
+{
+    const std::vector<double>* found = ringOf(scene, index, ring, false);
+    return found != nullptr ? found->data() : nullptr;
+}
+
+const double* plotcore_scene_line_ring_values(const plotcore_scene* scene, int64_t index,
+                                              int64_t ring)
+{
+    const std::vector<double>* found = ringOf(scene, index, ring, true);
+    return found != nullptr ? found->data() : nullptr;
 }
 
 int64_t plotcore_scene_line_strip_length(const plotcore_scene* scene, int64_t index, int64_t run)

@@ -67,12 +67,14 @@ pub const PLOTCORE_FORM_STRIPS: i32 = 4;
 pub const PLOTCORE_FORM_VALUES: i32 = 8;
 pub const PLOTCORE_FORM_BARS: i32 = 16;
 pub const PLOTCORE_FORM_IMAGE: i32 = 32;
-pub const PLOTCORE_FORM_ALL: i32 = 63;
+pub const PLOTCORE_FORM_AREAS: i32 = 64;
+pub const PLOTCORE_FORM_ALL: i32 = 127;
 
 pub type plotcore_kind = c_int;
 pub const PLOTCORE_LINE: plotcore_kind = 0;
 pub const PLOTCORE_POINTS: plotcore_kind = 1;
 pub const PLOTCORE_PATH: plotcore_kind = 2;
+pub const PLOTCORE_BINS: plotcore_kind = 3;
 
 pub type plotcore_appetite = c_int;
 pub const PLOTCORE_APPETITE_LOW: plotcore_appetite = 0;
@@ -131,6 +133,9 @@ pub struct plotcore_line_info {
     pub marker_shape: i32,
     pub marker_filled: i32,
     pub marker_edge: c_double,
+    pub fill: plotcore_rgba,
+    pub area_points: i64,
+    pub ring_count: i64,
 }
 
 #[repr(C)]
@@ -365,6 +370,14 @@ unsafe extern "C" {
         figure: *mut plotcore_figure,
         x: *const c_double,
         y: *const c_double,
+        count: i64,
+        name: *const c_char,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_bins(
+        figure: *mut plotcore_figure,
+        edges: *const c_double,
+        counts: *const c_double,
         count: i64,
         name: *const c_char,
         line: *mut i32,
@@ -820,6 +833,22 @@ unsafe extern "C" {
     pub fn plotcore_scene_line_bar_values(
         scene: *const plotcore_scene,
         index: i64,
+    ) -> *const c_double;
+    pub fn plotcore_scene_line_area(scene: *const plotcore_scene, index: i64) -> *const c_double;
+    pub fn plotcore_scene_line_ring_length(
+        scene: *const plotcore_scene,
+        index: i64,
+        ring: i64,
+    ) -> i64;
+    pub fn plotcore_scene_line_ring(
+        scene: *const plotcore_scene,
+        index: i64,
+        ring: i64,
+    ) -> *const c_double;
+    pub fn plotcore_scene_line_ring_values(
+        scene: *const plotcore_scene,
+        index: i64,
+        ring: i64,
     ) -> *const c_double;
     pub fn plotcore_scene_line_marker_colours(
         scene: *const plotcore_scene,

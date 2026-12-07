@@ -322,6 +322,26 @@ void PlotWidget::paintScene(QPainter& painter, const Scene& scene) const
     painter.save();
     painter.setClipRect(area);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    // Every line's area before any line, so a line drawn over a histogram
+    // reads through it: each stretch one ring, filled whole, so no seam shows
+    // between its bars.
+    for (const DrawnLine& line : scene.lines) {
+        if (line.rings.empty() || line.fill.alpha <= 0.0) {
+            continue;
+        }
+        QPainterPath path;
+        path.setFillRule(Qt::WindingFill);
+        for (const std::vector<Point>& ring : line.rings) {
+            QPolygonF polygon;
+            polygon.reserve(static_cast<qsizetype>(ring.size()));
+            for (const Point& point : ring) {
+                polygon.append(qpoint(point));
+            }
+            path.addPolygon(polygon);
+            path.closeSubpath();
+        }
+        painter.fillPath(path, qcolor(line.fill));
+    }
     for (const DrawnLine& line : scene.lines) {
         // Antialiased, which on a bar's two ends is what the fraction of a pixel
         // they carry is for; its sides are on device pixels, so they stay sharp

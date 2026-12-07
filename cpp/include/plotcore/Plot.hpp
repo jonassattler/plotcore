@@ -95,6 +95,12 @@ public:
     /// it. Numbered, named and set as any line.
     int addPath(const double* x, const double* y, long long count, std::string name = {});
     [[nodiscard]] std::optional<PathPoints> drawPath(int line) const override;
+    /// A histogram: `count` bins, each a count between two of `count + 1`
+    /// edges, copied in. The edges are finite and ascending; a count that is
+    /// NaN is a bin with nothing drawn. Drawn as bars from zero, filled, with
+    /// their outline, and read as the bin and its count.
+    int addBins(const double* edges, const double* counts, long long count, std::string name = {});
+    [[nodiscard]] std::optional<BinCounts> drawBins(int line) const override;
     [[nodiscard]] const std::vector<std::string>* pointLabels(int line) const override;
     [[nodiscard]] LineKind kind(int line) const override;
     void removeLine(int line);

@@ -156,6 +156,24 @@ def digest(figure: Figure, scene: plotcore.Scene, index: int) -> List[str]:
             bx, by = line.bars.sum(axis=0).tolist()
             bu, bv = line.bar_values.sum(axis=0).tolist()
             out.append(f"bars {len(line.bars) // 2} {_g(bx)} {_g(by)} {_g(bu)} {_g(bv)}")
+        if len(line.area) or len(line.rings) or len(line.ring_values):
+            ax = ay = rx = ry = ru = rv = 0.0
+            corners = 0
+            for x, y in line.area.tolist():
+                ax += x
+                ay += y
+            for ring in line.rings:
+                for x, y in ring.tolist():
+                    rx += x
+                    ry += y
+                corners += len(ring)
+            for ring in line.ring_values:
+                for u, v in ring.tolist():
+                    ru += u
+                    rv += v
+            out.append("area" + _colour(line.fill)
+                       + f" {len(line.area)} {max(len(line.rings), len(line.ring_values))}"
+                         f" {corners} {_g(ax)} {_g(ay)} {_g(rx)} {_g(ry)} {_g(ru)} {_g(rv)}")
         if line.kind == LineKind.POINTS:
             mx = my = me = ux = uy = 0.0
             rgba = [0.0, 0.0, 0.0, 0.0]
@@ -252,6 +270,11 @@ def run(script: Path) -> List[str]:
             xy, used = generate(w[1:])
             half = len(xy) // 2
             figure.add_path(xy[:half], xy[half:], _rest(line, 1 + used))
+        elif command == "bins":
+            start, step = float(w[1]), float(w[2])
+            counts, used = generate(w[3:])
+            edges = start + step * np.arange(len(counts) + 1.0)
+            figure.add_bins(edges, counts, _rest(line, 3 + used))
         elif command == "point_values":
             figure.set_point_values(int(w[1]), generate(w[2:])[0])
         elif command == "point_colours":

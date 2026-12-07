@@ -38,7 +38,7 @@ try:
     from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
     from matplotlib.lines import Line2D
     from matplotlib.markers import MarkerStyle
-    from matplotlib.patches import Rectangle
+    from matplotlib.patches import Patch, Rectangle
     from matplotlib.path import Path
     from matplotlib.ticker import MultipleLocator, NullLocator
 except ImportError as error:  # pragma: no cover
@@ -47,6 +47,7 @@ except ImportError as error:  # pragma: no cover
 from . import palette
 from .figure import Button, Figure, Modifiers
 from .scene import (
+    FORM_AREAS,
     FORM_BARS,
     FORM_IMAGE,
     FORM_RUNS,
@@ -61,9 +62,10 @@ from .scene import (
     TextRole,
 )
 
-# What a scene is asked for here: values to draw at, and the scatter's image,
-# which is drawn as it is rather than as dots matplotlib would draw again.
-_FORMS = FORM_RUNS | FORM_VALUES | FORM_BARS | FORM_IMAGE
+# What a scene is asked for here: values to draw at, the scatter's image, which
+# is drawn as it is rather than as dots matplotlib would draw again, and a
+# histogram's area as rings of values to fill.
+_FORMS = FORM_RUNS | FORM_VALUES | FORM_BARS | FORM_IMAGE | FORM_AREAS
 
 # How far apart the spines of axes of their own sit, in points.
 _SPINE = 48
@@ -202,6 +204,15 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
             target = twin
         else:
             target = ax
+        if line.ring_values and line.fill[3] > 0.0:
+            # Under every line, as a collection is below matplotlib's lines;
+            # each stretch one ring, so no seam shows between its bars.
+            rings = [ring[:, ::-1] if flipped else ring for ring in line.ring_values]
+            target.add_collection(
+                PolyCollection(rings, facecolors=[line.fill[:3]], alpha=line.fill[3],
+                               edgecolors="none"),
+                autolim=False,
+            )
         marker, across, stroked = _marker(line.marker_shape, line.marker_filled,
                                           line.marker_radius, line.marker_edge)
         drawn, = target.plot(
@@ -239,6 +250,11 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                 handle = Line2D([], [], color=line.colour[:3], alpha=line.colour[3],
                                 linewidth=line.width,
                                 linestyle=":" if own.settings["dash"] == "dotted" else "--")
+            if line.kind == LineKind.BINS:
+                # A bar, as the scene's own swatch is: filled as the bars are,
+                # edged as their outline is.
+                handle = Patch(facecolor=line.fill, edgecolor=line.colour,
+                               linewidth=line.width)
             handle.set_label(names[line.line])
             handles.append(handle)
 

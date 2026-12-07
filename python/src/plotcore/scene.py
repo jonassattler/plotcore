@@ -82,13 +82,14 @@ class Layer(enum.IntEnum):
 
 
 class LineKind(enum.IntEnum):
-    """What a line is: elements along the figure's x, a scatter's points, or a
+    """What a line is: elements along the figure's x, a scatter's points, a
     path's, drawn as a stroke in the order given -- which reaches a host as a
-    line does, as runs."""
+    line does, as runs -- or a histogram's bins, an area and its edge."""
 
     LINE = 0
     POINTS = 1
     PATH = 2
+    BINS = 3
 
 
 #: The forms of a line a scene can carry; `Figure.scene(forms=...)` takes
@@ -100,7 +101,8 @@ FORM_STRIPS = 4
 FORM_VALUES = 8
 FORM_BARS = 16
 FORM_IMAGE = 32
-FORM_ALL = 63
+FORM_AREAS = 64
+FORM_ALL = 127
 
 
 @dataclass(frozen=True)
@@ -158,7 +160,13 @@ class Line:
     `markers`, each in its own colour where `marker_colours` has them (an N by
     4 array, not premultiplied) and painted in this order, or, when it is
     dense, an `image` of the pane. `marker_elements` says which point each
-    marker is, and `marker_values` where, in the data's own units."""
+    marker is, and `marker_values` where, in the data's own units.
+
+    A histogram (`kind` BINS) has an area, filled in `fill` under every line --
+    a host paints every line's area before any line -- as `area`, triangles
+    three points each, and as `rings`, closed polygons that do not repeat
+    their first point, the same in the data's units as `ring_values`; its runs
+    are the area's edge."""
 
     line: int
     colour: Colour
@@ -184,6 +192,10 @@ class Line:
     marker_shape: MarkerShape = MarkerShape.CIRCLE
     marker_filled: bool = True
     marker_edge: float = 1.0
+    fill: Colour = (0.0, 0.0, 0.0, 0.0)
+    area: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    rings: List[np.ndarray] = field(default_factory=list)
+    ring_values: List[np.ndarray] = field(default_factory=list)
 
 
 @dataclass
@@ -391,6 +403,16 @@ def copy_scene(handle) -> Scene:
             if strip:
                 strips.append(_points(lib.plotcore_scene_line_strip(handle, index, run), strip))
         bars = lib.plotcore_scene_line_bar_count(handle, index)
+        rings = []
+        ring_values = []
+        for ring in range(info.ring_count):
+            count = lib.plotcore_scene_line_ring_length(handle, index, ring)
+            pointer = lib.plotcore_scene_line_ring(handle, index, ring)
+            if count and pointer:
+                rings.append(_points(pointer, count))
+            pointer = lib.plotcore_scene_line_ring_values(handle, index, ring)
+            if count and pointer:
+                ring_values.append(_points(pointer, count))
         markers = info.marker_count
         colours = lib.plotcore_scene_line_marker_colours(handle, index)
         elements = lib.plotcore_scene_line_marker_elements(handle, index)
@@ -438,6 +460,10 @@ def copy_scene(handle) -> Scene:
                 marker_shape=MarkerShape(info.marker_shape),
                 marker_filled=bool(info.marker_filled),
                 marker_edge=info.marker_edge,
+                fill=_colour(info.fill),
+                area=_points(lib.plotcore_scene_line_area(handle, index), info.area_points),
+                rings=rings,
+                ring_values=ring_values,
             )
         )
     scene.under = _marks(handle, lib.plotcore_scene_under_count(handle), lib.plotcore_scene_under)

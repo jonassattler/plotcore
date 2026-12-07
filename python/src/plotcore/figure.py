@@ -391,6 +391,20 @@ class Figure:
                                       _encode(name), ctypes.byref(index)))
         return index.value
 
+    def add_bins(self, edges, counts, name: str = "") -> int:
+        """Copy a histogram in: a count a bin, between edges one more than
+        the counts, finite and ascending; a NaN count draws nothing. Drawn as
+        bars from zero, filled, with their outline, and read as a bin's edges
+        and its count. Its index, among the lines."""
+        es = _array(edges)
+        cs = _array(counts)
+        if cs.size and es.size != cs.size + 1:
+            raise ValueError("bins have one more edge than counts")
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_bins(self._handle, _pointer(es), _pointer(cs), cs.size,
+                                      _encode(name), ctypes.byref(index)))
+        return index.value
+
     def begin_points(self, count: int, name: str = "") -> int:
         """A scatter that arrives in pieces: append_points, then finish_line."""
         index = ctypes.c_int32()

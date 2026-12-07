@@ -51,6 +51,7 @@ title, a mode) is the rest of the line.
 | `click_line I S MODS` | press and release the left button on sample `S` of line `I` |
 | `points cloud N SEED NAME` | add a scatter of `N` points made by `cloud` (below), named `NAME` |
 | `path cloud N SEED NAME` | add a path through `N` points made by `cloud`, in the order made, named `NAME` |
+| `bins FROM STEP GEN ARGS... NAME` | add a histogram of the counts made by `GEN`, the `k`th edge `FROM + STEP * k`, named `NAME` |
 | `point_values I GEN ARGS...` | scatter `I`'s values, one a point, made by `GEN` |
 | `point_colours I SEED` | scatter `I`'s own colours: the walk's stream a byte at a time for red, green and blue, and 255 for alpha |
 | `point_labels I PREFIX` / `point_labels I` | scatter `I`'s labels, `PREFIX` and the element for each point; with no prefix, none |
@@ -107,6 +108,7 @@ relative 1e-9, everything after a `|` character for character.
     window Y_LOW Y_HIGH Y_LOG OWN NUMBERED SUM_VALUE_X SUM_VALUE_Y
     marker SHAPE FILLED RADIUS EDGE
     bars COUNT SUM_X SUM_Y SUM_VALUE_X SUM_VALUE_Y
+    area FILL_RGBA TRIANGLE_POINTS RINGS RING_POINTS SUM_X SUM_Y SUM_RING_X SUM_RING_Y SUM_VALUE_X SUM_VALUE_Y
     points COUNT RADIUS SUM_X SUM_Y SUM_ELEMENTS SUM_R SUM_G SUM_B SUM_A SUM_VALUE_X SUM_VALUE_Y
     image W H X Y WIDTH HEIGHT COVERED
     WHERE segments LAYER COUNT SUM_X SUM_Y SUM_WIDTH
@@ -139,7 +141,10 @@ line is drawn as bars, and adds up both corners of each. A legend appears only
 when it has entries, and its rect only then. A `marker` line follows a line's
 `window`, and a `legend_marker` line its `legend` line, only where its marker is
 not a filled circle -- every marker was before there were shapes -- `SHAPE`
-counted as `plotcore_marker_shape` counts them.
+counted as `plotcore_marker_shape` counts them. An `area` line follows it only
+for a line with an area, a histogram's: its fill, and the sums of its
+triangles' points, its rings' points, and the rings' points in the data's own
+units.
 
 A `points` line follows a scatter's `window`, and adds up its markers'
 centres, elements, colours (zero where they are all the line's) and places in
