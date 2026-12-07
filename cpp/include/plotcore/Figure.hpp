@@ -396,6 +396,10 @@ struct LineSettings
     /// axis's positions, decades on a logarithmic one.
     double scale = 1.0;
     double shift = 0.0;
+    /// Whether the pointer finds it: off, it is drawn and nothing else -- not
+    /// read, picked, selected or moved -- and drawn over the lines that are,
+    /// as a preview over what it previews.
+    bool pickable = true;
 };
 
 /// Which button a press came from.
@@ -1017,6 +1021,11 @@ private:
     void selectBand(Point from, Point to, bool adding);
     /// Select the point under a click, or toggle it; or clear, on nothing.
     void selectClick(double px, double py, bool toggle);
+    /// Whether the line drawn at `position` is a scatter the pointer selects
+    /// from.
+    [[nodiscard]] bool selectable(std::size_t position) const;
+    /// ...and whether any drawn line is.
+    [[nodiscard]] bool anySelectable() const;
     [[nodiscard]] double dotRadius(int series) const;
     void scaleLine(int line, double py, double factor);
     void shiftLine(int line, double dy);

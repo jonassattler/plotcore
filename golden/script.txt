@@ -367,3 +367,11 @@ click_point 0 5 none
 scene
 set_bool pointClicks 1
 set_text bandButton right
+line_bool 1 pickable 0
+scene
+pick 400 250
+points_in 250 150 500 350
+hover 400 250
+scene
+leave
+line_bool 1 pickable 1

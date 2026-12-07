@@ -4533,3 +4533,60 @@ TEST_CASE("a double click on a point is the host's, and on nothing fits the view
     REQUIRE(figure.zoom().x == 1.0);
     REQUIRE(figure.selectionCount(0) == 1);
 }
+
+TEST_CASE("a line that is not pickable is drawn last and found by nothing", "[figure][points]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(2000, 21);
+    addCloud(figure, c, "cloud");
+    addCloud(figure, cloud(50, 22), "preview");
+    LineSettings preview;
+    preview.pickable = false;
+    figure.setLineSettings(1, preview);
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene first = figure.scene();
+    REQUIRE(first.lines.size() == 2);
+    REQUIRE(first.lines.back().line == 1); // drawn over the cloud...
+    REQUIRE(first.legend.size() == 2);
+    REQUIRE(first.legend.front().line == 0); // ...and named in the lines' order
+
+    const PaneRect a = first.area;
+    for (double x = a.x + 5.0; x < a.x + a.width; x += 23.0) {
+        for (double y = a.y + 5.0; y < a.y + a.height; y += 23.0) {
+            const std::optional<Picked> picked = figure.pointAt(x, y, 1e6);
+            REQUIRE((picked.has_value() && picked->line == 0));
+        }
+    }
+    for (const PointRef& held : figure.pointsIn(a.x, a.y, a.x + a.width, a.y + a.height)) {
+        REQUIRE(held.line == 0);
+    }
+    const Modifiers shift{true, false, false};
+    figure.press(a.x + 1.0, a.y + 1.0, Button::Right, shift);
+    figure.move(a.x + a.width - 1.0, a.y + a.height - 1.0, shift);
+    figure.release(a.x + a.width - 1.0, a.y + a.height - 1.0, Button::Right, shift);
+    REQUIRE(figure.selectionCount(0) > 1000);
+    REQUIRE(figure.selectionCount(1) == 0);
+    figure.hover(a.x + a.width / 2.0, a.y + a.height / 2.0);
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    REQUIRE(read.reading.line == 0);
+
+    // Alone, it is still not found: a band with Shift is a zoom then.
+    LineSettings hidden;
+    hidden.visible = false;
+    figure.setLineSettings(0, hidden);
+    figure.clearSelection();
+    REQUIRE_FALSE(figure.pointAt(a.x + a.width / 2.0, a.y + a.height / 2.0, 1e6).has_value());
+    figure.press(a.x + 100.0, a.y + 100.0, Button::Right, shift);
+    figure.move(a.x + 300.0, a.y + 300.0, shift);
+    figure.release(a.x + 300.0, a.y + 300.0, Button::Right, shift);
+    REQUIRE(figure.zoom().x > 1.0);
+
+    Figure again = figureOf({});
+    addCloud(again, c);
+    addCloud(again, cloud(50, 22));
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE_FALSE(again.lineSettings(1).pickable);
+}

@@ -113,6 +113,14 @@ static void contract(void)
     CHECK(plotcore_set_line_text(figure, 0, "axisLabel", "volts") == PLOTCORE_OK);
     CHECK(plotcore_get_line_text(figure, 0, "axisLabel", name, sizeof name, NULL) == PLOTCORE_OK);
     CHECK(strcmp(name, "volts") == 0);
+    int32_t pickable = 0;
+    CHECK(plotcore_get_line_bool(figure, 0, "pickable", &pickable) == PLOTCORE_OK && pickable == 1);
+    CHECK(plotcore_set_line_bool(figure, 0, "pickable", 0) == PLOTCORE_OK);
+    CHECK(plotcore_get_line_bool(figure, 0, "pickable", &pickable) == PLOTCORE_OK && pickable == 0);
+    CHECK(plotcore_set_line_bool(figure, 0, "pickable", 1) == PLOTCORE_OK);
+    CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);
 
     /* A line that does not exist is a range, a setting that does not exist an
      * argument, and a call out of order a state. */

@@ -506,7 +506,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *   colour  colours.single colours.rangeFrom colours.rangeTo
  *
  * One line:
- *   bool    visible ownAxis axisFixed
+ *   bool    visible ownAxis axisFixed pickable
  *   number  scale shift
  *   text    axisLabel
  *   colour  colour (cleared with plotcore_clear_line_colour)

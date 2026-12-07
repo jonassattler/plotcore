@@ -1676,12 +1676,25 @@ void Figure::clearSelection()
     }
 }
 
+bool Figure::selectable(std::size_t position) const
+{
+    const Drawn& line = drawn_[position];
+    return line.kind == LineKind::Points && lineSettings(line.line).pickable;
+}
+
+bool Figure::anySelectable() const
+{
+    for (std::size_t k = 0; k < drawn_.size(); ++k) {
+        if (selectable(k)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Figure::selectClick(double px, double py, bool toggle)
 {
-    const bool scatters = std::any_of(drawn_.begin(), drawn_.end(), [](const Drawn& line) {
-        return line.kind == LineKind::Points;
-    });
-    if (!scatters) {
+    if (!anySelectable()) {
         return; // a click on a plot of lines selects nothing, and clears nothing
     }
     const std::optional<Picked> picked = pointAt(px, py, 12.0, true);
@@ -1724,7 +1737,7 @@ std::vector<std::pair<int, std::vector<std::uint64_t>>> Figure::bandPoints(Point
     const Layout lay = layout();
     const PlotView pane = paneView(lay);
     for (std::size_t k = 0; k < drawn_.size(); ++k) {
-        if (drawn_[k].kind != LineKind::Points) {
+        if (!selectable(k)) {
             continue;
         }
         const int index = drawn_[k].line;
@@ -2023,6 +2036,11 @@ Scene Figure::compose(const SceneRequest& request)
         scene.legend.push_back(
             LegendEntry{index, LineKind::Line, source().name(index), colour, {}, {}, {}});
     }
+    // A line the pointer does not find is drawn over the lines it does: a
+    // preview over what it previews. The legend keeps the lines' order.
+    (void)std::stable_partition(scene.lines.begin(), scene.lines.end(), [&](const DrawnLine& line) {
+        return lineSettings(line.line).pickable;
+    });
 
     // --- what is painted, as marks -----------------------------------------------
     // Positions are whole pixels wherever the viewer's frame rounds them
@@ -2388,6 +2406,9 @@ Scene Figure::compose(const SceneRequest& request)
             // One line at a time, each with its own x axis -- a line may carry
             // a time of its own -- and the nearest of all of them taken.
             for (std::size_t k = 0; k < projected.size(); ++k) {
+                if (!lineSettings(drawn_[k].line).pickable) {
+                    continue;
+                }
                 if (drawn_[k].kind == LineKind::Points) {
                     // The point nearest the pointer of those on screen, or the
                     // one drawn on top where a dot covers it.
@@ -3068,6 +3089,9 @@ std::optional<Picked> Figure::pointAt(double px, double py, double reach, bool p
     bool covered = false;
     for (std::size_t k = 0; k < drawn_.size(); ++k) {
         const int index = drawn_[k].line;
+        if (!lineSettings(index).pickable) {
+            continue;
+        }
         if (drawn_[k].kind == LineKind::Points) {
             const PointTree* tree = nullptr;
             const std::optional<PointPick> pick =
@@ -3251,9 +3275,7 @@ void Figure::press(double px, double py, Button button, Modifiers modifiers)
     // drawn with the button bandButton names.
     const Button selectsWith =
         settings_.bandButton == BandButton::Left ? Button::Left : Button::Right;
-    if (button == selectsWith && modifiers.shift && settings_.pointGestures &&
-        std::any_of(drawn_.begin(), drawn_.end(),
-                    [](const Drawn& line) { return line.kind == LineKind::Points; })) {
+    if (button == selectsWith && modifiers.shift && settings_.pointGestures && anySelectable()) {
         drag_ = Drag::Band;
         bandWith_ = button;
         selecting_ = true;
@@ -3423,7 +3445,8 @@ std::string Figure::state(bool withLines) const
             .set("axisFixed", Value::of(line.axisFixed))
             .set("axisLabel", Value::of(line.axisLabel))
             .set("scale", Value::of(line.scale))
-            .set("shift", Value::of(line.shift));
+            .set("shift", Value::of(line.shift))
+            .set("pickable", Value::of(line.pickable));
         lines.items.push_back(std::move(one));
     }
     Value view = Value::object();
@@ -3590,6 +3613,7 @@ bool Figure::restore(const std::string& text)
             line.axisLabel = one.textOr("axisLabel", line.axisLabel);
             line.scale = one.numberOr("scale", line.scale);
             line.shift = one.numberOr("shift", line.shift);
+            line.pickable = one.boolOr("pickable", line.pickable);
             setLineSettings(static_cast<int>(i), line);
         }
     }

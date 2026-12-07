@@ -237,6 +237,23 @@ const Field<std::string FigureSettings::*> kTexts[] = {
     {"colourLabel", &FigureSettings::colourLabel},
 };
 
+// One line's settings, by the names a saved view writes for each line.
+const Field<bool LineSettings::*> kLineBools[] = {
+    {"visible", &LineSettings::visible},
+    {"ownAxis", &LineSettings::ownAxis},
+    {"axisFixed", &LineSettings::axisFixed},
+    {"pickable", &LineSettings::pickable},
+};
+
+const Field<double LineSettings::*> kLineNumbers[] = {
+    {"scale", &LineSettings::scale},
+    {"shift", &LineSettings::shift},
+};
+
+const Field<std::string LineSettings::*> kLineTexts[] = {
+    {"axisLabel", &LineSettings::axisLabel},
+};
+
 const Field<Rgba LineColours::*> kColours[] = {
     {"colours.single", &LineColours::single},
     {"colours.rangeFrom", &LineColours::rangeFrom},
@@ -1177,21 +1194,13 @@ plotcore_status plotcore_set_line_bool(plotcore_figure* figure, int32_t line, co
                                        int32_t value)
 {
     PLOTCORE_NEED_LINE(figure, line)
+    const auto* field = find(kLineBools, name);
+    if (field == nullptr) {
+        return noSetting(name);
+    }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
-        const std::string_view key = name != nullptr ? name : "";
-        if (key == "visible") {
-            settings.visible = value != 0;
-        }
-        else if (key == "ownAxis") {
-            settings.ownAxis = value != 0;
-        }
-        else if (key == "axisFixed") {
-            settings.axisFixed = value != 0;
-        }
-        else {
-            return noSetting(name);
-        }
+        settings.*(field->member) = value != 0;
         figure->figure.setLineSettings(line, settings);
         return PLOTCORE_OK;
     });
@@ -1204,21 +1213,16 @@ plotcore_status plotcore_set_line_number(plotcore_figure* figure, int32_t line, 
     if (!std::isfinite(value)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a setting is a finite number");
     }
+    const auto* field = find(kLineNumbers, name);
+    if (field == nullptr) {
+        return noSetting(name);
+    }
+    if (field->member == &LineSettings::scale && !(value > 0.0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a scale is above zero");
+    }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
-        const std::string_view key = name != nullptr ? name : "";
-        if (key == "scale") {
-            if (!(value > 0.0)) {
-                return fail(PLOTCORE_ERROR_ARGUMENT, "a scale is above zero");
-            }
-            settings.scale = value;
-        }
-        else if (key == "shift") {
-            settings.shift = value;
-        }
-        else {
-            return noSetting(name);
-        }
+        settings.*(field->member) = value;
         figure->figure.setLineSettings(line, settings);
         return PLOTCORE_OK;
     });
@@ -1231,12 +1235,13 @@ plotcore_status plotcore_set_line_text(plotcore_figure* figure, int32_t line, co
     if (value == nullptr) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
     }
-    if (name == nullptr || std::string_view(name) != "axisLabel") {
+    const auto* field = find(kLineTexts, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
-        settings.axisLabel = value;
+        settings.*(field->member) = value;
         figure->figure.setLineSettings(line, settings);
         return PLOTCORE_OK;
     });
@@ -1268,23 +1273,12 @@ plotcore_status plotcore_get_line_bool(const plotcore_figure* figure, int32_t li
                                        const char* name, int32_t* value)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    const LineSettings settings = figure->figure.lineSettings(line);
-    const std::string_view key = name != nullptr ? name : "";
-    bool answer = false;
-    if (key == "visible") {
-        answer = settings.visible;
-    }
-    else if (key == "ownAxis") {
-        answer = settings.ownAxis;
-    }
-    else if (key == "axisFixed") {
-        answer = settings.axisFixed;
-    }
-    else {
+    const auto* field = find(kLineBools, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     if (value != nullptr) {
-        *value = answer ? 1 : 0;
+        *value = figure->figure.lineSettings(line).*(field->member) ? 1 : 0;
     }
     return PLOTCORE_OK;
 }
@@ -1293,20 +1287,12 @@ plotcore_status plotcore_get_line_number(const plotcore_figure* figure, int32_t 
                                          const char* name, double* value)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    const LineSettings settings = figure->figure.lineSettings(line);
-    const std::string_view key = name != nullptr ? name : "";
-    double answer = 0.0;
-    if (key == "scale") {
-        answer = settings.scale;
-    }
-    else if (key == "shift") {
-        answer = settings.shift;
-    }
-    else {
+    const auto* field = find(kLineNumbers, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     if (value != nullptr) {
-        *value = answer;
+        *value = figure->figure.lineSettings(line).*(field->member);
     }
     return PLOTCORE_OK;
 }
@@ -1316,11 +1302,13 @@ plotcore_status plotcore_get_line_text(const plotcore_figure* figure, int32_t li
                                        int64_t* length)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (name == nullptr || std::string_view(name) != "axisLabel") {
+    const auto* field = find(kLineTexts, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     return guarded([&] {
-        return copyText(figure->figure.lineSettings(line).axisLabel, buffer, capacity, length);
+        return copyText(figure->figure.lineSettings(line).*(field->member), buffer, capacity,
+                        length);
     });
 }
 
