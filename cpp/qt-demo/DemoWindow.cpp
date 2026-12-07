@@ -32,7 +32,10 @@
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <numbers>
 
 namespace demo {
@@ -86,6 +89,12 @@ enum Column
     Scale,
     Shift,
     OwnTime,
+    Pickable,
+    Markers,
+    Width,
+    Dash,
+    InLegend,
+    Group,
     PutBack,
     Columns,
 };
@@ -120,6 +129,8 @@ DemoWindow::DemoWindow(QWidget* parent) : QMainWindow(parent)
 {
     setWindowTitle(QStringLiteral("plotcore — Qt"));
     plot_ = new plotcore::qt::PlotWidget;
+    // The name a screen reader says, and the one the self-test finds it by.
+    plot_->setAccessibleName(QStringLiteral("plot"));
     setCentralWidget(plot_);
 
     const plotcore::LineColours defaults = plotcore::LineColours::defaults(true);
@@ -135,6 +146,7 @@ DemoWindow::DemoWindow(QWidget* parent) : QMainWindow(parent)
     tabs->addTab(axesPanel(), QStringLiteral("Axes"));
     tabs->addTab(linesPanel(), QStringLiteral("Lines"));
     tabs->addTab(pointsPanel(), QStringLiteral("Points"));
+    tabs->addTab(gesturesPanel(), QStringLiteral("Gestures"));
     tabs->addTab(viewPanel(), QStringLiteral("View"));
     auto* scroll = new QScrollArea;
     scroll->setWidget(tabs);
@@ -314,6 +326,23 @@ QWidget* DemoWindow::axesPanel()
     form->addRow(QStringLiteral("Title"), title_);
     form->addRow(QStringLiteral("x label"), xLabel_);
     form->addRow(QStringLiteral("y label"), yLabel_);
+
+    frame_ = new QComboBox;
+    frame_->addItems({QStringLiteral("full"), QStringLiteral("bare")});
+    frame_->setToolTip(QStringLiteral("bare: the pane and its border, no title, numbers or "
+                                      "names -- a cell of a grid of figures"));
+    xNumbered_ = new QCheckBox(QStringLiteral("x numbered"));
+    yNumbered_ = new QCheckBox(QStringLiteral("y numbered"));
+    xNumbered_->setChecked(true);
+    yNumbered_->setChecked(true);
+    connect(frame_, &QComboBox::currentIndexChanged, this, settingsChanged);
+    connect(xNumbered_, &QCheckBox::toggled, this, settingsChanged);
+    connect(yNumbered_, &QCheckBox::toggled, this, settingsChanged);
+    auto* frame = new QHBoxLayout;
+    frame->addWidget(frame_);
+    frame->addWidget(xNumbered_);
+    frame->addWidget(yNumbered_);
+    form->addRow(QStringLiteral("Frame"), frame);
     return panel;
 }
 
@@ -415,6 +444,34 @@ QWidget* DemoWindow::linesPanel()
     legend->addWidget(legend_);
     legend->addWidget(legendCorner_, 1);
     form->addRow(QStringLiteral("Legend"), legend);
+    legendRows_ = spin(0, 200, 12, 0);
+    legendRows_->setToolTip(QStringLiteral("0: as many as fit"));
+    legendWidth_ = spin(0.1, 1.0, 0.5, 2);
+    legendWidth_->setSingleStep(0.05);
+    legendHeight_ = spin(0.0, 1.0, 0.0, 2);
+    legendHeight_->setSingleStep(0.05);
+    legendHeight_->setToolTip(
+        QStringLiteral("The share of the pane's height; 0: as tall as its rows"));
+    legendReach_ = new QCheckBox(QStringLiteral("reach over the gutter"));
+    legendUnits_ = new QCheckBox(QStringLiteral("keep [units] whole"));
+    for (QDoubleSpinBox* box : {legendRows_, legendWidth_, legendHeight_}) {
+        connect(box, &QDoubleSpinBox::valueChanged, this, &DemoWindow::applyStyle);
+    }
+    for (QCheckBox* box : {legendReach_, legendUnits_}) {
+        connect(box, &QCheckBox::toggled, this, &DemoWindow::applyStyle);
+    }
+    auto* room = new QHBoxLayout;
+    room->addWidget(new QLabel(QStringLiteral("rows")));
+    room->addWidget(legendRows_);
+    room->addWidget(new QLabel(QStringLiteral("width")));
+    room->addWidget(legendWidth_);
+    room->addWidget(new QLabel(QStringLiteral("height")));
+    room->addWidget(legendHeight_);
+    form->addRow(QStringLiteral("Its room"), room);
+    auto* reach = new QHBoxLayout;
+    reach->addWidget(legendReach_);
+    reach->addWidget(legendUnits_);
+    form->addRow(QString(), reach);
 
     highlighted_ = new QComboBox;
     connect(highlighted_, &QComboBox::currentIndexChanged, this, settingsChanged);
@@ -447,7 +504,9 @@ QWidget* DemoWindow::linesPanel()
     lines_->setHorizontalHeaderLabels(
         {QStringLiteral("Show"), QStringLiteral("Name"), QStringLiteral("Colour"),
          QStringLiteral("Own y"), QStringLiteral("Fixed"), QStringLiteral("y label"),
-         QStringLiteral("Scale"), QStringLiteral("Shift"), QStringLiteral("Own time"), QString()});
+         QStringLiteral("Scale"), QStringLiteral("Shift"), QStringLiteral("Own time"),
+         QStringLiteral("Pickable"), QStringLiteral("Markers"), QStringLiteral("Width"),
+         QStringLiteral("Dash"), QStringLiteral("In legend"), QStringLiteral("Group"), QString()});
     lines_->verticalHeader()->setVisible(false);
     lines_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     lines_->setMinimumHeight(220);
@@ -528,6 +587,56 @@ void DemoWindow::refreshSelection()
                                       : said.join(QStringLiteral("; ")));
 }
 
+QWidget* DemoWindow::gesturesPanel()
+{
+    auto* panel = new QWidget;
+    auto* form = new QFormLayout(panel);
+    const auto settingsChanged = [this] { applySettings(); };
+
+    viewGestures_ = new QCheckBox(QStringLiteral("The pointer pans, zooms and fits"));
+    viewGestures_->setChecked(true);
+    viewGestures_->setToolTip(QStringLiteral("Off: the view is the host's; the pointer still "
+                                             "reads, selects and moves lines"));
+    connect(viewGestures_, &QCheckBox::toggled, this, settingsChanged);
+    form->addRow(QStringLiteral("View"), viewGestures_);
+    wheelZoom_ = new QComboBox;
+    wheelZoom_->addItems(
+        {QStringLiteral("always"), QStringLiteral("control"), QStringLiteral("never")});
+    wheelZoom_->setToolTip(QStringLiteral("A wheel the figure does not take scrolls the page"));
+    connect(wheelZoom_, &QComboBox::currentIndexChanged, this, settingsChanged);
+    form->addRow(QStringLiteral("The wheel zooms"), wheelZoom_);
+    pointClicks_ = new QCheckBox(QStringLiteral("A click selects the point under it"));
+    pointClicks_->setChecked(true);
+    connect(pointClicks_, &QCheckBox::toggled, this, settingsChanged);
+    form->addRow(QStringLiteral("Clicks"), pointClicks_);
+    bandButton_ = new QComboBox;
+    bandButton_->addItems({QStringLiteral("right"), QStringLiteral("left")});
+    connect(bandButton_, &QComboBox::currentIndexChanged, this, settingsChanged);
+    form->addRow(QStringLiteral("Shift-band button"), bandButton_);
+    doubleClick_ = new QComboBox;
+    doubleClick_->addItems({QStringLiteral("fit"), QStringLiteral("empty")});
+    doubleClick_->setToolTip(QStringLiteral("empty: fit only where no point is under the pointer"));
+    connect(doubleClick_, &QComboBox::currentIndexChanged, this, settingsChanged);
+    form->addRow(QStringLiteral("A double click"), doubleClick_);
+
+    inView_ = new QLabel;
+    auto* count = new QPushButton(QStringLiteral("Count the points in view"));
+    connect(count, &QPushButton::clicked, this, &DemoWindow::countPointsInView);
+    auto* row = new QHBoxLayout;
+    row->addWidget(count);
+    row->addWidget(inView_, 1);
+    form->addRow(QStringLiteral("Points in a box"), row);
+    return panel;
+}
+
+void DemoWindow::countPointsInView()
+{
+    const plotcore::PaneRect a = plot_->lastScene().area;
+    const std::vector<plotcore::PointRef> held =
+        plot_->figure().pointsIn(a.x, a.y, a.x + a.width, a.y + a.height);
+    inView_->setText(QStringLiteral("%1 points").arg(held.size()));
+}
+
 QWidget* DemoWindow::viewPanel()
 {
     auto* panel = new QWidget;
@@ -551,17 +660,38 @@ QWidget* DemoWindow::viewPanel()
         plot_->update();
         refreshViewBoxes();
     });
+    auto* fitted = new QPushButton(QStringLiteral("This x, y fitted"));
+    connect(fitted, &QPushButton::clicked, this, [this] {
+        plot_->figure().setXView(viewBox_[0]->value(), viewBox_[1]->value());
+        plot_->update();
+        refreshViewBoxes();
+    });
     auto* row = new QHBoxLayout;
     row->addWidget(apply);
+    row->addWidget(fitted);
     row->addWidget(reset);
     form->addRow(QString(), row);
 
+    // What a fit takes in beside the lines: a parameter's bounds, say.
+    const char* const fits[] = {"x from", "x to", "y from", "y to"};
+    auto* fit = new QHBoxLayout;
+    for (int i = 0; i < 4; ++i) {
+        fit_[i] = new QLineEdit;
+        fit_[i]->setPlaceholderText(QString::fromUtf8(fits[i]));
+        connect(fit_[i], &QLineEdit::editingFinished, this, [this] { applySettings(); });
+        fit->addWidget(fit_[i]);
+    }
+    form->addRow(QStringLiteral("A fit takes in"), fit);
+
+    saveLines_ = new QCheckBox(QStringLiteral("with the lines' settings"));
+    saveLines_->setChecked(true);
     auto* save = new QPushButton(QStringLiteral("Save view…"));
     auto* load = new QPushButton(QStringLiteral("Load view…"));
     connect(save, &QPushButton::clicked, this, &DemoWindow::saveView);
     connect(load, &QPushButton::clicked, this, &DemoWindow::loadView);
     auto* views = new QHBoxLayout;
     views->addWidget(save);
+    views->addWidget(saveLines_);
     views->addWidget(load);
     form->addRow(QStringLiteral("Views"), views);
 
@@ -788,6 +918,20 @@ plotcore::FigureSettings DemoWindow::settings() const
     out.colourBar = colourBar_->isChecked();
     out.colourLabel = colourLabel_->text().toStdString();
     out.pointGestures = pointGestures_->isChecked();
+    out.frame = frame_->currentIndex() == 1 ? plotcore::FrameKind::Bare : plotcore::FrameKind::Full;
+    out.xAxis = xNumbered_->isChecked();
+    out.yAxis = yNumbered_->isChecked();
+    out.viewGestures = viewGestures_->isChecked();
+    (void)plotcore::wheelZoomOf(wheelZoom_->currentText().toStdString(), out.wheelZoom);
+    out.pointClicks = pointClicks_->isChecked();
+    (void)plotcore::bandButtonOf(bandButton_->currentText().toStdString(), out.bandButton);
+    (void)plotcore::doubleClickOf(doubleClick_->currentText().toStdString(), out.doubleClick);
+    double* const fits[] = {&out.fitXLow, &out.fitXHigh, &out.fitYLow, &out.fitYHigh};
+    for (int i = 0; i < 4; ++i) {
+        bool ok = false;
+        const double value = fit_[i]->text().toDouble(&ok);
+        *fits[i] = ok ? value : std::numeric_limits<double>::quiet_NaN();
+    }
     return out;
 }
 
@@ -805,6 +949,11 @@ void DemoWindow::applyStyle()
 {
     plotcore::FigureStyle style = plot_->figure().style();
     style.lineWidth = lineWidth_->value();
+    style.legendRows = static_cast<int>(legendRows_->value());
+    style.legendWidth = legendWidth_->value();
+    style.legendHeight = legendHeight_->value();
+    style.legendReach = legendReach_->isChecked();
+    style.legendUnits = legendUnits_->isChecked();
     plot_->figure().setStyle(style);
     plot_->update();
 }
@@ -877,6 +1026,47 @@ void DemoWindow::refreshLines()
         text(AxisLabel, QString::fromStdString(line.axisLabel), true);
         text(Scale, QString::number(line.scale, 'g', 4), true);
         text(Shift, QString::number(line.shift, 'g', 4), true);
+        check(Pickable, line.pickable);
+        text(Width, QString::number(line.width, 'g', 4), true);
+        check(InLegend, line.legend);
+        text(Group, QString::fromStdString(line.legendGroup), true);
+
+        // The figure's markers, or the line's own.
+        auto* marks = new QComboBox;
+        marks->addItems({QStringLiteral("figure's"), QStringLiteral("on"), QStringLiteral("off")});
+        marks->setCurrentIndex(!line.markers.has_value() ? 0 : *line.markers ? 1 : 2);
+        connect(marks, &QComboBox::currentIndexChanged, this, [this, i](int mode) {
+            plotcore::LineSettings own = plot_->figure().lineSettings(i);
+            own.markers = mode == 0 ? std::nullopt : std::optional<bool>(mode == 1);
+            plot_->figure().setLineSettings(i, own);
+            plot_->update();
+        });
+        lines_->setCellWidget(i, Markers, marks);
+
+        // Dashed all along, or solid with its last third dashed -- what a model
+        // extrapolates, say.
+        if (plot.kind(i) == plotcore::LineKind::Line) {
+            auto* dash = new QComboBox;
+            dash->addItems({QStringLiteral("solid"), QStringLiteral("dashed"),
+                            QStringLiteral("dotted"), QStringLiteral("last third dashed")});
+            dash->setCurrentIndex(!plot.dashedStretches(i).empty() ? 3
+                                                                   : static_cast<int>(line.dash));
+            connect(dash, &QComboBox::currentIndexChanged, this, [this, i](int mode) {
+                plotcore::Figure& f = plot_->figure();
+                plotcore::LineSettings own = f.lineSettings(i);
+                own.dash = mode == 3 ? plotcore::Dash::Solid : static_cast<plotcore::Dash>(mode);
+                f.setLineSettings(i, own);
+                const long long length = f.plot().length(i);
+                std::vector<std::uint8_t> flags(static_cast<std::size_t>(mode == 3 ? length : 0),
+                                                0);
+                for (long long k = length * 2 / 3; k < static_cast<long long>(flags.size()); ++k) {
+                    flags[static_cast<std::size_t>(k)] = 1;
+                }
+                f.plot().setLineDashed(i, flags.data(), static_cast<long long>(flags.size()));
+                plot_->update();
+            });
+            lines_->setCellWidget(i, Dash, dash);
+        }
 
         auto* colour = new QPushButton(line.colour.has_value()
                                            ? QString::fromStdString(plotcore::hexOf(*line.colour))
@@ -902,12 +1092,17 @@ void DemoWindow::refreshLines()
         }
         auto* time = new QComboBox;
         time->addItems({QStringLiteral("shared"), QStringLiteral("own, steady"),
-                        QStringLiteral("own, wandering")});
+                        QStringLiteral("own, wandering"), QStringLiteral("own index axis")});
         time->setProperty("line", i);
         connect(time, &QComboBox::currentIndexChanged, this, [this, i](int mode) {
             plotcore::Plot& p = plot_->figure().plot();
             if (mode == 0) {
                 p.setLineTime(i, nullptr, 0);
+            }
+            else if (mode == 3) {
+                // An even axis of its own, which holds nothing: a run of a
+                // study with a step of its own.
+                p.setLineIndexAxis(i, 0.0, 0.0005 * (i + 1));
             }
             else {
                 const std::vector<double> t = mode == 1 ? regularTime(p.length(i), 0.0005)
@@ -974,6 +1169,18 @@ void DemoWindow::lineChanged(int row, int column)
     case Shift:
         line.shift = item->text().toDouble();
         break;
+    case Pickable:
+        line.pickable = item->checkState() == Qt::Checked;
+        break;
+    case Width:
+        line.width = std::max(0.0, item->text().toDouble());
+        break;
+    case InLegend:
+        line.legend = item->checkState() == Qt::Checked;
+        break;
+    case Group:
+        line.legendGroup = item->text().toStdString();
+        break;
     default:
         return;
     }
@@ -984,12 +1191,16 @@ void DemoWindow::lineChanged(int row, int column)
 void DemoWindow::refreshStatus()
 {
     const plotcore::Scene& scene = plot_->lastScene();
-    QString text = QStringLiteral("x %1 … %2   y %3 … %4")
+    const plotcore::ViewZoom zoom = plot_->figure().zoom();
+    QString text = QStringLiteral("x %1 … %2   y %3 … %4   zoom ×%5, ×%6")
                        .arg(scene.x.low, 0, 'g', 6)
                        .arg(scene.x.high, 0, 'g', 6)
                        .arg(scene.y.low, 0, 'g', 6)
-                       .arg(scene.y.high, 0, 'g', 6);
-    if (scene.reading.valid) {
+                       .arg(scene.y.high, 0, 'g', 6)
+                       .arg(zoom.x, 0, 'g', 3)
+                       .arg(zoom.y, 0, 'g', 3);
+    // The last frame's reading, of a line that may be gone since.
+    if (scene.reading.valid && scene.reading.line < plot_->figure().plot().lineCount()) {
         text += QStringLiteral("   —   %1: x %2, y %3")
                     .arg(QString::fromStdString(plot_->figure().plot().name(scene.reading.line)),
                          QString::fromStdString(scene.reading.xText),
@@ -1045,7 +1256,7 @@ void DemoWindow::saveView()
         QMessageBox::warning(this, QStringLiteral("Cannot save"), file.errorString());
         return;
     }
-    file.write(QByteArray::fromStdString(plot_->figure().state()));
+    file.write(QByteArray::fromStdString(plot_->figure().state(saveLines_->isChecked())));
 }
 
 void DemoWindow::loadView()
@@ -1099,6 +1310,18 @@ void DemoWindow::loadView()
     colourBar_->setChecked(s.colourBar);
     colourLabel_->setText(QString::fromStdString(s.colourLabel));
     pointGestures_->setChecked(s.pointGestures);
+    frame_->setCurrentIndex(s.frame == plotcore::FrameKind::Bare ? 1 : 0);
+    xNumbered_->setChecked(s.xAxis);
+    yNumbered_->setChecked(s.yAxis);
+    viewGestures_->setChecked(s.viewGestures);
+    wheelZoom_->setCurrentText(QString::fromLatin1(plotcore::wheelZoomName(s.wheelZoom)));
+    pointClicks_->setChecked(s.pointClicks);
+    bandButton_->setCurrentText(QString::fromLatin1(plotcore::bandButtonName(s.bandButton)));
+    doubleClick_->setCurrentText(QString::fromLatin1(plotcore::doubleClickName(s.doubleClick)));
+    const double fits[] = {s.fitXLow, s.fitXHigh, s.fitYLow, s.fitYHigh};
+    for (int i = 0; i < 4; ++i) {
+        fit_[i]->setText(std::isnan(fits[i]) ? QString() : QString::number(fits[i], 'g', 12));
+    }
     refreshing_ = false;
     refreshLines();
     highlighted_->setCurrentIndex(s.highlighted + 1);
@@ -1308,6 +1531,144 @@ int DemoWindow::selfTest(const QString& picture)
     xAxis_->setCurrentIndex(3);
     check(frame().lines.size() == 8, "a shared time that wanders");
     xAxis_->setCurrentIndex(0);
+    qobject_cast<QComboBox*>(lines_->cellWidget(1, OwnTime))->setCurrentIndex(3);
+    check(!plot_->figure().plot().hasTime(1) &&
+              plot_->figure().plot().xExtent(1).high < plot_->figure().plot().length(1) * 0.0011,
+          "an index axis of its own, which holds nothing");
+    qobject_cast<QComboBox*>(lines_->cellWidget(1, OwnTime))->setCurrentIndex(0);
+    lines_->item(2, OwnAxis)->setCheckState(Qt::Unchecked);
+    lines_->item(3, OwnAxis)->setCheckState(Qt::Unchecked);
+
+    // What an application around the plot asks of it.
+    const auto named = findChildren<QWidget*>();
+    check(std::any_of(named.begin(), named.end(),
+                      [this](QWidget* w) {
+                          return w == plot_ && w->accessibleName() == QStringLiteral("plot");
+                      }),
+          "the plot is found by its name");
+    const auto press = [this](const QString& text) {
+        for (QPushButton* button : findChildren<QPushButton*>()) {
+            if (button->text() == text) {
+                button->click();
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto takes = [this](QPointF at, Qt::KeyboardModifiers keys) {
+        QWheelEvent event(at, plot_->mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton, keys,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(plot_, &event);
+        return event.isAccepted();
+    };
+    plot_->figure().resetView();
+    const plotcore::Scene open = frame();
+    viewBox_[0]->setValue(2e6);
+    viewBox_[1]->setValue(3e6);
+    check(press(QStringLiteral("This x, y fitted")) && plot_->figure().zoom().x > 9.0,
+          "a window of x, y fitted to it, and how far it is zoomed");
+    saveLines_->setChecked(false);
+    check(plot_->figure().state(saveLines_->isChecked()).find("\"lines\"") == std::string::npos,
+          "a view saved without the lines' settings");
+    saveLines_->setChecked(true);
+    plot_->figure().resetView();
+    wheelZoom_->setCurrentText(QStringLiteral("never"));
+    check(!takes(middle, Qt::NoModifier) && !plot_->figure().camera().zoomed(),
+          "a wheel the figure does not take goes on to the page");
+    wheelZoom_->setCurrentText(QStringLiteral("control"));
+    check(!takes(middle, Qt::NoModifier) && takes(middle, Qt::ControlModifier),
+          "...and under Control, Control's wheel alone is the figure's");
+    plot_->figure().resetView();
+    wheelZoom_->setCurrentText(QStringLiteral("always"));
+    viewGestures_->setChecked(false);
+    wheel(middle, 360, Qt::NoModifier);
+    mouse(QEvent::MouseButtonPress, middle, Qt::LeftButton, Qt::NoModifier);
+    mouse(QEvent::MouseMove, middle + QPointF(80, 0), Qt::LeftButton, Qt::NoModifier);
+    mouse(QEvent::MouseButtonRelease, middle + QPointF(80, 0), Qt::LeftButton, Qt::NoModifier);
+    mouse(QEvent::MouseMove, middle, Qt::NoButton, Qt::NoModifier);
+    const plotcore::Scene still = frame();
+    check(!plot_->figure().camera().zoomed() && still.x.low == open.x.low && still.reading.valid,
+          "without view gestures the view stays the host's, and the pointer reads");
+    viewGestures_->setChecked(true);
+    frame_->setCurrentText(QStringLiteral("bare"));
+    const plotcore::Scene bare = frame();
+    check(bare.area.x < open.area.x && bare.area.height > open.area.height,
+          "a bare frame is the pane and its border");
+    frame_->setCurrentText(QStringLiteral("full"));
+    xNumbered_->setChecked(false);
+    check(frame().area.height > open.area.height, "an axis left out gives its room to the pane");
+    xNumbered_->setChecked(true);
+    fit_[3]->setText(QStringLiteral("1e15"));
+    applySettings();
+    check(frame().y.high >= 1e15, "a fit takes in what it is asked");
+    fit_[3]->clear();
+    applySettings();
+    check(frame().y.high < 1e15, "...and lets it go");
+
+    // A line's own settings, in the table.
+    lines_->item(0, Pickable)->setCheckState(Qt::Unchecked);
+    check(frame().lines.back().line == 0, "a line the pointer does not find is drawn last");
+    lines_->item(0, Pickable)->setCheckState(Qt::Checked);
+    // Markers mark samples drawn one by one, so a window close enough for
+    // that; and the longest line, which crosses the pane, for its dashes.
+    const auto drawnOf = [](const plotcore::Scene& scene, int line) {
+        for (const plotcore::DrawnLine& drawn : scene.lines) {
+            if (drawn.line == line) {
+                return drawn;
+            }
+        }
+        return plotcore::DrawnLine{};
+    };
+    plot_->figure().setXView(0.0, 60.0);
+    markers_->setChecked(true);
+    const plotcore::Scene marked = frame();
+    qobject_cast<QComboBox*>(lines_->cellWidget(0, Markers))->setCurrentIndex(2);
+    const plotcore::Scene unmarked = frame();
+    check(!drawnOf(marked, 0).markers.empty() && drawnOf(unmarked, 0).markers.empty() &&
+              !drawnOf(unmarked, 1).markers.empty(),
+          "a line's own markers say more than the figure's");
+    qobject_cast<QComboBox*>(lines_->cellWidget(0, Markers))->setCurrentIndex(0);
+    markers_->setChecked(false);
+    plot_->figure().resetView();
+    int longest = 0;
+    for (int i = 0; i < plot_->figure().plot().lineCount(); ++i) {
+        if (plot_->figure().plot().length(i) > plot_->figure().plot().length(longest)) {
+            longest = i;
+        }
+    }
+    const std::size_t solidRuns = drawnOf(frame(), longest).runs.size();
+    lines_->item(longest, Width)->setText(QStringLiteral("3"));
+    qobject_cast<QComboBox*>(lines_->cellWidget(longest, Dash))->setCurrentIndex(1);
+    const plotcore::DrawnLine dashedLine = drawnOf(frame(), longest);
+    check(dashedLine.width == 3.0 && dashedLine.runs.size() > solidRuns + 20,
+          "a line wide and dashed");
+    qobject_cast<QComboBox*>(lines_->cellWidget(longest, Dash))->setCurrentIndex(3);
+    const std::size_t thirdRuns = drawnOf(frame(), longest).runs.size();
+    check(!plot_->figure().plot().dashedStretches(longest).empty() && thirdRuns > solidRuns + 5 &&
+              thirdRuns < dashedLine.runs.size(),
+          "...or dashed in its last third");
+    qobject_cast<QComboBox*>(lines_->cellWidget(longest, Dash))->setCurrentIndex(0);
+    lines_->item(longest, Width)->setText(QStringLiteral("0"));
+    const std::size_t rows = frame().legend.size();
+    lines_->item(4, InLegend)->setCheckState(Qt::Unchecked);
+    lines_->item(5, Group)->setText(QStringLiteral("pair"));
+    lines_->item(6, Group)->setText(QStringLiteral("pair"));
+    check(frame().legend.size() == rows - 2, "a line out of the legend, and two in one row");
+    lines_->item(4, InLegend)->setCheckState(Qt::Checked);
+    lines_->item(5, Group)->setText(QString());
+    lines_->item(6, Group)->setText(QString());
+    legendRows_->setValue(0);
+    legendHeight_->setValue(0.1);
+    check(frame().legend.size() < rows, "a legend cut to a tenth of the pane");
+    legendWidth_->setValue(0.75);
+    legendReach_->setChecked(true);
+    legendUnits_->setChecked(true);
+    check(!frame().legend.empty(), "...wider, reaching, and keeping its units");
+    legendRows_->setValue(12);
+    legendHeight_->setValue(0.0);
+    legendWidth_->setValue(0.5);
+    legendReach_->setChecked(false);
+    legendUnits_->setChecked(false);
 
     // A colour nobody chose is the ground's and follows it; one chosen stays
     // where it was put until the ground is given it back.
@@ -1400,6 +1761,32 @@ int DemoWindow::selfTest(const QString& picture)
     mouse(QEvent::MouseButtonRelease, from, Qt::LeftButton, Qt::NoModifier);
     mouse(QEvent::MouseButtonDblClick, from, Qt::LeftButton, Qt::NoModifier);
     check(plot_->figure().selectionCount(0) > 1000, "a double click keeps the selection");
+    check(press(QStringLiteral("Count the points in view")) &&
+              inView_->text().split(QLatin1Char(' ')).front().toLongLong() > 1000,
+          "the points a box holds, counted");
+    plot_->figure().clearSelection();
+    bandButton_->setCurrentText(QStringLiteral("left"));
+    mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::ShiftModifier);
+    mouse(QEvent::MouseMove, to, Qt::LeftButton, Qt::ShiftModifier);
+    mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::ShiftModifier);
+    check(plot_->figure().selectionCount(0) > 1000, "Shift and a left drag select, when asked");
+    bandButton_->setCurrentText(QStringLiteral("right"));
+    plot_->figure().clearSelection();
+    pointClicks_->setChecked(false);
+    mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::NoModifier);
+    mouse(QEvent::MouseButtonRelease, from, Qt::LeftButton, Qt::NoModifier);
+    check(plot_->figure().selectionCount(0) == 0, "a click left to the host selects nothing");
+    pointClicks_->setChecked(true);
+    doubleClick_->setCurrentText(QStringLiteral("empty"));
+    wheel(from, 240, Qt::NoModifier);
+    const plotcore::Scene closer = frame();
+    const plotcore::DrawnLine& cloud = closer.lines[0];
+    const plotcore::Point onPoint =
+        cloud.markers.empty() ? plotcore::Point(from.x(), from.y()) : cloud.markers.front();
+    mouse(QEvent::MouseButtonDblClick, QPointF(onPoint.x(), onPoint.y()), Qt::LeftButton,
+          Qt::NoModifier);
+    check(plot_->figure().camera().zoomed(), "a double click on a point is the host's");
+    doubleClick_->setCurrentText(QStringLiteral("fit"));
     flipped_->setChecked(true);
     check(frame().lines.size() == 2, "scatters flipped");
     flipped_->setChecked(false);

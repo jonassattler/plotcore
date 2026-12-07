@@ -28,7 +28,10 @@ const GRIDS: [&str; 4] = ["none", "loose", "dense", "custom"];
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 const X_AXES: [&str; 4] =
     ["Index from 0", "Index from 1", "Shared time, steady", "Shared time, wandering"];
-const TIMES: [&str; 3] = ["shared", "own, steady", "own, wandering"];
+const TIMES: [&str; 4] = ["shared", "own, steady", "own, wandering", "own index axis"];
+const DASHES: [&str; 4] = ["solid", "dashed", "dotted", "last third dashed"];
+const MARKS: [(&str, &str); 3] = [("", "figure's"), ("on", "on"), ("off", "off")];
+const FITS: [&str; 4] = ["fitXLow", "fitXHigh", "fitYLow", "fitYHigh"];
 
 struct Stream {
     line: i32,
@@ -49,6 +52,10 @@ pub struct DemoApp {
     picture_path: String,
     status: String,
     plot_rect: egui::Rect,
+    /// What a fit takes in beside the lines, as typed.
+    fit: [String; 4],
+    save_lines: bool,
+    in_view: String,
 }
 
 fn rgba(c: Color32) -> Rgba {
@@ -92,6 +99,23 @@ fn choice(ui: &mut Ui, figure: &mut Figure, name: &str, label: &str, options: &[
     });
 }
 
+/// A box over a style measurement.
+fn measure(ui: &mut Ui, figure: &mut Figure, name: &str, label: &str, range: (f64, f64)) {
+    let mut value = figure.style(name).unwrap_or(0.0);
+    ui.label(label);
+    if ui.add(DragValue::new(&mut value).speed(0.01).range(range.0..=range.1)).changed() {
+        let _ = figure.set_style(name, value);
+    }
+}
+
+/// A checkbox over a style switch, which the style holds as 0 or 1.
+fn switch(ui: &mut Ui, figure: &mut Figure, name: &str, label: &str) {
+    let mut on = figure.style(name).unwrap_or(0.0) != 0.0;
+    if ui.checkbox(&mut on, label).changed() {
+        let _ = figure.set_style(name, f64::from(u8::from(on)));
+    }
+}
+
 /// A swatch over a colour setting.
 fn colour(ui: &mut Ui, figure: &mut Figure, name: &str) {
     let mut value = plotcore_egui::colour(figure.get_colour(name).unwrap_or_default());
@@ -131,7 +155,9 @@ fn scale(ui: &mut Ui, figure: &mut Figure, axis: &str) {
 impl DemoApp {
     pub fn new() -> Self {
         let mut app = Self {
-            view: PlotView::new(Figure::new()),
+            // The name a screen reader says, and the one the self-test finds
+            // it by.
+            view: PlotView::new(Figure::new()).with_label("plot"),
             signal: 0,
             cloud: 0,
             x_axis: 0,
@@ -143,6 +169,9 @@ impl DemoApp {
             picture_path: "plot.png".into(),
             status: String::new(),
             plot_rect: egui::Rect::NOTHING,
+            fit: Default::default(),
+            save_lines: true,
+            in_view: String::new(),
         };
         app.add_signal(0);
         app.add_signal(1);
@@ -223,6 +252,14 @@ impl DemoApp {
 
     fn set_line_time(&mut self, line: i32, mode: usize) {
         let length = self.view.figure.line_length(line).max(0) as usize;
+        if mode == 3 {
+            // An even axis of its own, which holds nothing: a run of a study
+            // with a step of its own.
+            let step = 0.0005 * f64::from(line + 1);
+            let _ = self.figure().set_line_index_axis(line, 0.0, step);
+            let _ = self.figure().reset_view();
+            return;
+        }
         let time = match mode {
             0 => None,
             1 => Some(signals::regular_time(length, 0.0005)),
@@ -230,6 +267,25 @@ impl DemoApp {
         };
         let _ = self.figure().set_line_time(line, time.as_deref());
         let _ = self.figure().reset_view();
+    }
+
+    /// Dashed all along, or solid with its last third dashed -- what a model
+    /// extrapolates, say.
+    fn set_line_dash(&mut self, line: i32, mode: usize) {
+        let figure = self.figure();
+        let _ = figure.set_line_text(line, "dash", if mode == 3 { "solid" } else { DASHES[mode] });
+        let length = figure.line_length(line).max(0) as usize;
+        let flags: Option<Vec<bool>> =
+            (mode == 3).then(|| (0..length).map(|i| i >= length * 2 / 3).collect());
+        let _ = figure.set_line_dashed(line, flags.as_deref());
+    }
+
+    /// The fit's values from the figure, which is the one that knows.
+    fn read_fit(&mut self) {
+        for (text, name) in self.fit.iter_mut().zip(FITS) {
+            let value = self.view.figure.get_number(name).unwrap_or(f64::NAN);
+            *text = if value.is_nan() { String::new() } else { format!("{value}") };
+        }
     }
 
     // --- the panels ---------------------------------------------------------
@@ -334,6 +390,40 @@ impl DemoApp {
         text(ui, figure, "title", "title");
         text(ui, figure, "xLabel", "x label");
         text(ui, figure, "yLabel", "y label");
+        ui.horizontal(|ui| {
+            // bare: the pane and its border -- a cell of a grid of figures.
+            choice(ui, figure, "frame", "frame", &["full".to_owned(), "bare".to_owned()]);
+            toggle(ui, figure, "xAxis", "x numbered");
+            toggle(ui, figure, "yAxis", "y numbered");
+        });
+    }
+
+    fn gestures_panel(&mut self, ui: &mut Ui) {
+        let figure = &mut self.view.figure;
+        toggle(ui, figure, "viewGestures", "the pointer pans, zooms and fits");
+        let wheels: Vec<String> = ["always", "control", "never"].map(str::to_owned).into();
+        choice(ui, figure, "wheelZoom", "the wheel zooms", &wheels);
+        toggle(ui, figure, "pointClicks", "a click selects the point under it");
+        choice(ui, figure, "bandButton", "Shift-band button", &["right".into(), "left".into()]);
+        choice(ui, figure, "doubleClick", "a double click", &["fit".into(), "empty".into()]);
+        ui.horizontal(|ui| {
+            if ui.button("Count the points in view").clicked() {
+                self.in_view = self.count_points_in_view();
+            }
+            ui.label(&self.in_view);
+        });
+    }
+
+    /// How many points the pane holds, as a host asks for a band of its own.
+    fn count_points_in_view(&mut self) -> String {
+        let Some(area) = self.view.last_scene().map(|scene| scene.area) else {
+            return String::new();
+        };
+        let (x1, y1) = (area.x + area.width, area.y + area.height);
+        match self.view.figure.points_in(area.x, area.y, x1, y1) {
+            Ok(held) => format!("{} points", held.len()),
+            Err(error) => error.to_string(),
+        }
     }
 
     fn lines_panel(&mut self, ui: &mut Ui) {
@@ -399,6 +489,16 @@ impl DemoApp {
             choice(ui, figure, "legendCorner", "corner", &corners);
         });
         ui.horizontal(|ui| {
+            // Rows 0: as many as fit. Height 0: as tall as its rows.
+            measure(ui, figure, "legendRows", "its rows", (0.0, 200.0));
+            measure(ui, figure, "legendWidth", "width", (0.1, 1.0));
+            measure(ui, figure, "legendHeight", "height", (0.0, 1.0));
+        });
+        ui.horizontal(|ui| {
+            switch(ui, figure, "legendReach", "reach over the gutter");
+            switch(ui, figure, "legendUnits", "keep [units] whole");
+        });
+        ui.horizontal(|ui| {
             let mut highlighted = figure.get_number("highlighted").unwrap_or(-1.0) as i32;
             ui.label("highlight");
             if ui
@@ -414,7 +514,9 @@ impl DemoApp {
             toggle(ui, figure, "dark", "dark");
             toggle(ui, figure, "paper", "publication");
         });
-        self.lines_table(ui);
+        // Sixteen columns are wider than the panel; they scroll, rather than
+        // the panel growing over the plot.
+        egui::ScrollArea::horizontal().id_salt("lines").show(ui, |ui| self.lines_table(ui));
     }
 
     fn points_panel(&mut self, ui: &mut Ui) {
@@ -460,7 +562,22 @@ impl DemoApp {
         self.line_times.resize(self.view.figure.line_count().max(0) as usize, 0);
         egui::Grid::new("lines").striped(true).show(ui, |ui| {
             for heading in [
-                "show", "name", "colour", "own y", "fixed", "y label", "scale", "shift", "time", "",
+                "show",
+                "name",
+                "colour",
+                "own y",
+                "fixed",
+                "y label",
+                "scale",
+                "shift",
+                "pickable",
+                "markers",
+                "width",
+                "in legend",
+                "group",
+                "dash",
+                "time",
+                "",
             ] {
                 ui.strong(heading);
             }
@@ -500,8 +617,36 @@ impl DemoApp {
                         let _ = figure.set_line_number(line, name, value);
                     }
                 }
+                let mut pickable = figure.line_bool(line, "pickable").unwrap_or(true);
+                if ui.checkbox(&mut pickable, "").changed() {
+                    let _ = figure.set_line_bool(line, "pickable", pickable);
+                }
+                // The figure's markers, or the line's own.
+                let marks = figure.line_text(line, "markers").unwrap_or_default();
+                let said = MARKS.iter().find(|(v, _)| *v == marks).map_or("", |(_, l)| l);
+                ComboBox::from_id_salt(("markers", line)).selected_text(said).show_ui(ui, |ui| {
+                    for (value, label) in MARKS {
+                        if ui.selectable_label(marks == value, label).clicked() {
+                            let _ = figure.set_line_text(line, "markers", value);
+                        }
+                    }
+                });
+                // 0: the style's.
+                let mut width = figure.line_number(line, "width").unwrap_or(0.0);
+                if ui.add(DragValue::new(&mut width).speed(0.1).range(0.0..=12.0)).changed() {
+                    let _ = figure.set_line_number(line, "width", width);
+                }
+                let mut listed = figure.line_bool(line, "legend").unwrap_or(true);
+                if ui.checkbox(&mut listed, "").changed() {
+                    let _ = figure.set_line_bool(line, "legend", listed);
+                }
+                let mut group = figure.line_text(line, "legendGroup").unwrap_or_default();
+                if ui.add(egui::TextEdit::singleline(&mut group).desired_width(50.0)).changed() {
+                    let _ = figure.set_line_text(line, "legendGroup", &group);
+                }
                 if figure.line_kind(line) == LineKind::Points {
                     // A scatter's x is its own, and it takes no time base.
+                    ui.label("");
                     ui.label("its own x");
                     if ui.small_button("put back").clicked() {
                         let _ = figure.set_line_number(line, "scale", 1.0);
@@ -509,6 +654,24 @@ impl DemoApp {
                     }
                     ui.end_row();
                     continue;
+                }
+                let dash = figure.line_text(line, "dash").unwrap_or_default();
+                let was = if figure.line_has_dashes(line) {
+                    3
+                } else {
+                    DASHES.iter().position(|d| *d == dash).unwrap_or(0)
+                };
+                let mut chosen = was;
+                ComboBox::from_id_salt(("dash", line)).selected_text(DASHES[was]).show_ui(
+                    ui,
+                    |ui| {
+                        for (i, name) in DASHES.iter().enumerate() {
+                            ui.selectable_value(&mut chosen, i, *name);
+                        }
+                    },
+                );
+                if chosen != was {
+                    self.set_line_dash(line, chosen);
                 }
                 let mut mode = self.line_times[line as usize];
                 ComboBox::from_id_salt(("time", line)).selected_text(TIMES[mode]).show_ui(
@@ -546,14 +709,32 @@ impl DemoApp {
                 let [x0, x1, y0, y1] = window;
                 let _ = self.figure().set_view(x0, x1, y0, y1);
             }
+            if ui.button("This x, y fitted").clicked() {
+                let _ = self.figure().set_x_view(window[0], window[1]);
+            }
             if ui.button("The whole of it").clicked() {
                 let _ = self.figure().reset_view();
             }
         });
         ui.horizontal(|ui| {
+            // What a fit takes in beside the lines: a parameter's bounds, say.
+            ui.label("a fit takes in");
+            for (text, name) in self.fit.iter_mut().zip(FITS) {
+                let edit = egui::TextEdit::singleline(text).desired_width(60.0).hint_text(name);
+                if ui.add(edit).changed() {
+                    let value = text.trim().parse().unwrap_or(f64::NAN);
+                    let _ = self.view.figure.set_number(name, value);
+                }
+            }
+        });
+        ui.checkbox(&mut self.save_lines, "a view saved with the lines' settings");
+        ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut self.view_path);
             if ui.button("Save view").clicked() {
-                self.status = match self.view.figure.state() {
+                let figure = &self.view.figure;
+                let state =
+                    if self.save_lines { figure.state() } else { figure.state_without_lines() };
+                self.status = match state {
                     Ok(state) => match std::fs::write(&self.view_path, state) {
                         Ok(()) => format!("saved {}", self.view_path),
                         Err(error) => error.to_string(),
@@ -564,7 +745,10 @@ impl DemoApp {
             if ui.button("Load view").clicked() {
                 self.status = match std::fs::read_to_string(&self.view_path) {
                     Ok(state) => match self.figure().restore(&state) {
-                        Ok(()) => format!("loaded {}", self.view_path),
+                        Ok(()) => {
+                            self.read_fit();
+                            format!("loaded {}", self.view_path)
+                        }
                         Err(error) => error.to_string(),
                     },
                     Err(error) => error.to_string(),
@@ -591,7 +775,9 @@ impl DemoApp {
     fn status_line(&self) -> String {
         let figure = &self.view.figure;
         let [x0, x1, y0, y1] = figure.view();
-        let mut line = format!("x {x0:.6} … {x1:.6}   y {y0:.6} … {y1:.6}");
+        let [zx, zy] = figure.zoom();
+        let mut line =
+            format!("x {x0:.6} … {x1:.6}   y {y0:.6} … {y1:.6}   zoom ×{zx:.3}, ×{zy:.3}");
         if let Some(reading) = self.view.last_scene().and_then(|s| s.reading.as_ref()) {
             let name = figure.line_name(reading.line).unwrap_or_default();
             line += &format!("   —   {name}: x {}, y {}", reading.x_text, reading.y_text);
@@ -646,6 +832,9 @@ impl DemoApp {
                 egui::CollapsingHeader::new("Points")
                     .default_open(true)
                     .show(ui, |ui| self.points_panel(ui));
+                egui::CollapsingHeader::new("Gestures")
+                    .default_open(true)
+                    .show(ui, |ui| self.gestures_panel(ui));
                 egui::CollapsingHeader::new("View")
                     .default_open(true)
                     .show(ui, |ui| self.view_panel(ui));
@@ -714,6 +903,36 @@ mod self_test {
         fn check(&mut self, ok: bool, what: &str) {
             println!("{}{what}", if ok { "  ok    " } else { "  FAIL  " });
             self.failed += usize::from(!ok);
+        }
+
+        /// The names AccessKit is given for images, as a screen reader asks.
+        fn images(&mut self) -> Vec<String> {
+            self.ctx.enable_accesskit();
+            let input = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 820.0))),
+                ..RawInput::default()
+            };
+            let app = &mut self.app;
+            let mut output = self.ctx.run_ui(input, |ui| app.draw(ui));
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update.take();
+            output.drop_without_applying_deltas();
+            update
+                .map(|update| {
+                    update
+                        .nodes
+                        .iter()
+                        .filter(|(_, node)| node.role() == egui::Role::Image)
+                        .filter_map(|(_, node)| node.label().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+
+        fn click(&mut self, at: Pos2, button: PointerButton, modifiers: Modifiers) {
+            let press = |pressed| Event::PointerButton { pos: at, button, pressed, modifiers };
+            self.frame(vec![Event::PointerMoved(at), press(true)]);
+            self.frame(vec![press(false)]);
         }
 
         fn wheel(&mut self, at: Pos2, notches: f32, modifiers: Modifiers) -> plotcore::Scene {
@@ -914,6 +1133,153 @@ mod self_test {
         walk.app.view.strokes = Strokes::Feathered;
         walk.frame(vec![]);
         walk.app.view.strokes = Strokes::Triangles;
+        walk.app.x_axis = 0;
+        walk.app.apply_x_axis();
+        walk.app.set_line_time(1, 3);
+        walk.check(
+            !walk.app.view.figure.line_has_time(1),
+            "an index axis of its own, which holds nothing",
+        );
+        walk.app.set_line_time(1, 0);
+        let figure = &mut walk.app.view.figure;
+        figure.set_line_bool(2, "ownAxis", false).unwrap();
+        figure.set_line_bool(3, "ownAxis", false).unwrap();
+        figure.set_bool("markers", false).unwrap();
+        figure.set_text("legendCorner", "top-right").unwrap();
+
+        // What an application around the plot asks of it.
+        let images = walk.images();
+        walk.check(images.iter().any(|label| label == "plot"), "the plot is found by its name");
+        walk.app.view.figure.reset_view().unwrap();
+        let opened = walk.frame(vec![]);
+        walk.app.view.figure.set_x_view(2e6, 3e6).unwrap();
+        walk.frame(vec![]);
+        walk.check(
+            walk.app.view.figure.zoom()[0] > 9.0,
+            "a window of x, y fitted to it, and how far it is zoomed",
+        );
+        let bare_state = walk.app.view.figure.state_without_lines().unwrap();
+        walk.check(!bare_state.contains("\"lines\""), "a view saved without the lines' settings");
+        walk.app.view.figure.reset_view().unwrap();
+        let unzoomed = |walk: &Walk| walk.app.view.figure.zoom() == [1.0, 1.0];
+        walk.app.view.figure.set_text("wheelZoom", "never").unwrap();
+        walk.wheel(middle, 3.0, Modifiers::NONE);
+        walk.check(
+            unzoomed(&walk) && !walk.app.view.figure.takes_wheel(plotcore::Modifiers::NONE),
+            "a wheel the figure does not take goes on to the page",
+        );
+        walk.app.view.figure.set_text("wheelZoom", "control").unwrap();
+        walk.wheel(middle, 3.0, Modifiers::NONE);
+        let plain_left = unzoomed(&walk);
+        walk.wheel(middle, 3.0, Modifiers::CTRL);
+        walk.check(
+            plain_left && !unzoomed(&walk),
+            "...and under Control, Control's wheel alone is the figure's",
+        );
+        let figure = &mut walk.app.view.figure;
+        figure.reset_view().unwrap();
+        figure.set_text("wheelZoom", "always").unwrap();
+        figure.set_bool("viewGestures", false).unwrap();
+        walk.wheel(middle, 3.0, Modifiers::NONE);
+        walk.drag(middle, middle + Vec2::new(80.0, 0.0), PointerButton::Primary, Modifiers::NONE);
+        let still = walk.frame(vec![Event::PointerMoved(middle)]);
+        walk.check(
+            unzoomed(&walk) && still.view == opened.view && still.reading.is_some(),
+            "without view gestures the view stays the host's, and the pointer reads",
+        );
+        walk.app.view.figure.set_bool("viewGestures", true).unwrap();
+        walk.app.view.figure.set_text("frame", "bare").unwrap();
+        let bare = walk.frame(vec![]);
+        walk.check(
+            bare.area.x < opened.area.x && bare.area.height > opened.area.height,
+            "a bare frame is the pane and its border",
+        );
+        walk.app.view.figure.set_text("frame", "full").unwrap();
+        walk.app.view.figure.set_bool("xAxis", false).unwrap();
+        let unnumbered = walk.frame(vec![]);
+        walk.check(
+            unnumbered.area.height > opened.area.height,
+            "an axis left out gives its room to the pane",
+        );
+        walk.app.view.figure.set_bool("xAxis", true).unwrap();
+        walk.app.fit[3] = "1e15".into();
+        walk.app.view.figure.set_number("fitYHigh", 1e15).unwrap();
+        let taken = walk.frame(vec![]).view[3];
+        walk.check(taken >= 1e15, "a fit takes in what it is asked");
+        walk.app.fit[3].clear();
+        walk.app.view.figure.set_number("fitYHigh", f64::NAN).unwrap();
+        let let_go = walk.frame(vec![]).view[3];
+        walk.check(let_go < 1e15, "...and lets it go");
+
+        // A line's own settings.
+        let drawn = |scene: &plotcore::Scene, line: i32| {
+            scene.lines.iter().find(|drawn| drawn.line == line).cloned().unwrap_or_default()
+        };
+        walk.app.view.figure.set_line_bool(0, "pickable", false).unwrap();
+        let last = walk.frame(vec![]).lines.last().map_or(-1, |drawn| drawn.line);
+        walk.check(last == 0, "a line the pointer does not find is drawn last");
+        walk.app.view.figure.set_line_bool(0, "pickable", true).unwrap();
+        // Markers mark samples drawn one by one, so a window close enough for
+        // that; and the longest line, which crosses the pane, for its dashes.
+        walk.app.view.figure.set_x_view(0.0, 60.0).unwrap();
+        walk.app.view.figure.set_bool("markers", true).unwrap();
+        let marked = walk.frame(vec![]);
+        walk.app.view.figure.set_line_text(0, "markers", "off").unwrap();
+        let unmarked = walk.frame(vec![]);
+        walk.check(
+            !drawn(&marked, 0).markers.is_empty()
+                && drawn(&unmarked, 0).markers.is_empty()
+                && !drawn(&unmarked, 1).markers.is_empty(),
+            "a line's own markers say more than the figure's",
+        );
+        let figure = &mut walk.app.view.figure;
+        figure.set_line_text(0, "markers", "").unwrap();
+        figure.set_bool("markers", false).unwrap();
+        figure.reset_view().unwrap();
+        let longest =
+            (0..figure.line_count()).max_by_key(|&line| figure.line_length(line)).unwrap_or(0);
+        let solid = drawn(&walk.frame(vec![]), longest).runs.len();
+        walk.app.view.figure.set_line_number(longest, "width", 3.0).unwrap();
+        walk.app.set_line_dash(longest, 1);
+        let dashed = drawn(&walk.frame(vec![]), longest);
+        walk.check(dashed.width == 3.0 && dashed.runs.len() > solid + 20, "a line wide and dashed");
+        walk.app.set_line_dash(longest, 3);
+        let third = drawn(&walk.frame(vec![]), longest).runs.len();
+        walk.check(
+            walk.app.view.figure.line_has_dashes(longest)
+                && solid + 5 < third
+                && third < dashed.runs.len(),
+            "...or dashed in its last third",
+        );
+        walk.app.set_line_dash(longest, 0);
+        walk.app.view.figure.set_line_number(longest, "width", 0.0).unwrap();
+        let rows = walk.frame(vec![]).legend.len();
+        let figure = &mut walk.app.view.figure;
+        figure.set_line_bool(4, "legend", false).unwrap();
+        figure.set_line_text(5, "legendGroup", "pair").unwrap();
+        figure.set_line_text(6, "legendGroup", "pair").unwrap();
+        let grouped = walk.frame(vec![]).legend.len();
+        walk.check(grouped + 2 == rows, "a line out of the legend, and two in one row");
+        let figure = &mut walk.app.view.figure;
+        figure.set_line_bool(4, "legend", true).unwrap();
+        figure.set_line_text(5, "legendGroup", "").unwrap();
+        figure.set_line_text(6, "legendGroup", "").unwrap();
+        figure.set_style("legendRows", 0.0).unwrap();
+        figure.set_style("legendHeight", 0.1).unwrap();
+        let cut = walk.frame(vec![]).legend.len();
+        walk.check(cut < rows, "a legend cut to a tenth of the pane");
+        let figure = &mut walk.app.view.figure;
+        figure.set_style("legendWidth", 0.75).unwrap();
+        figure.set_style("legendReach", 1.0).unwrap();
+        figure.set_style("legendUnits", 1.0).unwrap();
+        let wide = walk.frame(vec![]).legend.len();
+        walk.check(wide > 0, "...wider, reaching, and keeping its units");
+        let figure = &mut walk.app.view.figure;
+        figure.set_style("legendRows", 12.0).unwrap();
+        figure.set_style("legendHeight", 0.0).unwrap();
+        figure.set_style("legendWidth", 0.5).unwrap();
+        figure.set_style("legendReach", 0.0).unwrap();
+        figure.set_style("legendUnits", 0.0).unwrap();
 
         // A colour nobody chose is the ground's and follows it; one chosen
         // stays where it was put until the ground is given it back.
@@ -1012,6 +1378,32 @@ mod self_test {
                 && after.view == whole.view,
             "Shift and a right drag select what the band holds, and zoom nothing",
         );
+        walk.app.in_view = walk.app.count_points_in_view();
+        let counted = walk.app.in_view.split(' ').next().and_then(|n| n.parse::<usize>().ok());
+        walk.check(counted.unwrap_or(0) > 1000, "the points a box holds, counted");
+        let selected = |walk: &Walk| walk.app.view.figure.selection(0).map_or(0, |s| s.len());
+        walk.app.view.figure.clear_selection().unwrap();
+        walk.app.view.figure.set_text("bandButton", "left").unwrap();
+        walk.drag(from, to, PointerButton::Primary, Modifiers::SHIFT);
+        walk.check(selected(&walk) > 1000, "Shift and a left drag select, when asked");
+        let figure = &mut walk.app.view.figure;
+        figure.set_text("bandButton", "right").unwrap();
+        figure.clear_selection().unwrap();
+        figure.set_bool("pointClicks", false).unwrap();
+        walk.click(from, PointerButton::Primary, Modifiers::NONE);
+        walk.check(selected(&walk) == 0, "a click left to the host selects nothing");
+        walk.app.view.figure.set_bool("pointClicks", true).unwrap();
+        walk.app.view.figure.set_text("doubleClick", "empty").unwrap();
+        let closer = walk.wheel(from, 2.0, Modifiers::NONE);
+        let on_point = closer.lines[0]
+            .markers
+            .first()
+            .map_or(from, |&[x, y]| walk.app.plot_rect.min + Vec2::new(x as f32, y as f32));
+        walk.click(on_point, PointerButton::Primary, Modifiers::NONE);
+        walk.click(on_point, PointerButton::Primary, Modifiers::NONE);
+        walk.check(!unzoomed(&walk), "a double click on a point is the host's");
+        walk.app.view.figure.set_text("doubleClick", "fit").unwrap();
+        walk.app.view.figure.clear_selection().unwrap();
         walk.app.view.figure.set_bool("flipped", true).unwrap();
         let flipped = walk.frame(vec![]).lines.len();
         walk.check(flipped == 2, "scatters flipped");
