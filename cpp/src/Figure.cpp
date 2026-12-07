@@ -1910,7 +1910,8 @@ Scene Figure::compose(const SceneRequest& request)
         };
         // Whether bars take any of this line, and which. Done now, because the
         // stroke the values and the triangles are made of depends on it.
-        const bool marks = settings_.markers && !line.summarised && !result.decimated;
+        const bool marks = lineSettings(index).markers.value_or(settings_.markers) &&
+                           !line.summarised && !result.decimated;
         LineBars bars;
         const bool barred = settings_.drawing != LineDrawing::Stroke && want.bars &&
                             barsOf(index, line, view, !request.picture, bars);
@@ -3446,7 +3447,8 @@ std::string Figure::state(bool withLines) const
             .set("axisLabel", Value::of(line.axisLabel))
             .set("scale", Value::of(line.scale))
             .set("shift", Value::of(line.shift))
-            .set("pickable", Value::of(line.pickable));
+            .set("pickable", Value::of(line.pickable))
+            .set("markers", line.markers.has_value() ? Value::of(*line.markers) : Value());
         lines.items.push_back(std::move(one));
     }
     Value view = Value::object();
@@ -3614,6 +3616,11 @@ bool Figure::restore(const std::string& text)
             line.scale = one.numberOr("scale", line.scale);
             line.shift = one.numberOr("shift", line.shift);
             line.pickable = one.boolOr("pickable", line.pickable);
+            if (const json::Value* marks = one.find("markers"); marks != nullptr) {
+                line.markers = marks->kind == json::Value::Kind::Bool
+                                   ? std::optional<bool>(marks->boolean)
+                                   : std::nullopt;
+            }
             setLineSettings(static_cast<int>(i), line);
         }
     }

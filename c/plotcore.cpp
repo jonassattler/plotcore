@@ -1235,6 +1235,19 @@ plotcore_status plotcore_set_line_text(plotcore_figure* figure, int32_t line, co
     if (value == nullptr) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
     }
+    const std::string_view key = name != nullptr ? name : "";
+    if (key == "markers") {
+        const std::string_view text = value;
+        if (text != "" && text != "on" && text != "off") {
+            return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such markers: ") + value);
+        }
+        return guarded([&] {
+            LineSettings settings = figure->figure.lineSettings(line);
+            settings.markers = text.empty() ? std::nullopt : std::optional<bool>(text == "on");
+            figure->figure.setLineSettings(line, settings);
+            return PLOTCORE_OK;
+        });
+    }
     const auto* field = find(kLineTexts, name);
     if (field == nullptr) {
         return noSetting(name);
@@ -1302,6 +1315,15 @@ plotcore_status plotcore_get_line_text(const plotcore_figure* figure, int32_t li
                                        int64_t* length)
 {
     PLOTCORE_NEED_LINE(figure, line)
+    if (name != nullptr && std::string_view(name) == "markers") {
+        const std::optional<bool> markers = figure->figure.lineSettings(line).markers;
+        return guarded([&] {
+            return copyText(!markers.has_value() ? ""
+                            : *markers           ? "on"
+                                                 : "off",
+                            buffer, capacity, length);
+        });
+    }
     const auto* field = find(kLineTexts, name);
     if (field == nullptr) {
         return noSetting(name);

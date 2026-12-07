@@ -4590,3 +4590,34 @@ TEST_CASE("a line that is not pickable is drawn last and found by nothing", "[fi
     REQUIRE(again.restore(figure.state()));
     REQUIRE_FALSE(again.lineSettings(1).pickable);
 }
+
+TEST_CASE("a line's own markers say more than the figure's", "[figure]")
+{
+    Figure figure = figureOf({ramp(40, 0.0, 1.0), ramp(2, 10.0, 0.0)});
+    const auto marked = [&] {
+        const Scene scene = figure.scene();
+        return std::pair{!drawnOf(scene, 0).markers.empty(), !drawnOf(scene, 1).markers.empty()};
+    };
+    REQUIRE(marked() == std::pair{false, false});
+    LineSettings bound;
+    bound.markers = true;
+    figure.setLineSettings(1, bound);
+    REQUIRE(marked() == std::pair{false, true});
+
+    FigureSettings settings = figure.settings();
+    settings.markers = true;
+    figure.setSettings(settings);
+    bound.markers = false;
+    figure.setLineSettings(1, bound);
+    REQUIRE(marked() == std::pair{true, false});
+    bound.markers.reset();
+    figure.setLineSettings(1, bound);
+    REQUIRE(marked() == std::pair{true, true});
+
+    bound.markers = false;
+    figure.setLineSettings(1, bound);
+    Figure again = figureOf({ramp(40, 0.0, 1.0), ramp(2, 10.0, 0.0)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.lineSettings(1).markers == std::optional<bool>(false));
+    REQUIRE_FALSE(again.lineSettings(0).markers.has_value());
+}

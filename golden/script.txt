@@ -375,3 +375,16 @@ hover 400 250
 scene
 leave
 line_bool 1 pickable 1
+
+# --- markers a line of its own ------------------------------------------------
+clear
+line ramp 60 0 1 marked
+line ramp 2 30 0 bound
+set_bool markers 1
+line_text 1 markers off
+scene
+set_bool markers 0
+line_text 0 markers on
+line_text 1 markers
+scene
+line_text 0 markers

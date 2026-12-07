@@ -147,7 +147,6 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
 
     handles = []
     slot = 0
-    markers = settings["markers"]
     names = {entry.line: entry.name for entry in scene.legend}
     points = 72.0 / ax.figure.dpi
     area = scene.area
@@ -189,7 +188,9 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
         drawn, = target.plot(
             xs, ys, color=line.colour[:3], alpha=line.colour[3], linewidth=line.width,
             solid_capstyle="butt",
-            marker="o" if markers and len(line.markers) else None,
+            # Marked where the scene marked it: the figure's setting, or the
+            # line's own.
+            marker="o" if len(line.markers) else None,
             markersize=1.5 * line.marker_radius,
         )
         if len(line.bar_values):

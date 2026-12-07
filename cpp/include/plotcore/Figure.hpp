@@ -396,6 +396,10 @@ struct LineSettings
     /// axis's positions, decades on a logarithmic one.
     double scale = 1.0;
     double shift = 0.0;
+    /// Whether its samples are marked: the figure's `markers` when unset. A
+    /// line of two samples drawn as a bound has no samples worth a marker on a
+    /// plot whose values have.
+    std::optional<bool> markers;
     /// Whether the pointer finds it: off, it is drawn and nothing else -- not
     /// read, picked, selected or moved -- and drawn over the lines that are,
     /// as a preview over what it previews.

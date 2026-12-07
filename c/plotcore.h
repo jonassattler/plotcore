@@ -508,7 +508,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * One line:
  *   bool    visible ownAxis axisFixed pickable
  *   number  scale shift
- *   text    axisLabel
+ *   text    axisLabel markers ("" the figure's, "on" "off")
  *   colour  colour (cleared with plotcore_clear_line_colour)
  *
  * The frame's measurements, every one a number: tickPixels tickMinorPixels
