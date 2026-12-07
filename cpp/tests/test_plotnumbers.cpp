@@ -147,6 +147,13 @@ TEST_CASE("parseDouble answers as from_chars does, out of range included", "[num
         expected.read = parsed.ec == std::errc{}                      ? Read::Number
                         : parsed.ec == std::errc::result_out_of_range ? Read::OutOfRange
                                                                       : Read::Nothing;
+        // Out of range leaves the value as it was, as the standard says.
+        // Microsoft's library writes the infinity or the nought there instead,
+        // which parseDouble never passes on; so the answer to hold the fallback
+        // to is the standard's, not the library's.
+        if (expected.read == Read::OutOfRange) {
+            expected.value = -7.0;
+        }
         same(byStrtod(view), expected);
     }
 }
