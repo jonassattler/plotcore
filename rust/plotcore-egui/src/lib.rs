@@ -81,6 +81,7 @@ pub struct PlotView {
     changed: bool,
     pictures: Pictures,
     selection: u64,
+    label: Option<String>,
 }
 
 /// What a wheel notch is in egui's units, as Qt counts it: 120 eighths of a
@@ -134,7 +135,26 @@ impl PlotView {
             changed: false,
             pictures: Pictures::default(),
             selection: 0,
+            label: None,
         }
+    }
+
+    /// The name the plot is found by -- by a screen reader, and by a test
+    /// that finds widgets by AccessKit role and name. It is an image to
+    /// AccessKit, the role a chart has, named this; with none it is a widget
+    /// of no name, as any egui widget that gives none.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn set_label(&mut self, label: Option<String>) {
+        self.label = label;
+    }
+
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
     }
 
     /// Whether a click or a band changed what is selected of a scatter since
@@ -287,6 +307,10 @@ impl PlotView {
                 &mut self.pictures,
             );
             self.last = Some(scene);
+        }
+        if let Some(label) = &self.label {
+            let enabled = ui.is_enabled();
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, enabled, label));
         }
         response
     }
@@ -758,6 +782,37 @@ mod tests {
         frame(&ctx, &mut view, vec![Event::PointerMoved(moved)]);
         frame(&ctx, &mut view, vec![press(false, moved)]);
         assert!(view.figure.view()[0] < zoomed[0], "a drag to the right shows what is to the left");
+    }
+
+    #[test]
+    fn a_plot_given_a_name_is_an_image_of_that_name_to_accesskit() {
+        let named = |view: &mut PlotView| -> Vec<(egui::Role, String)> {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut output = ctx.run_ui(input(vec![]), |ui| {
+                view.show(ui);
+            });
+            output.textures_delta.clear();
+            output
+                .platform_output
+                .accesskit_update
+                .map(|update| {
+                    update
+                        .nodes
+                        .iter()
+                        .filter_map(|(_, node)| {
+                            node.label().map(|label| (node.role(), label.to_owned()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut view = view_of(&[vec![0.0, 1.0, 4.0]]);
+        assert!(view.label().is_none());
+        assert!(!named(&mut view).iter().any(|(_, label)| label == "pressure"));
+        let mut view = view.with_label("pressure");
+        assert_eq!(view.label(), Some("pressure"));
+        assert!(named(&mut view).contains(&(egui::Role::Image, "pressure".to_owned())));
     }
 
     #[test]
