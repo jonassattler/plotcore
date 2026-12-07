@@ -284,6 +284,12 @@ unsafe extern "C" {
         out: *mut plotcore_rgba,
         capacity: i32,
     ) -> i32;
+    pub fn plotcore_ramp_colour(
+        name: *const c_char,
+        position: f64,
+        reversed: i32,
+        out: *mut plotcore_rgba,
+    ) -> plotcore_status;
 
     // --- a figure
     pub fn plotcore_figure_new() -> *mut plotcore_figure;

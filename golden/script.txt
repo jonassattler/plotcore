@@ -643,3 +643,38 @@ point_labels 1
 clear_selection
 set_text pointDrawing adaptive
 scene
+
+# --- lines on the colour axis ---------------------------------------------------------
+# Runs of a study each coloured by the parameter it was run at, through the
+# colour axis, with its bar; one with no value, in the faint ink and then in a
+# colour of its own; and a scatter's point with no value, which takes it too.
+clear
+set_text colourMap viridis
+set_bool colourReversed 0
+set_number colourLow 0
+set_number colourHigh 0
+line ramp 40 0 1 low
+line ramp 40 1 1 middle
+line ramp 40 2 1 high
+line ramp 40 3 1 unvalued
+line_bool 0 colourByValue 1
+line_number 0 colourValue 2
+line_bool 1 colourByValue 1
+line_number 1 colourValue 5
+line_bool 2 colourByValue 1
+line_number 2 colourValue 8
+line_bool 3 colourByValue 1
+line_number 3 colourValue nan
+set_text colourLabel run
+scene
+set_colour colourMissing 0.8 0.2 0.2 1
+set_bool colourLog 1
+scene
+state
+set_colour colourMissing 0 0 0 -1
+set_bool colourLog 0
+points cloud 50 23 valued
+point_values 4 holes 50 10
+set_text pointDrawing markers
+scene
+set_text pointDrawing adaptive

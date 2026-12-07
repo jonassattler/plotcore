@@ -305,6 +305,19 @@ pub fn palette(name: &str, on_dark: bool) -> Option<Vec<Rgba>> {
     }
 }
 
+/// The colour the map `name` gives `position`, from 0 to 1 along it and turned
+/// round when `reversed`: what the colour axis colours by, for a widget of the
+/// host's to colour as the plot does.
+pub fn ramp_colour(name: &str, position: f64, reversed: bool) -> Result<Rgba> {
+    let name = c_string(name)?;
+    let mut out = sys::plotcore_rgba::default();
+    // SAFETY: plain arguments and one out-parameter.
+    check(unsafe {
+        sys::plotcore_ramp_colour(name.as_ptr(), position, reversed as i32, &mut out)
+    })?;
+    Ok(out.into())
+}
+
 // --- the scene ---------------------------------------------------------------------
 
 /// What everything that is not a line is drawn in.
@@ -1491,6 +1504,8 @@ impl Figure {
         check(unsafe { sys::plotcore_set_text(self.raw(), name.as_ptr(), value.as_ptr()) })
     }
 
+    /// A colour by name. `colourMissing` takes an alpha below 0 for none, the
+    /// faint ink, and answers so in `get_colour`.
     pub fn set_colour(&mut self, name: &str, value: Rgba) -> Result<()> {
         let name = c_string(name)?;
         // SAFETY: plain arguments.
@@ -2212,6 +2227,31 @@ mod tests {
         assert_eq!(image.rgba.len(), image.width * image.height * 4);
         let request = SceneRequest { forms: FORM_ALL & !FORM_IMAGE, ..SceneRequest::default() };
         assert_eq!(figure.scene_for(&request).unwrap().lines[0].markers.len(), n);
+    }
+
+    #[test]
+    fn lines_on_the_colour_axis_take_their_value_s_colour() {
+        let mut figure = figure_of(&[ramp(40, 0.0, 1.0), ramp(40, 1.0, 1.0), ramp(40, 2.0, 1.0)]);
+        for (line, value) in [(0, 1.0), (1, 4.0), (2, f64::NAN)] {
+            figure.set_line_bool(line, "colourByValue", true).unwrap();
+            figure.set_line_number(line, "colourValue", value).unwrap();
+        }
+        let scene = figure.scene().unwrap();
+        let axis = scene.colour_axis.as_ref().unwrap();
+        assert_eq!((axis.low, axis.high), (1.0, 4.0));
+        let first = ramp_colour("viridis", 0.0, false).unwrap();
+        let last = ramp_colour("viridis", 1.0, false).unwrap();
+        assert_eq!(ramp_colour("viridis", 0.0, true).unwrap(), last);
+        let close =
+            |a: Rgba, b: Rgba| (a.red - b.red).abs() < 1e-9 && (a.blue - b.blue).abs() < 1e-9;
+        assert!(close(scene.lines[0].colour, first));
+        assert!(close(scene.lines[1].colour, last));
+        assert!(figure.get_colour("colourMissing").unwrap().alpha < 0.0);
+        figure.set_colour("colourMissing", Rgba::new(1.0, 0.0, 0.0, 1.0)).unwrap();
+        let again = figure.scene().unwrap();
+        assert!(close(again.lines[2].colour, Rgba::new(1.0, 0.0, 0.0, 1.0)));
+        assert!(figure.line_number(2, "colourValue").unwrap().is_nan());
+        assert!(ramp_colour("rainbow", 0.5, false).is_err());
     }
 
     #[test]

@@ -80,6 +80,7 @@ __all__ = [
     "abi_version",
     "palette",
     "palette_names",
+    "ramp_colour",
     "ramp_names",
     "version",
 ]
@@ -106,6 +107,18 @@ def ramp_names() -> List[str]:
     """The continuous maps, in the same sense."""
     lib = _native.lib
     return [lib.plotcore_ramp_name(i).decode() for i in range(lib.plotcore_ramp_count())]
+
+
+def ramp_colour(name: str, position: float, reversed: bool = False) -> tuple:
+    """The colour the map `name` gives `position`, from 0 to 1 along it, as an
+    RGBA tuple: what the colour axis colours by, for a widget of the host's to
+    colour as the plot does."""
+    colour = _native.Rgba()
+    status = _native.lib.plotcore_ramp_colour(name.encode(), float(position), int(reversed),
+                                               colour)
+    if status != 0:
+        raise Error(status, _native.lib.plotcore_last_error().decode())
+    return (colour.red, colour.green, colour.blue, colour.alpha)
 
 
 def palette(name: str, on_dark: bool = True) -> Optional[List[tuple]]:

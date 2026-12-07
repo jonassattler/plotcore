@@ -50,6 +50,12 @@ namespace plotcore {
 [[nodiscard]] Rgba mix(const Rgba& from, const Rgba& to, double amount);
 /// `Theme.rampColor`: `position` from 0 to 1 along the stops.
 [[nodiscard]] Rgba rampColor(const std::vector<Rgba>& stops, double position);
+/// The colour the map `name` gives `position`, from 0 to 1 along it and turned
+/// round when `reversed`, or nothing for a name that is not a map: what the
+/// colour axis colours by, for a host's own widgets -- a table's cells, a
+/// range bar -- to colour as the plot does.
+[[nodiscard]] std::optional<Rgba> rampColour(std::string_view name, double position,
+                                             bool reversed = false);
 /// `Theme.categoricalColor`: stop `position`, round the cycle.
 [[nodiscard]] Rgba categoricalColor(const std::vector<Rgba>& stops, double position);
 /// `Theme.paperColor`: the accent and the info colour of the dark scope, as a

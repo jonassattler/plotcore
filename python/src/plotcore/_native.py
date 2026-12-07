@@ -180,6 +180,7 @@ _DECLARATIONS = {
     "plotcore_ramp_count": (c_int32, []),
     "plotcore_ramp_name": (c_char_p, [c_int32]),
     "plotcore_palette": (c_int32, [c_char_p, c_int32, POINTER(Rgba), c_int32]),
+    "plotcore_ramp_colour": (_status, [c_char_p, c_double, c_int32, POINTER(Rgba)]),
     "plotcore_figure_new": (_figure, []),
     "plotcore_figure_free": (None, [_figure]),
     "plotcore_add_line": (_status, [_figure, _doubles, c_int64, c_char_p, POINTER(c_int32)]),

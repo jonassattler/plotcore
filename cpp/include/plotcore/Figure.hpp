@@ -447,8 +447,13 @@ struct FigureSettings
     double colourHigh = 0.0;
     std::string colourLabel;
     /// Whether the colour axis is drawn, as a bar right of the pane, while a
-    /// drawn scatter is coloured by its values.
+    /// drawn scatter or line is coloured by its values.
     bool colourBar = true;
+    /// What a point or a line coloured by a value is drawn in where the value
+    /// is NaN, or one the colour axis cannot place (at or below zero on a
+    /// logarithmic one): none is the faint ink, and a colour with no alpha
+    /// leaves it undrawn.
+    std::optional<Rgba> colourMissing;
 };
 
 /// What a reader chooses about one line.
@@ -501,6 +506,12 @@ struct LineSettings
     MarkerShape marker = MarkerShape::Circle;
     bool markerFilled = true;
     double markerSize = 0.0;
+    /// On the colour axis, as a scatter's points are: coloured by `colourValue`
+    /// through the map, counted in its window, and named on its bar -- a run of
+    /// a study coloured by the parameter it was run at. Over `colour`. A NaN
+    /// value is FigureSettings::colourMissing.
+    bool colourByValue = false;
+    double colourValue = std::numeric_limits<double>::quiet_NaN();
 };
 
 /// Which button a press came from.
@@ -1227,6 +1238,11 @@ private:
     /// What the colour axis runs between, on which scale, and whether any drawn
     /// scatter is coloured through it.
     [[nodiscard]] bool colourWindow(double& low, double& high) const;
+    /// What `value` is drawn in on the colour axis, or colourMissing.
+    [[nodiscard]] Rgba valueColour(double value) const;
+    /// What line `line`, drawn `position`th, is drawn in: its value's colour
+    /// when it is on the colour axis, else its own or its series'.
+    [[nodiscard]] Rgba lineColour(int line, int position) const;
     /// What the band between two pane points holds, by scatter: each a set
     /// of its elements as bits.
     [[nodiscard]] std::vector<std::pair<int, std::vector<std::uint64_t>>> bandPoints(Point from,

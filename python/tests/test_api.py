@@ -385,6 +385,32 @@ def test_values_colour_the_points_through_a_bar_and_colours_of_their_own_beat_th
     assert np.allclose(scene.lines[0].marker_colours[:, :3], [1.0, 0.0, 0.0])
 
 
+def test_lines_on_the_colour_axis_take_their_values_colour_and_a_missing_one_its_own():
+    figure = Figure()
+    for k in range(3):
+        figure.add_line(np.arange(40.0) + k, f"run {k}")
+    for k, value in enumerate((1.0, 4.0, math.nan)):
+        figure.line(k).settings["colourByValue"] = True
+        figure.line(k).settings["colourValue"] = value
+    figure.set_size(600, 400)
+    scene = figure.scene()
+    assert scene.colour_axis is not None
+    assert (scene.colour_axis.low, scene.colour_axis.high) == (1.0, 4.0)
+    first, last = plotcore.ramp_colour("viridis", 0.0), plotcore.ramp_colour("viridis", 1.0)
+    assert np.allclose(scene.lines[0].colour[:3], first[:3])
+    assert np.allclose(scene.lines[1].colour[:3], last[:3])
+    assert plotcore.ramp_colour("viridis", 0.0, reversed=True) == last
+    assert figure.settings["colourMissing"] is None
+    figure.settings["colourMissing"] = (1.0, 0.0, 0.0)
+    assert figure.settings["colourMissing"] == (1.0, 0.0, 0.0, 1.0)
+    assert np.allclose(figure.scene().lines[2].colour[:3], (1.0, 0.0, 0.0))
+    figure.settings["colourMissing"] = None
+    assert figure.settings["colourMissing"] is None
+    assert math.isnan(figure.line(2).settings["colourValue"])
+    with pytest.raises(plotcore.Error):
+        plotcore.ramp_colour("rainbow", 0.5)
+
+
 def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     x, y = cloud(400)
     figure = scatter_of(x, y)

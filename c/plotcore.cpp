@@ -254,6 +254,7 @@ const Field<bool LineSettings::*> kLineBools[] = {
     {"legend", &LineSettings::legend},
     {"emphasised", &LineSettings::emphasised},
     {"markerFilled", &LineSettings::markerFilled},
+    {"colourByValue", &LineSettings::colourByValue},
 };
 
 const Field<double LineSettings::*> kLineNumbers[] = {
@@ -261,6 +262,7 @@ const Field<double LineSettings::*> kLineNumbers[] = {
     {"shift", &LineSettings::shift},
     {"width", &LineSettings::width},
     {"markerSize", &LineSettings::markerSize},
+    {"colourValue", &LineSettings::colourValue},
 };
 
 const Field<std::string LineSettings::*> kLineTexts[] = {
@@ -441,6 +443,23 @@ int32_t plotcore_palette(const char* name, int32_t on_dark, plotcore_rgba* out, 
         out[i] = rgbaOf((*stops)[static_cast<std::size_t>(i)]);
     }
     return static_cast<int32_t>(stops->size());
+}
+
+plotcore_status plotcore_ramp_colour(const char* name, double position, int32_t reversed,
+                                     plotcore_rgba* out)
+{
+    if (name == nullptr || std::isnan(position)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a map's colour is asked by its name and a position");
+    }
+    const std::optional<Rgba> colour = rampColour(name, position, reversed != 0);
+    if (!colour.has_value()) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no map named ") + name);
+    }
+    if (out != nullptr) {
+        *out = rgbaOf(*colour);
+    }
+    lastError.clear();
+    return PLOTCORE_OK;
 }
 
 // --- a figure ---------------------------------------------------------------------------
@@ -1158,6 +1177,13 @@ plotcore_status plotcore_set_colour(plotcore_figure* figure, const char* name, p
     PLOTCORE_NEED(figure)
     return guarded([&] {
         FigureSettings settings = figure->figure.settings();
+        if (name != nullptr && std::string_view(name) == "colourMissing") {
+            // A negative alpha is none: the faint ink.
+            settings.colourMissing =
+                value.alpha < 0.0 ? std::nullopt : std::optional<Rgba>(colourOf(value));
+            figure->figure.setSettings(settings);
+            return PLOTCORE_OK;
+        }
         const auto* field = find(kColours, name);
         if (field == nullptr) {
             return noSetting(name);
@@ -1297,6 +1323,13 @@ plotcore_status plotcore_get_colour(const plotcore_figure* figure, const char* n
                                     plotcore_rgba* value)
 {
     PLOTCORE_NEED(figure)
+    if (name != nullptr && std::string_view(name) == "colourMissing") {
+        if (value != nullptr) {
+            const std::optional<Rgba>& missing = figure->figure.settings().colourMissing;
+            *value = missing.has_value() ? rgbaOf(*missing) : plotcore_rgba{0.0, 0.0, 0.0, -1.0};
+        }
+        return PLOTCORE_OK;
+    }
     const auto* field = find(kColours, name);
     if (field == nullptr) {
         return noSetting(name);
@@ -1329,7 +1362,11 @@ plotcore_status plotcore_set_line_number(plotcore_figure* figure, int32_t line, 
                                          double value)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (!std::isfinite(value)) {
+    // A line's value on the colour axis is missing as NaN, which colourMissing
+    // draws; every other number is a number.
+    const bool missing =
+        name != nullptr && std::string_view(name) == "colourValue" && std::isnan(value);
+    if (!std::isfinite(value) && !missing) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a setting is a finite number");
     }
     const auto* field = find(kLineNumbers, name);

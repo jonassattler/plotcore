@@ -138,6 +138,38 @@ static void contract(void)
         CHECK(plotcore_set_line_text(figure, 0, "marker", "circle") == PLOTCORE_OK);
         CHECK(plotcore_set_line_bool(figure, 0, "markerFilled", 1) == PLOTCORE_OK);
     }
+    /* On the colour axis: a value, NaN for none, and what none is drawn in. */
+    {
+        double value = 0.0;
+        CHECK(plotcore_get_line_number(figure, 0, "colourValue", &value) == PLOTCORE_OK &&
+              isnan(value));
+        CHECK(plotcore_set_line_number(figure, 0, "colourValue", INFINITY) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_line_number(figure, 0, "colourValue", 4.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_bool(figure, 0, "colourByValue", 1) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_number(figure, 0, "colourValue", NAN) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_bool(figure, 0, "colourByValue", 0) == PLOTCORE_OK);
+        plotcore_rgba missing = {1.0, 1.0, 1.0, 1.0};
+        CHECK(plotcore_get_colour(figure, "colourMissing", &missing) == PLOTCORE_OK &&
+              missing.alpha < 0.0);
+        const plotcore_rgba red = {1.0, 0.0, 0.0, 1.0};
+        CHECK(plotcore_set_colour(figure, "colourMissing", red) == PLOTCORE_OK);
+        CHECK(plotcore_get_colour(figure, "colourMissing", &missing) == PLOTCORE_OK &&
+              missing.red == 1.0 && missing.alpha == 1.0);
+        const plotcore_rgba none = {0.0, 0.0, 0.0, -1.0};
+        CHECK(plotcore_set_colour(figure, "colourMissing", none) == PLOTCORE_OK);
+        CHECK(plotcore_get_colour(figure, "colourMissing", &missing) == PLOTCORE_OK &&
+              missing.alpha < 0.0);
+        plotcore_rgba first = {0};
+        plotcore_rgba last = {0};
+        plotcore_rgba turned = {0};
+        CHECK(plotcore_ramp_colour("viridis", 0.0, 0, &first) == PLOTCORE_OK);
+        CHECK(plotcore_ramp_colour("viridis", 1.0, 0, &last) == PLOTCORE_OK);
+        CHECK(plotcore_ramp_colour("viridis", 0.0, 1, &turned) == PLOTCORE_OK &&
+              turned.red == last.red && turned.blue == last.blue && first.red != last.red);
+        CHECK(plotcore_ramp_colour("rainbow", 0.5, 0, &first) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_ramp_colour("viridis", NAN, 0, &first) == PLOTCORE_ERROR_ARGUMENT);
+    }
     CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);

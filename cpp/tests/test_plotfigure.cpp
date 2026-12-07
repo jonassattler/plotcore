@@ -3986,6 +3986,109 @@ TEST_CASE("a picture draws a scatter again at its own size", "[points][figure]")
     CHECK(again.area.width == pane.area.width);
 }
 
+TEST_CASE("a line on the colour axis is drawn in its value's colour, and the bar is drawn for it",
+          "[colour][figure]")
+{
+    Figure figure =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 1.0, 1.0), ramp(50, 2.0, 1.0), ramp(50, 3.0, 1.0)});
+    const Scene plain = figure.scene();
+    CHECK_FALSE(plain.colourAxis.has_value());
+    const double values[] = {2.0, 8.0, std::nan("")};
+    for (int line = 0; line < 3; ++line) {
+        LineSettings own = figure.lineSettings(line);
+        own.colourByValue = true;
+        own.colourValue = values[line];
+        figure.setLineSettings(line, own);
+    }
+    FigureSettings settings = figure.settings();
+    settings.colourLabel = "parameter";
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    // The bar is drawn for lines alone, over their values, and the one with
+    // none takes no part in the window.
+    REQUIRE(scene.colourAxis.has_value());
+    CHECK(scene.colourAxis->window.low == 2.0);
+    CHECK(scene.colourAxis->window.high == 8.0);
+    CHECK(scene.colourAxis->label == "parameter");
+    const std::vector<Rgba> stops = *ramp("viridis");
+    const Chrome chrome = chromeFor(true, false);
+    const auto same = [](const Rgba& a, const Rgba& b) {
+        return a.red == Approx(b.red) && a.green == Approx(b.green) && a.blue == Approx(b.blue);
+    };
+    CHECK(same(drawnOf(scene, 0).colour, stops.front()));
+    CHECK(same(drawnOf(scene, 1).colour, stops.back()));
+    CHECK(same(drawnOf(scene, 2).colour, chrome.faint));
+    // A line not on it keeps its series' colour, as it was drawn before.
+    CHECK(same(drawnOf(scene, 3).colour, drawnOf(plain, 3).colour));
+    // The legend says what each line was drawn in.
+    REQUIRE(scene.legend.size() == 4);
+    CHECK(same(scene.legend[1].colour, stops.back()));
+
+    // A colour for what has no value; and a value moved moves the window.
+    settings.colourMissing = Rgba::of(1.0, 0.0, 0.0, 1.0);
+    figure.setSettings(settings);
+    LineSettings moved = figure.lineSettings(1);
+    moved.colourValue = 5.0;
+    figure.setLineSettings(1, moved);
+    const Scene again = figure.scene();
+    CHECK(same(drawnOf(again, 2).colour, Rgba::of(1.0, 0.0, 0.0, 1.0)));
+    CHECK(again.colourAxis->window.high == 5.0);
+
+    // Both written in a view and read back.
+    const std::string state = figure.state();
+    CHECK(state.find("\"colourMissing\":\"#ff0000\"") != std::string::npos);
+    CHECK(state.find("\"colourByValue\":true") != std::string::npos);
+    Figure back =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 1.0, 1.0), ramp(50, 2.0, 1.0), ramp(50, 3.0, 1.0)});
+    REQUIRE(back.restore(state));
+    CHECK(back.settings().colourMissing.has_value());
+    CHECK(back.lineSettings(1).colourByValue);
+    CHECK(back.lineSettings(1).colourValue == 5.0);
+    CHECK(std::isnan(back.lineSettings(2).colourValue));
+}
+
+TEST_CASE("a point with no value is drawn in colourMissing, and one with no alpha is not seen",
+          "[colour][points][figure]")
+{
+    const Cloud c = cloud(200, 43);
+    Figure figure = scatterOf(c);
+    std::vector<double> values = ramp(200, 1.0, 1.0);
+    values[7] = std::nan("");
+    figure.plot().setPointValues(0, values.data(), 200);
+    FigureSettings settings = figure.settings();
+    settings.colourMissing = Rgba::of(0.0, 0.0, 0.0, 0.0);
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    bool seen = false;
+    for (std::size_t i = 0; i < dots.markers.size(); ++i) {
+        if (dots.markerElements[i] == 7) {
+            seen = true;
+            CHECK(dots.markerColours[i].alpha == 0.0);
+        }
+        else {
+            CHECK(dots.markerColours[i].alpha > 0.0);
+        }
+    }
+    CHECK(seen);
+}
+
+TEST_CASE("rampColour gives a host the colour axis's colours", "[colour]")
+{
+    const std::vector<Rgba> stops = *ramp("inferno");
+    const auto same = [](const Rgba& a, const Rgba& b) {
+        return a.red == Approx(b.red) && a.green == Approx(b.green) && a.blue == Approx(b.blue);
+    };
+    CHECK(same(*rampColour("inferno", 0.0), stops.front()));
+    CHECK(same(*rampColour("inferno", 1.0), stops.back()));
+    CHECK(same(*rampColour("inferno", 0.3), rampColor(stops, 0.3)));
+    CHECK(same(*rampColour("inferno", 0.0, true), stops.back()));
+    CHECK(same(*rampColour("inferno", 2.0), stops.back()));
+    CHECK_FALSE(rampColour("rainbow", 0.5).has_value());
+    CHECK_FALSE(rampColour("inferno", std::nan("")).has_value());
+}
+
 TEST_CASE("the colour axis is written in a view and read back, and the selection is not",
           "[points][figure]")
 {

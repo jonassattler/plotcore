@@ -145,10 +145,12 @@ class _Named:
         elif isinstance(value, str):
             _check(_lib.plotcore_set_text(handle, key, _encode(value)) if line is None
                    else _lib.plotcore_set_line_text(handle, line, key, _encode(value)))
-        elif _is_colour(value):
+        elif _is_colour(value) or (value is None and line is None):
             if line is not None:
                 raise KeyError("a line's colour is Line.colour")
-            _check(_lib.plotcore_set_colour(handle, key, _rgba(value)))
+            # None is a colour cleared: colourMissing's faint ink.
+            colour = _native.Rgba(0.0, 0.0, 0.0, -1.0) if value is None else _rgba(value)
+            _check(_lib.plotcore_set_colour(handle, key, colour))
         else:
             raise TypeError(f"{name}: a setting is a bool, a number, a string or a colour")
 
@@ -174,6 +176,8 @@ class _Named:
         if line is None:
             colour = _native.Rgba()
             if _lib.plotcore_get_colour(handle, key, ctypes.byref(colour)) == 0:
+                if colour.alpha < 0.0:
+                    return None
                 return (colour.red, colour.green, colour.blue, colour.alpha)
         raise KeyError(name)
 

@@ -403,6 +403,12 @@ PLOTCORE_API const char* plotcore_ramp_name(int32_t index);
  * or -1 for a name that is neither. */
 PLOTCORE_API int32_t plotcore_palette(const char* name, int32_t on_dark, plotcore_rgba* out,
                                       int32_t capacity);
+/* The colour the map `name` gives `position`, from 0 to 1 along it (clamped)
+ * and turned round when `reversed`: what the colour axis colours by, for a
+ * host's own widgets to colour as the plot does. ARGUMENT for a name that is
+ * not a map or a NaN position. */
+PLOTCORE_API plotcore_status plotcore_ramp_colour(const char* name, double position,
+                                                  int32_t reversed, plotcore_rgba* out);
 
 /* --- a figure ------------------------------------------------------------------ */
 
@@ -574,12 +580,17 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           pointDrawing ("markers" "image" "adaptive")
  *           colourMap (a ramp) colourLabel
  *   colour  colours.single colours.rangeFrom colours.rangeTo
+ *           colourMissing (what a NaN value is drawn in; an alpha below 0,
+ *           as it is until set, for the faint ink, and an alpha of 0 for
+ *           nothing)
  *
  * One line:
  *   bool    visible ownAxis axisFixed pickable legend emphasised
- *   bool    markerFilled
+ *   bool    markerFilled colourByValue
  *   number  scale shift width (0: the style's lineWidth)
  *           markerSize (0: the style's markerSize)
+ *           colourValue (its value on the colour axis, while colourByValue;
+ *           NaN, as it is until set, for none)
  *   text    axisLabel legendGroup markers ("" the figure's, "on" "off")
  *           dash ("solid" "dashed" "dotted")
  *           marker ("circle" "square" "diamond" "cross" "plus")
@@ -605,10 +616,11 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * A change of either scale or of the flip puts the view back, as the viewer's
  * does: a pan in decades and a pan in units have no reading that is both.
  *
- * The colour axis is what a scatter's values are coloured through: the ramp
- * `colourMap`, over `colourLow` to `colourHigh` -- or, while those have no
- * span, over every drawn scatter's values -- drawn as a bar right of the pane
- * while `colourBar` is on and a drawn scatter is coloured by its values.
+ * The colour axis is what a scatter's values are coloured through, and a
+ * line's while it is `colourByValue`: the ramp `colourMap`, over `colourLow`
+ * to `colourHigh` -- or, while those have no span, over every drawn scatter's
+ * and line's values -- drawn as a bar right of the pane while `colourBar` is
+ * on and anything drawn is coloured by a value.
  * `pointGestures` lets a click select the point under it, Shift and a click
  * add or remove it, and Shift and a right drag select what the band holds
  * (with Control, add it). `pointDrawing` is how a scatter reaches the host:
