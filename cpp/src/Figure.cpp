@@ -15,6 +15,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 // The frame is PlotFrame.qml's, the gestures PlotSurface.qml's; where this
 // file lays something out it names the property of the QML it follows. The
