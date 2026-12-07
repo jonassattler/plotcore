@@ -377,8 +377,9 @@ TEST_CASE("a full ladder keeps the runs the policy is still asking for", "[level
     };
     const auto refresh = [&](const plotcore::LevelView& view) {
         const auto isHeld = [&](const plotcore::PlotWindow& window) {
-            return std::any_of(held.begin(), held.end(),
-                               [&](const plotcore::HeldLevel& level) { return level.window == window; });
+            return std::any_of(held.begin(), held.end(), [&](const plotcore::HeldLevel& level) {
+                return level.window == window;
+            });
         };
         if (const std::optional<plotcore::PlotWindow> own =
                 plotcore::windowFor(view.low, view.high, view.length, view.detailBuckets);
@@ -387,7 +388,8 @@ TEST_CASE("a full ladder keeps the runs the policy is still asking for", "[level
         }
         std::vector<plotcore::PlotWindow> folded;
         for (int turn = 0; turn < 64; ++turn) {
-            const std::optional<plotcore::PlotWindow> want = plotcore::wantedLevel(held, view, focus);
+            const std::optional<plotcore::PlotWindow> want =
+                plotcore::wantedLevel(held, view, focus);
             if (!want.has_value()) {
                 break;
             }
@@ -1118,6 +1120,40 @@ double logFraction(double x, double low, double high)
 }
 
 } // namespace
+
+TEST_CASE("a logarithmic pane folds a line held at a coarse base without reading past it",
+          "[levels][pyramid][log]")
+{
+    // A line held at a base of sixty-four -- what a small machine's budget
+    // gives the ten-million line -- has one pair a bucket at the bottom, not
+    // one value an element. The fold read the first element of each column
+    // from the bottom by its element index, sixty-four times past the end of
+    // the level, for an entry that only a column after one drawn as its
+    // elements uses; and at a base above one no column is drawn as its
+    // elements. On macOS's smaller runners that read left the process.
+    constexpr long long kLength = 1000000;
+    std::vector<double> line(kLength);
+    for (long long i = 0; i < kLength; ++i) {
+        line[static_cast<std::size_t>(i)] = std::sin(static_cast<double>(i) / 7.0);
+    }
+    const plotcore::LinePyramid pyramid = plotcore::pyramidOf(line.data(), kLength, 64);
+    REQUIRE(pyramid.baseBucket() == 64);
+    const std::optional<plotcore::LogColumns> columns =
+        plotcore::logColumnsFor(1.0, static_cast<double>(kLength), 1000);
+    REQUIRE(columns.has_value());
+    std::vector<double> edges;
+    plotcore::edgesAlong(*columns, 0.0, 1.0, edges);
+    plotcore::ColumnFold fold;
+    plotcore::foldColumns(pyramid, edges, fold);
+    REQUIRE(fold.values.size() == fold.positions.size());
+    REQUIRE_FALSE(fold.values.empty());
+    for (std::size_t i = 0; i < fold.values.size(); ++i) {
+        const auto at = static_cast<long long>(fold.positions[i]);
+        REQUIRE(at >= 0);
+        REQUIRE(at < kLength);
+        REQUIRE(fold.values[i] == line[static_cast<std::size_t>(at)]);
+    }
+}
 
 TEST_CASE("a logarithmic pane is folded one envelope per column, from the first element",
           "[levels][pyramid][log]")

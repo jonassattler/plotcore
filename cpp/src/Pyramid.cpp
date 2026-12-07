@@ -690,12 +690,20 @@ void foldColumns(const LinePyramid& pyramid, std::span<const double> edges, Colu
             out.positions.push_back(static_cast<double>(first));
             continue;
         }
-        const double entry = bottom.values[static_cast<std::size_t>(first)];
-        if (opened && found.firstAt() != first && std::isfinite(entry) &&
+        // The column's own first element, read only where it is wanted: after
+        // a column drawn as its elements, which only a base of one draws, so
+        // the bottom level is the elements themselves. At a coarser base the
+        // bottom is a pair a bucket, and an element's index runs that many
+        // times past its end -- which a small machine's budget reached, and
+        // macOS's runner did not survive.
+        if (opened && found.firstAt() != first &&
             out.positions.back() == static_cast<double>(first - 1) &&
             std::isfinite(out.values.back())) {
-            out.values.push_back(entry);
-            out.positions.push_back(static_cast<double>(first));
+            const double entry = bottom.values[static_cast<std::size_t>(first)];
+            if (std::isfinite(entry)) {
+                out.values.push_back(entry);
+                out.positions.push_back(static_cast<double>(first));
+            }
         }
         out.values.push_back(found.first());
         out.positions.push_back(static_cast<double>(found.firstAt()));
