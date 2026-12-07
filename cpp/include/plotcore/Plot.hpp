@@ -107,8 +107,16 @@ public:
     /// none.
     void setTime(const double* values, long long count);
     /// A line's own time base, which beats the shared one; empty for none. A
-    /// scatter's x is its own, and it refuses one.
+    /// scatter's x is its own, and it refuses one. It takes the place of the
+    /// line's own index axis, as that takes the place of its time.
     void setLineTime(int line, const double* values, long long count);
+    /// A line's own index axis, `start + i * step`, which beats the shared
+    /// time base and the shared index axis and costs nothing: the runs of a
+    /// study, evenly spaced each with a step or a start of its own, which a
+    /// time base would hold at eight bytes a sample. A line's own time, or
+    /// setLineTime with none, puts it back on the shared axes. A scatter
+    /// refuses it; so does a step of nought or anything not finite.
+    void setLineIndexAxis(int line, double start, double step);
     [[nodiscard]] bool hasTime(int line) const;
 
     // --- how it is drawn -----------------------------------------------------
@@ -186,6 +194,10 @@ private:
     [[nodiscard]] long long lineBudget() const;
     void fitAll();
     [[nodiscard]] const std::vector<double>* timeOf(const Line& line) const;
+    /// The index axis a line without a time is drawn on: its own, or the
+    /// shared one.
+    [[nodiscard]] double startOf(const Line& line) const;
+    [[nodiscard]] double stepOf(const Line& line) const;
     /// The x of element `i` of `line`: its time, or the index axis's; NaN past
     /// the end of a time base.
     [[nodiscard]] double xOfElement(const Line& line, long long i) const;

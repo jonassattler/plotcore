@@ -479,3 +479,16 @@ set_number fitYLow nan
 set_number fitYHigh nan
 set_number fitXHigh nan
 scene
+
+# --- an index axis per line ---------------------------------------------------
+clear
+line ramp 100 0 1 run a
+line ramp 50 0 1 run b
+line_index 0 0 0.5
+line_index 1 10 2
+scene
+set_bool xLog 1
+scene
+set_bool xLog 0
+line_time 1 ramp 50 1000 1
+scene

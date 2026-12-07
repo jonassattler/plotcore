@@ -477,6 +477,7 @@ fn run(script: &str) -> Vec<String> {
             "time" if w[1] == "none" => figure.set_time(None),
             "time" => figure.set_time(Some(&generate(&w[1..]).0)),
             "line_time" => figure.set_line_time(index(w[1]), Some(&generate(&w[2..]).0)),
+            "line_index" => figure.set_line_index_axis(index(w[1]), number(w[2]), number(w[3])),
             "line_dashed" => {
                 let count: usize = w[2].parse().unwrap();
                 let (first, last): (usize, usize) = (w[3].parse().unwrap(), w[4].parse().unwrap());

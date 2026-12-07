@@ -416,6 +416,12 @@ unsafe extern "C" {
         values: *const c_double,
         count: i64,
     ) -> plotcore_status;
+    pub fn plotcore_set_line_index_axis(
+        figure: *mut plotcore_figure,
+        line: i32,
+        start: c_double,
+        step: c_double,
+    ) -> plotcore_status;
     pub fn plotcore_set_line_dashed(
         figure: *mut plotcore_figure,
         line: i32,

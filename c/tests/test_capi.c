@@ -137,6 +137,13 @@ static void contract(void)
     CHECK(plotcore_line_has_dashes(figure, 0) == 1);
     CHECK(plotcore_set_line_dashed(figure, 0, NULL, 0) == PLOTCORE_OK);
     CHECK(plotcore_line_has_dashes(figure, 0) == 0);
+    /* An index axis of its own, refused without a step. */
+    CHECK(plotcore_set_line_index_axis(figure, 0, 0.0, 0.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_index_axis(figure, 0, NAN, 1.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_index_axis(figure, 9, 0.0, 1.0) == PLOTCORE_ERROR_RANGE);
+    CHECK(plotcore_set_line_index_axis(figure, 0, 3.0, 0.5) == PLOTCORE_OK);
+    CHECK(plotcore_line_has_time(figure, 0) == 0);
+    CHECK(plotcore_set_line_time(figure, 0, NULL, 0) == PLOTCORE_OK);
 
     /* A line that does not exist is a range, a setting that does not exist an
      * argument, and a call out of order a state. */
@@ -1046,6 +1053,10 @@ static int runScript(const char* path, Out* out)
         }
         else if (strcmp(command, "clear") == 0) {
             status = plotcore_clear(figure);
+        }
+        else if (strcmp(command, "line_index") == 0) {
+            status = plotcore_set_line_index_axis(figure, atoi(words[1]), atof(words[2]),
+                                                  atof(words[3]));
         }
         else if (strcmp(command, "line_dashed") == 0) {
             /* line_dashed I COUNT FROM TO: elements FROM up to TO of COUNT. */

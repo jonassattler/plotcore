@@ -5011,3 +5011,77 @@ TEST_CASE("a fit of y gives a figure with no line on the common axis an axis of 
     REQUIRE(scene.y.high >= 20.0);
     REQUIRE(scene.y.high < 25.0);
 }
+
+TEST_CASE("a line on an index axis of its own is drawn there, whatever the shared axes say",
+          "[figure][index]")
+{
+    // Two runs of a study, each evenly spaced with its own start and step,
+    // and of different lengths.
+    Figure figure = figureOf({ramp(100, 0.0, 1.0), ramp(50, 0.0, 1.0)});
+    Plot& plot = figure.plot();
+    plot.setLineIndexAxis(0, 0.0, 0.5);  // 0 to 49.5
+    plot.setLineIndexAxis(1, 10.0, 2.0); // 10 to 108
+    REQUIRE(plot.xExtent(0).high == 49.5);
+    REQUIRE(plot.xExtent(1).low == 10.0);
+    REQUIRE(plot.xExtent(1).high == 108.0);
+    REQUIRE(plot.drawAxis(1).start == 10.0);
+    REQUIRE(plot.drawAxis(1).step == 2.0);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.x.low == Approx(0.0));
+    REQUIRE(scene.x.high == Approx(108.0));
+
+    // The sample under x = 50 on the second run is its twentieth.
+    const std::optional<Point> at = figure.pixelAt(50.0, 20.0, 1);
+    REQUIRE(at.has_value());
+    figure.hover(at->x(), at->y());
+    const Reading reading = figure.scene().reading;
+    REQUIRE(reading.line == 1);
+    REQUIRE(reading.element == 20);
+    REQUIRE(reading.x == 50.0);
+
+    // A shared time base is the other lines', not these.
+    std::vector<double> time(100);
+    for (std::size_t i = 0; i < time.size(); ++i) {
+        time[i] = 1000.0 + static_cast<double>(i);
+    }
+    plot.setTime(time.data(), 100);
+    REQUIRE_FALSE(plot.hasTime(1));
+    REQUIRE(plot.xExtent(1).high == 108.0);
+    // ...until the line is put back on the shared axes.
+    plot.setLineTime(1, nullptr, 0);
+    REQUIRE(plot.hasTime(1));
+    REQUIRE(plot.xExtent(1).low == 1000.0);
+    plot.setTime(nullptr, 0);
+    REQUIRE(plot.xExtent(1).high == 49.0);
+
+    // On a logarithmic x, its own step says where the first positive is.
+    plot.setLineIndexAxis(1, -1.0, 0.25);
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    figure.setSettings(settings);
+    REQUIRE(plot.xPositiveMinimum(1) == 0.25);
+    REQUIRE_FALSE(figure.scene().lines.empty());
+
+    REQUIRE_THROWS(plot.setLineIndexAxis(1, 0.0, 0.0));
+    REQUIRE_THROWS(plot.setLineIndexAxis(1, std::nan(""), 1.0));
+}
+
+TEST_CASE("a dense line on an index axis of its own is drawn in bars on its own grid",
+          "[figure][index]")
+{
+    std::vector<double> values(200000);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = std::sin(static_cast<double>(i) * 0.37) + static_cast<double>(i % 7);
+    }
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()));
+    figure.plot().setLineIndexAxis(0, 5.0, 0.001);
+    FigureSettings settings = figure.settings();
+    settings.drawing = LineDrawing::Bars;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.x.low == Approx(5.0));
+    REQUIRE(scene.x.high == Approx(5.0 + 199999 * 0.001));
+    REQUIRE_FALSE(scene.lines.front().bars.empty());
+}

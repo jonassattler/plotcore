@@ -474,6 +474,12 @@ PLOTCORE_API plotcore_status plotcore_set_time(plotcore_figure* figure, const do
 /* A line's own time base, which beats the shared one. */
 PLOTCORE_API plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line,
                                                     const double* values, int64_t count);
+/* A line's own index axis, x = start + i * step, which beats the shared time
+ * base and index axis and costs nothing; a line's own time, or none, puts it
+ * back on the shared axes. A scatter refuses it, as do a step of 0 and
+ * anything not finite. */
+PLOTCORE_API plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t line,
+                                                          double start, double step);
 /* Draw a line dashed where `flags` is nonzero, one flag an element and `count`
  * as many as the line has -- or count 0, to draw it whole again. A segment of
  * the stroke is dashed when both its ends are flagged, in the line's `dash`

@@ -275,6 +275,8 @@ def run(script: Path) -> List[str]:
             figure.clear()
         elif command == "time":
             figure.set_time(None if w[1] == "none" else generate(w[1:])[0])
+        elif command == "line_index":
+            figure.set_line_index_axis(int(w[1]), float(w[2]), float(w[3]))
         elif command == "line_dashed":
             count, first, last = int(w[2]), int(w[3]), int(w[4])
             flags = np.zeros(count, dtype=bool)

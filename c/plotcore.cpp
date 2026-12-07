@@ -894,6 +894,22 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     });
 }
 
+plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t line, double start,
+                                             double step)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "an index axis is a finite start and step");
+    }
+    if (isPoints(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's x is its own");
+    }
+    return guarded([&] {
+        figure->figure.plot().setLineIndexAxis(line, start, step);
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
                                          const uint8_t* flags, int64_t count)
 {

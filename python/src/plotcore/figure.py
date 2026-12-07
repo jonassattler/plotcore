@@ -506,6 +506,12 @@ class Figure:
         array = _array(times)
         _check(_lib.plotcore_set_line_time(self._handle, line, _pointer(array), array.size))
 
+    def set_line_index_axis(self, line: int, start: float, step: float) -> None:
+        """A line's own index axis, x = start + i * step, which beats the
+        shared time base and index axis and costs nothing. A line's own time,
+        or set_line_time(line, None), puts it back on the shared axes."""
+        _check(_lib.plotcore_set_line_index_axis(self._handle, line, float(start), float(step)))
+
     def set_line_dashed(self, line: int, flags) -> None:
         """Draw a line dashed where `flags` is true, one an element and as
         many as the line has -- or None, to draw it whole again. A segment

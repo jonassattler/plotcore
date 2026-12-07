@@ -1217,6 +1217,14 @@ impl Figure {
         check(unsafe { sys::plotcore_set_line_time(self.raw(), line, pointer, count) })
     }
 
+    /// A line's own index axis, x = start + i * step, which beats the shared
+    /// time base and index axis and costs nothing. A line's own time, or
+    /// `set_line_time(line, None)`, puts it back on the shared axes.
+    pub fn set_line_index_axis(&mut self, line: i32, start: f64, step: f64) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_line_index_axis(self.raw(), line, start, step) })
+    }
+
     /// Draw a line dashed where `flags` is true, one an element and as many
     /// as the line has -- or none, to draw it whole again. A segment is
     /// dashed when both its ends are flagged, in the line's `dash`.
@@ -1779,6 +1787,15 @@ mod tests {
         figure.set_text("wheelZoom", "control").unwrap();
         assert!(!figure.takes_wheel(Modifiers::NONE) && figure.takes_wheel(Modifiers::CONTROL));
         assert!(figure.set_text("wheelZoom", "sometimes").is_err());
+    }
+
+    #[test]
+    fn a_line_on_an_index_axis_of_its_own() {
+        let mut figure = figure_of(&[ramp(100, 0.0, 1.0), ramp(50, 0.0, 1.0)]);
+        figure.set_line_index_axis(1, 10.0, 2.0).unwrap();
+        figure.scene().unwrap();
+        assert!((figure.view()[1] - 108.0).abs() < 1e-9);
+        assert!(figure.set_line_index_axis(1, 0.0, 0.0).is_err());
     }
 
     #[test]

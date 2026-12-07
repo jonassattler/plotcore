@@ -221,6 +221,16 @@ def test_a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page():
         figure.settings["wheelZoom"] = "sometimes"
 
 
+def test_a_line_on_an_index_axis_of_its_own():
+    figure = figure_of(np.arange(100.0))
+    figure.add_line(np.arange(50.0), "b")
+    figure.set_line_index_axis(1, 10.0, 2.0)
+    figure.scene()
+    assert figure.view[1] == pytest.approx(108.0)
+    with pytest.raises(plotcore.Error):
+        figure.set_line_index_axis(1, 0.0, 0.0)
+
+
 def test_a_fit_takes_in_what_it_is_asked_and_nan_is_nothing():
     figure = figure_of(np.linspace(0.0, 1.0, 101))
     assert math.isnan(figure.settings["fitYHigh"])
