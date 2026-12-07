@@ -6,6 +6,7 @@
 named is set, what fails says so, and what is lent comes back."""
 
 import gc
+import math
 
 import numpy as np
 import pytest
@@ -218,6 +219,17 @@ def test_a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page():
     assert not figure.takes_wheel() and figure.takes_wheel(Modifiers.CONTROL)
     with pytest.raises(plotcore.Error):
         figure.settings["wheelZoom"] = "sometimes"
+
+
+def test_a_fit_takes_in_what_it_is_asked_and_nan_is_nothing():
+    figure = figure_of(np.linspace(0.0, 1.0, 101))
+    assert math.isnan(figure.settings["fitYHigh"])
+    figure.settings["fitYHigh"] = 5.0
+    figure.scene()
+    assert figure.view[3] >= 5.0
+    figure.settings["fitYHigh"] = float("nan")
+    figure.scene()
+    assert figure.view[3] < 1.2
 
 
 def test_a_line_s_width_and_dash_and_stretches_of_it_dashed():

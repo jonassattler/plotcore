@@ -378,6 +378,15 @@ struct FigureSettings
     bool paper = false;
     /// Every drawn line in an equal band of the pane.
     bool stacked = false;
+    /// Values a fit takes in beside what the lines hold -- the first view, a
+    /// double click and resetView alike: a parameter's bounds, which the axes
+    /// span whatever its values do, as egui_plot's include_x and include_y.
+    /// NaN for none, as each is until set; a value a logarithmic axis has no
+    /// place for is none on it.
+    double fitXLow = std::numeric_limits<double>::quiet_NaN();
+    double fitXHigh = std::numeric_limits<double>::quiet_NaN();
+    double fitYLow = std::numeric_limits<double>::quiet_NaN();
+    double fitYHigh = std::numeric_limits<double>::quiet_NaN();
     /// How a line is drawn.
     LineDrawing drawing = LineDrawing::Stroke;
 

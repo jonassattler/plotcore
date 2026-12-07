@@ -460,3 +460,22 @@ style legendHeight 0
 style legendWidth 0.5
 style legendUnits 0
 style legendReach 0
+
+# --- what a fit takes in beside the lines -----------------------------------
+clear
+line ramp 101 0 0.01 data
+set_number fitYLow -1
+set_number fitYHigh 2
+set_number fitXHigh 200
+scene
+wheel 300 200 480 none
+scene
+double 300 200 left
+scene
+set_bool yLog 1
+scene
+set_bool yLog 0
+set_number fitYLow nan
+set_number fitYHigh nan
+set_number fitXHigh nan
+scene

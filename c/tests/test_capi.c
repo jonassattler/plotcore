@@ -145,6 +145,17 @@ static void contract(void)
     CHECK(plotcore_set_text(figure, "grid", "tartan") == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_number(figure, "xLogBase", 1.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_append_line(figure, 0, &minimum, 1) == PLOTCORE_ERROR_STATE);
+    /* What a fit takes in is none as NaN, which no other number may be. */
+    {
+        double fit = 0.0;
+        CHECK(plotcore_get_number(figure, "fitYLow", &fit) == PLOTCORE_OK && isnan(fit));
+        CHECK(plotcore_set_number(figure, "fitYLow", -3.0) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "fitYLow", &fit) == PLOTCORE_OK && fit == -3.0);
+        CHECK(plotcore_set_number(figure, "fitYLow", NAN) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "fitYLow", &fit) == PLOTCORE_OK && isnan(fit));
+        CHECK(plotcore_set_number(figure, "fitYLow", INFINITY) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_number(figure, "gridStepX", NAN) == PLOTCORE_ERROR_ARGUMENT);
+    }
 
     /* Settings read back as they were written. */
     CHECK(plotcore_set_bool(figure, "xLog", 1) == PLOTCORE_OK);

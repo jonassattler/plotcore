@@ -635,6 +635,26 @@ void Figure::refresh()
             yPositive = extent.positiveMinimum;
         }
     }
+    // What the host asks a fit to take in, folded in as a line's extent is.
+    for (const double x : {settings_.fitXLow, settings_.fitXHigh}) {
+        if (std::isfinite(x) && (!settings_.xLog || x > 0.0)) {
+            xMin = std::min(xMin, x);
+            xMax = std::max(xMax, x);
+            if (x > 0.0 && (xPositive == 0.0 || x < xPositive)) {
+                xPositive = x;
+            }
+        }
+    }
+    for (const double y : {settings_.fitYLow, settings_.fitYHigh}) {
+        if (std::isfinite(y) && (!settings_.yLog || y > 0.0)) {
+            yMin = std::min(yMin, y);
+            yMax = std::max(yMax, y);
+            anyCommon = true;
+            if (y > 0.0 && (yPositive == 0.0 || y < yPositive)) {
+                yPositive = y;
+            }
+        }
+    }
     if (!(xMax >= xMin)) {
         xMin = 0.0;
         xMax = 1.0;
@@ -3642,6 +3662,10 @@ std::string Figure::state(bool withLines) const
         .set("colourLogBase", Value::of(settings_.colourLogBase))
         .set("colourLow", Value::of(settings_.colourLow))
         .set("colourHigh", Value::of(settings_.colourHigh))
+        .set("fitXLow", Value::of(settings_.fitXLow))
+        .set("fitXHigh", Value::of(settings_.fitXHigh))
+        .set("fitYLow", Value::of(settings_.fitYLow))
+        .set("fitYHigh", Value::of(settings_.fitYHigh))
         .set("colourLabel", Value::of(settings_.colourLabel))
         .set("colourBar", Value::of(settings_.colourBar))
         .set("title", Value::of(settings_.title))
@@ -3705,6 +3729,18 @@ bool Figure::restore(const std::string& text)
     next.colourLogBase = root.numberOr("colourLogBase", next.colourLogBase);
     next.colourLow = root.numberOr("colourLow", next.colourLow);
     next.colourHigh = root.numberOr("colourHigh", next.colourHigh);
+    // A null is none, which a saved view writes for it; a key not there is
+    // what it was.
+    for (const auto& [key, member] : {std::pair{"fitXLow", &FigureSettings::fitXLow},
+                                      std::pair{"fitXHigh", &FigureSettings::fitXHigh},
+                                      std::pair{"fitYLow", &FigureSettings::fitYLow},
+                                      std::pair{"fitYHigh", &FigureSettings::fitYHigh}}) {
+        if (const json::Value* found = root.find(key)) {
+            next.*member = found->kind == json::Value::Kind::Number
+                               ? found->number
+                               : std::numeric_limits<double>::quiet_NaN();
+        }
+    }
     next.colourLabel = root.textOr("colourLabel", next.colourLabel);
     next.colourBar = root.boolOr("colourBar", next.colourBar);
     next.title = root.textOr("title", next.title);

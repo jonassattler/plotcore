@@ -227,7 +227,9 @@ const Field<double FigureSettings::*> kNumbers[] = {
     {"gridStepX", &FigureSettings::gridStepX},         {"gridStepY", &FigureSettings::gridStepY},
     {"xLogBase", &FigureSettings::xLogBase},           {"yLogBase", &FigureSettings::yLogBase},
     {"colourLogBase", &FigureSettings::colourLogBase}, {"colourLow", &FigureSettings::colourLow},
-    {"colourHigh", &FigureSettings::colourHigh},
+    {"colourHigh", &FigureSettings::colourHigh},       {"fitXLow", &FigureSettings::fitXLow},
+    {"fitXHigh", &FigureSettings::fitXHigh},           {"fitYLow", &FigureSettings::fitYLow},
+    {"fitYHigh", &FigureSettings::fitYHigh},
 };
 
 const Field<std::string FigureSettings::*> kTexts[] = {
@@ -981,12 +983,14 @@ plotcore_status plotcore_set_bool(plotcore_figure* figure, const char* name, int
 plotcore_status plotcore_set_number(plotcore_figure* figure, const char* name, double value)
 {
     PLOTCORE_NEED(figure)
-    if (!std::isfinite(value)) {
+    const std::string_view key = name != nullptr ? name : "";
+    // What a fit takes in is none as NaN; every other number is a number.
+    const bool none = key.starts_with("fit") && std::isnan(value);
+    if (!std::isfinite(value) && !none) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a setting is a finite number");
     }
     return guarded([&] {
         FigureSettings settings = figure->figure.settings();
-        const std::string_view key = name != nullptr ? name : "";
         if (const auto* field = find(kNumbers, name)) {
             if ((key == "xLogBase" || key == "yLogBase" || key == "colourLogBase") &&
                 !usableBase(value)) {

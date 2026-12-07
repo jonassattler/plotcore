@@ -4945,3 +4945,69 @@ TEST_CASE("a legend may take more of the width, reach over the gutter, and keep 
                item.text.find(" [in units") == std::string::npos;
     }));
 }
+
+TEST_CASE("a fit takes in what the host asks beside the lines, on every way to it", "[figure][fit]")
+{
+    Figure figure = figureOf({ramp(101, 0.0, 0.01)}); // 0 to 1 over 0 to 100
+    const Scene data = figure.scene();
+    REQUIRE(data.x.low == Approx(0.0));
+    REQUIRE(data.x.high == Approx(100.0));
+    REQUIRE(data.y.high < 1.2);
+
+    FigureSettings settings = figure.settings();
+    settings.fitYLow = -1.0;
+    settings.fitYHigh = 2.0;
+    settings.fitXHigh = 200.0;
+    figure.setSettings(settings);
+    const Scene bounds = figure.scene();
+    REQUIRE(bounds.x.low == Approx(0.0));
+    REQUIRE(bounds.x.high >= 200.0);
+    REQUIRE(bounds.y.low <= -1.0);
+    REQUIRE(bounds.y.high >= 2.0);
+
+    // A zoom, and a double click back to the fit; and resetView alike.
+    figure.wheel(bounds.area.x + 100.0, bounds.area.y + 100.0, 480.0, Modifiers{});
+    REQUIRE(figure.scene().x.high < bounds.x.high);
+    figure.doubleClick(bounds.area.x + 100.0, bounds.area.y + 100.0, Button::Left);
+    REQUIRE(figure.scene().x.high == Approx(bounds.x.high));
+    REQUIRE(figure.scene().y.low == Approx(bounds.y.low));
+
+    // Saved as null where none, and read back so.
+    const std::string state = figure.state();
+    REQUIRE(state.find("\"fitXLow\":null") != std::string::npos);
+    Figure again = figureOf({ramp(101, 0.0, 0.01)});
+    REQUIRE(again.restore(state));
+    REQUIRE(std::isnan(again.settings().fitXLow));
+    REQUIRE(again.settings().fitXHigh == 200.0);
+    REQUIRE(again.scene().y.low == Approx(bounds.y.low));
+
+    // On a logarithmic y, a value it has no place for is none.
+    settings.yLog = true;
+    figure.setSettings(settings);
+    const Scene log = figure.scene();
+    REQUIRE(log.y.low > 0.0);
+    REQUIRE(log.y.high >= 2.0);
+
+    // None puts the data's fit back.
+    settings = FigureSettings{};
+    settings.legend = false;
+    figure.setSettings(settings);
+    REQUIRE(figure.scene().x.high == Approx(100.0));
+}
+
+TEST_CASE("a fit of y gives a figure with no line on the common axis an axis of its own",
+          "[figure][fit]")
+{
+    Figure figure = figureOf({ramp(10, 0.0, 1.0)});
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(0, own);
+    FigureSettings settings = figure.settings();
+    settings.fitYLow = 10.0;
+    settings.fitYHigh = 20.0;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.y.low <= 10.0);
+    REQUIRE(scene.y.high >= 20.0);
+    REQUIRE(scene.y.high < 25.0);
+}

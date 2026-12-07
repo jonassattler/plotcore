@@ -1782,6 +1782,19 @@ mod tests {
     }
 
     #[test]
+    fn a_fit_takes_in_what_it_is_asked_and_nan_is_nothing() {
+        let mut figure = figure_of(&[ramp(101, 0.0, 0.01)]);
+        assert!(figure.get_number("fitYHigh").unwrap().is_nan());
+        figure.set_number("fitYHigh", 5.0).unwrap();
+        figure.scene().unwrap();
+        assert!(figure.view()[3] >= 5.0);
+        figure.set_number("fitYHigh", f64::NAN).unwrap();
+        figure.scene().unwrap();
+        assert!(figure.view()[3] < 1.2);
+        assert!(figure.set_number("gridStepX", f64::NAN).is_err());
+    }
+
+    #[test]
     fn a_line_s_width_and_dash_and_stretches_of_it_dashed() {
         let mut figure = figure_of(&[ramp(100, 0.0, 1.0)]);
         figure.set_line_number(0, "width", 2.5).unwrap();

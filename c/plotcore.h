@@ -502,6 +502,8 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *   number  gridStepX gridStepY xLogBase yLogBase highlighted colours.from
  *           colours.to
  *           colourLogBase colourLow colourHigh
+ *           fitXLow fitXHigh fitYLow fitYHigh (what a fit takes in beside the
+ *           lines; NaN, as each is until set, for none)
  *   text    title xLabel yLabel grid ("none" "loose" "dense" "custom")
  *           legendCorner ("top-left" "top-right" "bottom-left" "bottom-right")
  *           drawing ("stroke" "bars" "adaptive")
