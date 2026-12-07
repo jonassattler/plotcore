@@ -2814,8 +2814,10 @@ Scene Figure::compose(const SceneRequest& request)
         double py = 0.0;
         long long element = -1;
         double value = std::numeric_limits<double>::quiet_NaN();
-        /// A bin's edges, which it is read as in place of its x.
+        /// A bin's edges, which it is read as in place of its x, and a band's
+        /// curves, in place of its y.
         std::optional<Span> xRange = std::nullopt;
+        std::optional<Span> yRange = std::nullopt;
     };
     std::optional<Taken> taken;
     if (!request.picture && settings_.cursor && pointer_.has_value() && !banding_ &&
@@ -2869,9 +2871,9 @@ Scene Figure::compose(const SceneRequest& request)
                     const double distance = pick->covers ? 0.0 : pick->distance * pick->distance;
                     if (distance < bestDistance) {
                         bestDistance = distance;
-                        taken =
-                            Taken{static_cast<int>(k), pick->x,     pick->y,     pick->px, pick->py,
-                                  pick->element,       pick->value, pick->xRange};
+                        taken = Taken{
+                            static_cast<int>(k), pick->x,     pick->y,      pick->px,    pick->py,
+                            pick->element,       pick->value, pick->xRange, pick->yRange};
                     }
                     continue;
                 }
@@ -2928,7 +2930,10 @@ Scene Figure::compose(const SceneRequest& request)
                             ? readingText(taken->xRange->low) + "\xE2\x80\x93" +
                                   readingText(taken->xRange->high)
                             : readingText(taken->x);
-        reading.yText = readingText(taken->y);
+        reading.yText = taken->yRange.has_value()
+                            ? readingText(taken->yRange->low) + "\xE2\x80\x93" +
+                                  readingText(taken->yRange->high)
+                            : readingText(taken->y);
         reading.element = taken->element;
         if (const LineSettings own = lineSettings(reading.line); own.colourByValue) {
             // A line on the colour axis reads as its value, wherever on it.
@@ -3056,15 +3061,17 @@ Scene Figure::compose(const SceneRequest& request)
                 }
                 scene.over.push_back(dot);
             }
-            else if (entry.kind == LineKind::Bins) {
+            else if (entry.kind == LineKind::Bins || entry.kind == LineKind::Band) {
                 // A bar: filled as the bars are, and edged in the line's
-                // colour as their outline is.
+                // colour as their outline is; a band's piece of area, filled
+                // as it is and edged by nothing, as it is not.
+                const bool bins = entry.kind == LineKind::Bins;
                 const double tall = std::round(row * 0.6);
                 Rgba filled = entry.colour;
-                filled.alpha *= s.binFill;
-                scene.over.push_back(
-                    boxed(PaneRect{left, middle - tall / 2.0, s.legendSwatch, tall}, filled,
-                          entry.colour, hairline, Mark::Layer::Frame, 0.0));
+                filled.alpha *= bins ? s.binFill : s.bandFill;
+                scene.over.push_back(boxed(
+                    PaneRect{left, middle - tall / 2.0, s.legendSwatch, tall}, filled,
+                    bins ? entry.colour : clear, bins ? hairline : 0.0, Mark::Layer::Frame, 0.0));
             }
             else {
                 // As heavy as the line where it is heavier than the accent,

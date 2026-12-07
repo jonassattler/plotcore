@@ -275,6 +275,10 @@ def run(script: Path) -> List[str]:
             counts, used = generate(w[3:])
             edges = start + step * np.arange(len(counts) + 1.0)
             figure.add_bins(edges, counts, _rest(line, 3 + used))
+        elif command == "band":
+            spread = float(w[1])
+            low, used = generate(w[2:])
+            figure.add_band(low, low + spread, _rest(line, 2 + used))
         elif command == "point_values":
             figure.set_point_values(int(w[1]), generate(w[2:])[0])
         elif command == "point_colours":

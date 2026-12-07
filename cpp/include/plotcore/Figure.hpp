@@ -145,6 +145,9 @@ struct FigureStyle
     /// colour's: enough to read as an area, little enough that a line drawn
     /// over them reads through.
     double binFill = 0.35;
+    /// ...and a band, which is read through rather than read: lighter, so the
+    /// lines drawn over it and a band inside another both show.
+    double bandFill = 0.25;
     /// Theme.radiusS: the corners of a veil.
     double radius = 2.0;
     /// How much of the pane a pointer covers, down and to the right of its
@@ -749,7 +752,7 @@ struct DrawnLine
     std::vector<Point> markerValues;
     /// A scatter drawn as an image of the pane, in place of markers.
     std::optional<PaneImage> image;
-    /// An area -- a histogram's bars -- filled in `fill`, under every line: a
+    /// An area -- a histogram's bars, a band -- filled in `fill`, under every line: a
     /// host paints every line's area first, and then every line. As
     /// triangles, three points each, for a host that fills them...
     Rgba fill = Rgba::of(0.0, 0.0, 0.0, 0.0);
@@ -1283,8 +1286,9 @@ private:
         /// only near it, as a scatter's dot does.
         bool covers = false;
         /// What it is read as, where that is a span rather than a value: a
-        /// bin's edges.
+        /// bin's edges, a band's two curves.
         std::optional<Span> xRange;
+        std::optional<Span> yRange;
     };
     [[nodiscard]] std::optional<ShapePick> pickShape(int position, const PlotView& pane, double px,
                                                      double py) const;

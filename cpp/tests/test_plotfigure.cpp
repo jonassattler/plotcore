@@ -6190,3 +6190,144 @@ TEST_CASE("a bin is read as its edges and its count, and a window of x fits y to
     const double counts[] = {1.0, 1.0};
     CHECK_THROWS_AS(figure.plot().addBins(edges, counts, 2), std::invalid_argument);
 }
+
+// --- bands --------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one band between `low` and `high`, with no legend.
+Figure bandOf(const std::vector<double>& low, const std::vector<double>& high)
+{
+    Figure figure;
+    figure.plot().addBand(low.data(), high.data(), static_cast<long long>(low.size()), "spread");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+/// The highest a ring of an area reaches on the pane, and the lowest.
+Span ringSpan(const DrawnLine& line)
+{
+    Span span{std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    for (const std::vector<Point>& ring : line.rings) {
+        for (const Point& at : ring) {
+            span.low = std::min(span.low, at.y());
+            span.high = std::max(span.high, at.y());
+        }
+    }
+    return span;
+}
+
+} // namespace
+
+TEST_CASE("a band is the area between its two curves, broken where either is NaN", "[band][figure]")
+{
+    std::vector<double> low(200);
+    std::vector<double> high(200);
+    for (std::size_t i = 0; i < low.size(); ++i) {
+        low[i] = std::sin(static_cast<double>(i) * 0.05);
+        high[i] = low[i] + 1.0;
+    }
+    high[100] = std::numeric_limits<double>::quiet_NaN();
+    Figure figure = bandOf(low, high);
+    CHECK(figure.plot().kind(0) == LineKind::Band);
+    CHECK(figure.plot().extent(0).minimum == Approx(-1.0).margin(1e-3));
+    CHECK(figure.plot().extent(0).maximum == Approx(2.0).margin(1e-3));
+    CHECK(figure.plot().xExtent(0).high == 199.0);
+    const Scene scene = figure.scene();
+    const DrawnLine& band = scene.lines.front();
+    CHECK(band.kind == LineKind::Band);
+    CHECK(band.fill.alpha == Approx(band.colour.alpha * FigureStyle{}.bandFill));
+    // Drawn as an area alone, in two pieces either side of the NaN.
+    CHECK(band.runs.empty());
+    CHECK(band.triangles.empty());
+    REQUIRE(band.rings.size() == 2);
+    CHECK_FALSE(band.area.empty());
+    double top = -std::numeric_limits<double>::infinity();
+    for (const std::vector<Point>& ring : band.ringValues) {
+        for (const Point& at : ring) {
+            top = std::max(top, at.y());
+        }
+    }
+    CHECK(top == Approx(2.0).margin(1e-3));
+    // A host that fills nothing is handed both curves, as lines.
+    SceneRequest request;
+    request.geometry.areas = false;
+    const Scene bare = figure.scene(request);
+    CHECK(bare.lines.front().rings.empty());
+    CHECK(bare.lines.front().runs.size() == 4);
+}
+
+TEST_CASE("a dense band is folded into the pane's columns, and a spike one sample wide stays",
+          "[band][figure]")
+{
+    const std::size_t n = 1000000;
+    std::vector<double> low(n);
+    std::vector<double> high(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        low[i] = std::sin(static_cast<double>(i) * 1e-4);
+        high[i] = low[i] + 0.5;
+    }
+    high[777777] = 10.0;
+    Figure figure = bandOf(low, high);
+    const Scene scene = figure.scene();
+    const DrawnLine& band = scene.lines.front();
+    REQUIRE(band.rings.size() == 1);
+    // A station a column along each curve, and a few past the ends.
+    CHECK(band.rings.front().size() <= 2 * static_cast<std::size_t>(scene.area.width) + 8);
+    const Point spike = figure.pixelAt(777777.0, 10.0).value();
+    CHECK(ringSpan(band).low == Approx(spike.y()).margin(0.5));
+}
+
+TEST_CASE("a band is read as its two curves at the pointer, and a window of x fits y to them",
+          "[band][figure]")
+{
+    std::vector<double> low(101);
+    std::vector<double> high(101);
+    for (std::size_t i = 0; i < low.size(); ++i) {
+        low[i] = static_cast<double>(i) / 10.0;
+        high[i] = low[i] + 2.0;
+    }
+    Figure figure = bandOf(low, high);
+    (void)figure.scene();
+    const Point inside = figure.pixelAt(40.0, 5.0).value();
+    figure.hover(inside.x(), inside.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.element == 40);
+    CHECK(read.reading.x == 40.0);
+    CHECK(read.reading.yText == "4\xE2\x80\x93"
+                                "6");
+    figure.leave();
+    figure.setXView(10.0, 20.0);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low <= 1.0);
+    CHECK(fitted.y.low > 0.0);
+    CHECK(fitted.y.high >= 4.0);
+    CHECK(fitted.y.high < 5.0);
+}
+
+TEST_CASE("a band runs along a line's x: its own time, and a time that doubles back",
+          "[band][figure]")
+{
+    std::vector<double> low{0.0, 1.0, 0.0, 1.0};
+    std::vector<double> high{2.0, 3.0, 2.0, 3.0};
+    Figure figure = bandOf(low, high);
+    const double time[] = {10.0, 20.0, 40.0, 80.0};
+    figure.plot().setLineTime(0, time, 4);
+    figure.resetView();
+    CHECK(figure.plot().xExtent(0).low == 10.0);
+    CHECK(figure.plot().xExtent(0).high == 80.0);
+    const Scene timed = figure.scene();
+    REQUIRE(timed.lines.front().ringValues.size() == 1);
+    CHECK(timed.lines.front().ringValues.front().front().x() == Approx(10.0));
+    const double back[] = {10.0, 30.0, 20.0, 40.0};
+    figure.plot().setLineTime(0, back, 4);
+    const Scene doubled = figure.scene();
+    REQUIRE(doubled.lines.front().ringValues.size() == 1);
+    CHECK(doubled.lines.front().ringValues.front().size() == 8);
+    CHECK_THROWS_AS(figure.plot().setLineReader(0, LineReader{}), std::logic_error);
+    CHECK(figure.plot().sampleAt(0, 1) == std::optional<Point>(Point(30.0, 2.0)));
+}

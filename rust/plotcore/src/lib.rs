@@ -333,7 +333,8 @@ pub struct Chrome {
 
 /// What a line is: elements along the figure's x, a scatter's points, a
 /// path's, drawn as a stroke in the order given -- which reaches a host as a
-/// line does, as runs -- or a histogram's bins, an area and its edge.
+/// line does, as runs -- a histogram's bins, an area and its edge, or a band
+/// between two curves along a line's x, an area alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineKind {
     #[default]
@@ -341,6 +342,7 @@ pub enum LineKind {
     Points,
     Path,
     Bins,
+    Band,
 }
 
 impl LineKind {
@@ -349,6 +351,7 @@ impl LineKind {
             sys::PLOTCORE_POINTS => LineKind::Points,
             sys::PLOTCORE_PATH => LineKind::Path,
             sys::PLOTCORE_BINS => LineKind::Bins,
+            sys::PLOTCORE_BAND => LineKind::Band,
             _ => LineKind::Line,
         }
     }
@@ -394,7 +397,8 @@ pub struct Picked {
 /// `marker_elements` says which point each marker is, and `marker_values`
 /// where, in the data's own units.
 ///
-/// A histogram (`kind` Bins) has an area, filled in `fill` under every line --
+/// A histogram (`kind` Bins) or a band (Band) has an area, filled in `fill`
+/// under every line --
 /// a host paints every line's area before any line -- as `area`, triangles
 /// three points each, and as `rings`, closed polygons that do not repeat their
 /// first point, the same in the data's units as `ring_values`; its runs are
@@ -1152,6 +1156,34 @@ impl Figure {
                 edges.as_ptr(),
                 counts.as_ptr(),
                 counts.len() as i64,
+                name.as_ptr(),
+                &mut line,
+            )
+        })?;
+        Ok(line)
+    }
+
+    /// Copy a band in: the area between `low` and `high`, as long as each other,
+    /// on the x a line has -- the index axis, the shared time base, or its own
+    /// (`set_line_time`, `set_line_index_axis`). NaN in either breaks it. Drawn
+    /// under every line, folded into the pane's columns, and read as the two
+    /// curves at the pointer. Its index, among the lines.
+    pub fn add_band(&mut self, low: &[f64], high: &[f64], name: &str) -> Result<i32> {
+        if low.len() != high.len() {
+            return Err(Error {
+                status: Status::Argument,
+                message: "a band's two curves must be as long".into(),
+            });
+        }
+        let name = c_string(name)?;
+        let mut line = -1;
+        // SAFETY: both slices are as long as the count, and copied in the call.
+        check(unsafe {
+            sys::plotcore_add_band(
+                self.raw(),
+                low.as_ptr(),
+                high.as_ptr(),
+                low.len() as i64,
                 name.as_ptr(),
                 &mut line,
             )
@@ -2381,6 +2413,29 @@ mod tests {
         assert!((bins.fill.alpha - bins.colour.alpha * 0.35).abs() < 1e-12);
         assert!(figure.add_bins(&[0.0, 1.0], &[1.0, 2.0], "short").is_err());
         assert!(figure.add_bins(&[0.0, 2.0, 1.0], &[1.0, 2.0], "backwards").is_err());
+    }
+
+    #[test]
+    fn a_band_is_an_area_between_two_curves_read_as_both() {
+        let mut figure = Figure::new();
+        let low: Vec<f64> = (0..=100).map(|i| i as f64 / 10.0).collect();
+        let high: Vec<f64> = low.iter().map(|v| v + 2.0).collect();
+        let line = figure.add_band(&low, &high, "spread").unwrap();
+        assert_eq!(figure.line_kind(line), LineKind::Band);
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.set_bool("legend", false).unwrap();
+        let scene = figure.scene().unwrap();
+        let band = &scene.lines[0];
+        assert_eq!(band.kind, LineKind::Band);
+        assert_eq!(band.rings.len(), 1);
+        assert!(!band.area.is_empty() && band.runs.is_empty());
+        assert!((band.fill.alpha - band.colour.alpha * 0.25).abs() < 1e-12);
+        let [x, y] = figure.pixel_at(40.0, 5.0, None).unwrap();
+        figure.hover(x, y).unwrap();
+        let reading = figure.scene().unwrap().reading.unwrap();
+        assert_eq!(reading.element, 40);
+        assert_eq!(reading.y_text, "4\u{2013}6");
+        assert!(figure.add_band(&[0.0, 1.0], &[1.0], "short").is_err());
     }
 
     #[test]

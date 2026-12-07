@@ -698,6 +698,31 @@ static void contract(void)
     }
     plotcore_figure_free(figure);
 
+    /* A band: an area alone, on a line's x. */
+    figure = plotcore_figure_new();
+    plotcore_set_size(figure, 800, 500, 1);
+    {
+        const double low[4] = {0.0, 1.0, NAN, 1.0};
+        const double high[4] = {2.0, 3.0, 2.0, 3.0};
+        const double time[4] = {10.0, 20.0, 30.0, 40.0};
+        int32_t band = -1;
+        CHECK(plotcore_add_band(figure, NULL, high, 4, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_band(figure, low, high, 4, "spread", &band) == PLOTCORE_OK && band == 0);
+        CHECK(plotcore_line_kind(figure, 0) == PLOTCORE_BAND);
+        CHECK(plotcore_set_line_time(figure, 0, time, 4) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_index_axis(figure, 0, 0.0, 1.0) == PLOTCORE_OK);
+        const uint8_t flags[4] = {1, 1, 1, 1};
+        CHECK(plotcore_set_line_dashed(figure, 0, flags, 4) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_style(figure, "bandFill", 0.5) == PLOTCORE_OK);
+        scene = plotcore_scene_new(figure);
+        CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
+        /* Two pieces either side of the NaN, and no edge: an area alone. */
+        CHECK(info.kind == PLOTCORE_BAND && info.ring_count == 1 && info.run_count == 0);
+        CHECK(fabs(info.fill.alpha - info.colour.alpha * 0.5) < 1e-12);
+        plotcore_scene_free(scene);
+    }
+    plotcore_figure_free(figure);
+
     /* ...and when the figure goes. */
     figure = plotcore_figure_new();
     double one = 1.0;
@@ -1249,6 +1274,21 @@ static int runScript(const char* path, Out* out)
                          : plotcore_add_bins(figure, edges, counts, n, rest(line, 3 + used), NULL);
             free(edges);
             free(counts);
+        }
+        else if (strcmp(command, "band") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            const double spread = atof(words[1]);
+            double* low = generate(words + 2, count - 2, &n, &used);
+            double* high = malloc((size_t)(n > 0 ? n : 1) * sizeof(double));
+            for (int64_t k = 0; low != NULL && k < n; ++k) {
+                high[k] = low[k] + spread;
+            }
+            status = low == NULL
+                         ? PLOTCORE_ERROR_ARGUMENT
+                         : plotcore_add_band(figure, low, high, n, rest(line, 2 + used), NULL);
+            free(high);
+            free(low);
         }
         else if (strcmp(command, "point_values") == 0) {
             int64_t n = 0;

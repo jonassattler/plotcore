@@ -498,6 +498,12 @@ fn run(script: &str) -> Vec<String> {
                 let edges: Vec<f64> = (0..=counts.len()).map(|k| start + step * k as f64).collect();
                 figure.add_bins(&edges, &counts, rest(line, 3 + used)).map(|_| ())
             }
+            "band" => {
+                let spread: f64 = w[1].parse().unwrap();
+                let (low, used) = generate(&w[2..]);
+                let high: Vec<f64> = low.iter().map(|v| v + spread).collect();
+                figure.add_band(&low, &high, rest(line, 2 + used)).map(|_| ())
+            }
             "point_values" => figure.set_point_values(index(w[1]), Some(&generate(&w[2..]).0)),
             "point_colours" => {
                 let target = index(w[1]);

@@ -180,14 +180,16 @@ enum
 
 /* What a line is: elements along the x the figure gives them, a scatter's
  * points, which each carry an x of their own, a path's, drawn as a stroke in
- * the order given, or a histogram's bins. A path reaches a host as a line
- * does, as runs; bins as an area and its edge as runs. */
+ * the order given, a histogram's bins, or a band between two curves along a
+ * line's x. A path reaches a host as a line does, as runs; bins as an area and
+ * its edge as runs; a band as an area alone. */
 typedef enum plotcore_kind
 {
     PLOTCORE_LINE = 0,
     PLOTCORE_POINTS = 1,
     PLOTCORE_PATH = 2,
-    PLOTCORE_BINS = 3
+    PLOTCORE_BINS = 3,
+    PLOTCORE_BAND = 4
 } plotcore_kind;
 
 typedef enum plotcore_appetite
@@ -532,6 +534,20 @@ PLOTCORE_API plotcore_status plotcore_add_bins(plotcore_figure* figure, const do
                                                const double* counts, int64_t count,
                                                const char* name, int32_t* line);
 
+/* --- bands ------------------------------------------------------------------------ */
+
+/* Copy a band in: the area between `low` and `high`, `count` samples each, on
+ * the x a line has -- the index axis, the shared time base, or its own
+ * (plotcore_set_line_time, plotcore_set_line_index_axis). NaN in either
+ * breaks it. Drawn under every line in the style's `bandFill` of its colour,
+ * folded into the pane's columns -- a column's least low and greatest high --
+ * and read as the two curves at the pointer. Stacked areas are bands of
+ * running sums. Named `name` (UTF-8, or null); its index is written to
+ * `line`. */
+PLOTCORE_API plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low,
+                                               const double* high, int64_t count, const char* name,
+                                               int32_t* line);
+
 /* What is under (px, py): the point of a scatter whose dot covers it, the
  * last drawn of any, or else the point or sample nearest it within `reach`
  * pixels; `points_only` asks of the scatters alone. 1 and `out` filled when
@@ -640,7 +656,8 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * The frame's measurements, every one a number: tickPixels tickMinorPixels
  *   titlePixels axisNamePixels legendPixels notePixels gapXS gapS gapM gapL
  *   s3 s9 labelMargin accentWidth ruleWidth tickLength exponentRaise
- *   lineWidth markerSize dashLength dashGap dotGap binFill radius pointerSize legendSwatch
+ *   lineWidth markerSize dashLength dashGap dotGap binFill bandFill radius pointerSize
+ *   legendSwatch
  *   dragDistance tickTarget denseFactor
  * and the legend's: legendRows (0: as many as fit), legendWidth (the share of
  *   the pane's width it may take, 0.5), legendReach (1: of the figure's,

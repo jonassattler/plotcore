@@ -405,6 +405,21 @@ class Figure:
                                       _encode(name), ctypes.byref(index)))
         return index.value
 
+    def add_band(self, low, high, name: str = "") -> int:
+        """Copy a band in: the area between `low` and `high`, as long as each
+        other, on the x a line has -- the index axis, the shared time base, or
+        its own (set_line_time, set_line_index_axis). NaN in either breaks it.
+        Drawn under every line, folded into the pane's columns, and read as
+        the two curves at the pointer. Its index, among the lines."""
+        lows = _array(low)
+        highs = _array(high)
+        if lows.size != highs.size:
+            raise ValueError("a band's two curves must be as long")
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_band(self._handle, _pointer(lows), _pointer(highs), lows.size,
+                                      _encode(name), ctypes.byref(index)))
+        return index.value
+
     def begin_points(self, count: int, name: str = "") -> int:
         """A scatter that arrives in pieces: append_points, then finish_line."""
         index = ctypes.c_int32()

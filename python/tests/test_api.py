@@ -456,6 +456,25 @@ def test_bins_are_an_area_under_every_line_and_read_as_their_edges():
         figure.add_bins([0.0, 2.0, 1.0], [1.0, 2.0])
 
 
+def test_a_band_is_an_area_between_two_curves_read_as_both():
+    figure = Figure()
+    low = np.arange(101.0) / 10.0
+    line = figure.add_band(low, low + 2.0, "spread")
+    assert figure.line(line).kind == plotcore.LineKind.BAND
+    figure.settings["legend"] = False
+    figure.set_size(800, 500)
+    band = figure.scene().lines[0]
+    assert band.kind == plotcore.LineKind.BAND
+    assert len(band.rings) == 1 and len(band.area) > 0 and not band.runs
+    assert math.isclose(band.fill[3], band.colour[3] * 0.25)
+    x, y = figure.pixel_at(40.0, 5.0)
+    figure.hover(x, y)
+    reading = figure.scene().reading
+    assert reading.element == 40 and reading.y_text == "4\u2013" "6"
+    with pytest.raises(ValueError):
+        figure.add_band([0.0, 1.0], [1.0])
+
+
 def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     x, y = cloud(400)
     figure = scatter_of(x, y)

@@ -101,6 +101,14 @@ public:
     /// their outline, and read as the bin and its count.
     int addBins(const double* edges, const double* counts, long long count, std::string name = {});
     [[nodiscard]] std::optional<BinCounts> drawBins(int line) const override;
+    /// A band: the area between `low` and `high`, `count` samples each,
+    /// copied in, on the x a line has -- the index axis, the shared time base,
+    /// or its own (setLineTime, setLineIndexAxis). NaN in either breaks it.
+    /// Drawn under the lines, folded into the pane's columns, and read as the
+    /// two curves at the pointer.
+    int addBand(const double* low, const double* high, long long count, std::string name = {});
+    [[nodiscard]] std::vector<BandStation> drawBand(int line,
+                                                    const ColumnGrid& grid) const override;
     [[nodiscard]] const std::vector<std::string>* pointLabels(int line) const override;
     [[nodiscard]] LineKind kind(int line) const override;
     void removeLine(int line);

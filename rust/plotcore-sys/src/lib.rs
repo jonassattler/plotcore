@@ -75,6 +75,7 @@ pub const PLOTCORE_LINE: plotcore_kind = 0;
 pub const PLOTCORE_POINTS: plotcore_kind = 1;
 pub const PLOTCORE_PATH: plotcore_kind = 2;
 pub const PLOTCORE_BINS: plotcore_kind = 3;
+pub const PLOTCORE_BAND: plotcore_kind = 4;
 
 pub type plotcore_appetite = c_int;
 pub const PLOTCORE_APPETITE_LOW: plotcore_appetite = 0;
@@ -378,6 +379,14 @@ unsafe extern "C" {
         figure: *mut plotcore_figure,
         edges: *const c_double,
         counts: *const c_double,
+        count: i64,
+        name: *const c_char,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_band(
+        figure: *mut plotcore_figure,
+        low: *const c_double,
+        high: *const c_double,
         count: i64,
         name: *const c_char,
         line: *mut i32,

@@ -745,3 +745,38 @@ reset
 style binFill 0.6
 scene
 style binFill 0.35
+
+# --- bands --------------------------------------------------------------------------
+# Two bands under a line, each on an index axis of its own: one broken where
+# its curve has holes, one dense enough to be folded into the pane's columns
+# with a burst in it kept; read inside a band and on the line, fitted to a
+# window of x, zoomed, logarithmic, flipped, and filled more strongly.
+clear
+band 2 holes 60 10 spread
+line_index 0 0 0.5
+band 0.5 burst 4000 1000 1100 burst
+line_index 1 0 0.0075
+line quadratic 60 0.01 over
+line_index 2 0 0.5
+scene
+hover 534 165
+scene
+hover 300 300
+scene
+leave
+x_view 10 20
+scene
+view 5 10 -10 50
+scene
+set_bool yLog 1
+reset
+scene
+set_bool yLog 0
+set_bool flipped 1
+reset
+scene
+set_bool flipped 0
+reset
+style bandFill 0.5
+scene
+style bandFill 0.25

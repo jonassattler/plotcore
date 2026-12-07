@@ -166,16 +166,25 @@ bool isPoints(const plotcore_figure* figure, int32_t line)
 }
 
 /// Whether it is a line in the first sense: elements along the figure's x,
-/// which is what a reader, a time base and dashed stretches are of.
+/// which is what a reader and dashed stretches are of.
 bool isLine(const plotcore_figure* figure, int32_t line)
 {
     return figure->figure.plot().kind(line) == LineKind::Line;
 }
 
+/// Whether its elements lie along the figure's x, a line's or a band's: what a
+/// time base and an index axis are of.
+bool isAlongX(const plotcore_figure* figure, int32_t line)
+{
+    const LineKind kind = figure->figure.plot().kind(line);
+    return kind == LineKind::Line || kind == LineKind::Band;
+}
+
 static_assert(static_cast<int>(LineKind::Line) == PLOTCORE_LINE &&
               static_cast<int>(LineKind::Points) == PLOTCORE_POINTS &&
               static_cast<int>(LineKind::Path) == PLOTCORE_PATH &&
-              static_cast<int>(LineKind::Bins) == PLOTCORE_BINS);
+              static_cast<int>(LineKind::Bins) == PLOTCORE_BINS &&
+              static_cast<int>(LineKind::Band) == PLOTCORE_BAND);
 
 bool isRamp(std::string_view name)
 {
@@ -315,6 +324,7 @@ const Field<double FigureStyle::*> kStyle[] = {
     {"dashGap", &FigureStyle::dashGap},
     {"dotGap", &FigureStyle::dotGap},
     {"binFill", &FigureStyle::binFill},
+    {"bandFill", &FigureStyle::bandFill},
     {"legendWidth", &FigureStyle::legendWidth},
     {"legendHeight", &FigureStyle::legendHeight},
     {"radius", &FigureStyle::radius},
@@ -584,7 +594,7 @@ plotcore_status plotcore_set_line_reader(plotcore_figure* figure, int32_t line,
         if (release != nullptr) {
             release(context);
         }
-        return fail(PLOTCORE_ERROR_STATE, "a scatter or a path is held whole and reads nothing");
+        return fail(PLOTCORE_ERROR_STATE, "only a line reads: every other kind is held whole");
     }
     return guarded([&] {
         if (reader == nullptr) {
@@ -766,6 +776,23 @@ plotcore_status plotcore_add_bins(plotcore_figure* figure, const double* edges,
     return guarded([&] {
         const int index =
             figure->figure.plot().addBins(edges, counts, count, name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low, const double* high,
+                                  int64_t count, const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || ((low == nullptr || high == nullptr) && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a band needs its low and its high curve");
+    }
+    return guarded([&] {
+        const int index =
+            figure->figure.plot().addBand(low, high, count, name != nullptr ? name : "");
         if (line != nullptr) {
             *line = index;
         }
@@ -993,8 +1020,8 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     if (count < 0 || (values == nullptr && count > 0)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no times");
     }
-    if (!isLine(figure, line)) {
-        return fail(PLOTCORE_ERROR_STATE, "a scatter's or a path's x is its own");
+    if (!isAlongX(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's, a path's or bins' x is their own");
     }
     return guarded([&] {
         figure->figure.plot().setLineTime(line, values, count);
@@ -1009,8 +1036,8 @@ plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t li
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "an index axis is a finite start and step");
     }
-    if (!isLine(figure, line)) {
-        return fail(PLOTCORE_ERROR_STATE, "a scatter's or a path's x is its own");
+    if (!isAlongX(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's, a path's or bins' x is their own");
     }
     return guarded([&] {
         figure->figure.plot().setLineIndexAxis(line, start, step);
@@ -1029,7 +1056,8 @@ plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
         return fail(PLOTCORE_ERROR_STATE, "a scatter's points join nothing to dash");
     }
     if (!isLine(figure, line)) {
-        return fail(PLOTCORE_ERROR_STATE, "a path is dashed whole, by its setting");
+        return fail(PLOTCORE_ERROR_STATE,
+                    "a path or bins are dashed whole, by the setting, and a band is not stroked");
     }
     if (count != 0 && count != figure->figure.plot().length(line)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a flag an element, as many as the line has");

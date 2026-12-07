@@ -255,6 +255,9 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                 # edged as their outline is.
                 handle = Patch(facecolor=line.fill, edgecolor=line.colour,
                                linewidth=line.width)
+            elif line.kind == LineKind.BAND:
+                # A piece of the band, filled as it is and edged by nothing.
+                handle = Patch(facecolor=line.fill, edgecolor="none")
             handle.set_label(names[line.line])
             handles.append(handle)
 

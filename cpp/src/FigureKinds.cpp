@@ -199,6 +199,96 @@ void pathOnPane(const PathPoints& path, const AxisMapping& xMap, const AxisMappi
     end();
 }
 
+// The part of `polygon` inside the box from (x0, y0) to (x1, y1) (Sutherland
+// and Hodgman): exact for a convex polygon, and for any other one a host fills
+// by the nonzero rule, which an edge run along the box's side does not change.
+std::vector<Point> clippedPolygon(std::vector<Point> polygon, double x0, double y0, double x1,
+                                  double y1)
+{
+    const auto clip = [&](auto inside, auto cross) {
+        std::vector<Point> out;
+        out.reserve(polygon.size() + 4);
+        for (std::size_t i = 0; i < polygon.size(); ++i) {
+            const Point& a = polygon[(i + polygon.size() - 1) % polygon.size()];
+            const Point& b = polygon[i];
+            if (inside(b)) {
+                if (!inside(a)) {
+                    out.push_back(cross(a, b));
+                }
+                out.push_back(b);
+            }
+            else if (inside(a)) {
+                out.push_back(cross(a, b));
+            }
+        }
+        polygon = std::move(out);
+    };
+    const auto atX = [](double x) {
+        return [x](const Point& a, const Point& b) {
+            const double t = (x - a.x()) / (b.x() - a.x());
+            return Point(x, a.y() + t * (b.y() - a.y()));
+        };
+    };
+    const auto atY = [](double y) {
+        return [y](const Point& a, const Point& b) {
+            const double t = (y - a.y()) / (b.y() - a.y());
+            return Point(a.x() + t * (b.x() - a.x()), y);
+        };
+    };
+    clip([&](const Point& p) { return p.x() >= x0; }, atX(x0));
+    clip([&](const Point& p) { return p.x() <= x1; }, atX(x1));
+    clip([&](const Point& p) { return p.y() >= y0; }, atY(y0));
+    clip([&](const Point& p) { return p.y() <= y1; }, atY(y1));
+    return polygon;
+}
+
+// A convex polygon as triangles, fanned from its first corner.
+void fanInto(const std::vector<Point>& polygon, std::vector<Point>& out)
+{
+    for (std::size_t i = 1; i + 1 < polygon.size(); ++i) {
+        out.push_back(polygon.front());
+        out.push_back(polygon[i]);
+        out.push_back(polygon[i + 1]);
+    }
+}
+
+// A band's station on the upright pane: x, and its two curves' y.
+struct Placed
+{
+    double x = 0.0;
+    double high = 0.0;
+    double low = 0.0;
+};
+
+// A band on the upright pane of `view`, as stretches of stations with no break
+// in them: a station breaks it where its x or its high curve has no place, or
+// its low curve is NaN; a low with no place on a logarithmic y, at or below
+// zero, is below the pane.
+std::vector<std::vector<Placed>> bandOnPane(const std::vector<BandStation>& stations,
+                                            const AxisMapping& xMap, const AxisMapping& yMap,
+                                            const PlotView& view)
+{
+    std::vector<std::vector<Placed>> stretches(1);
+    const auto down = [&](double value) {
+        return view.height - yMap.fractionOf(value) * view.height;
+    };
+    for (const BandStation& station : stations) {
+        if (!xMap.draws(station.x) || !yMap.draws(station.high) || std::isnan(station.low)) {
+            if (!stretches.back().empty()) {
+                stretches.emplace_back();
+            }
+            continue;
+        }
+        stretches.back().push_back(
+            Placed{xMap.fractionOf(station.x) * view.width, down(station.high),
+                   yMap.draws(station.low) ? down(station.low) : view.height + kOverPixels});
+    }
+    if (stretches.back().empty()) {
+        stretches.pop_back();
+    }
+    return stretches;
+}
+
 // One bar of a histogram on the upright pane: across from `left` to `right`,
 // and from `upper` down to `lower` -- a count and zero, whichever is higher.
 struct Bar
@@ -394,6 +484,93 @@ void Figure::drawShape(int position, const PlotView& upright, const PlotView& pa
             }
         }
     }
+    if (drawn.kind == LineKind::Band) {
+        const std::optional<ColumnGrid> grid =
+            columnGridFor(view.xMin, view.xMax, view.xLog, view.xLogBase, view.width * ratio);
+        const std::vector<BandStation> stations =
+            grid.has_value() ? source().drawBand(index, *grid) : std::vector<BandStation>{};
+        out.fill = ink;
+        out.fill.alpha *= s.bandFill;
+        if (want.areas) {
+            // Cut to the pane and the margin past it, since a station beyond
+            // either end of the columns may be anywhere.
+            const double x0 = -kOverPixels;
+            const double y0 = -kOverPixels;
+            const double x1 = view.width + kOverPixels;
+            const double y1 = view.height + kOverPixels;
+            for (const std::vector<Placed>& stretch : bandOnPane(stations, xMap, yMap, view)) {
+                if (stretch.size() < 2) {
+                    continue;
+                }
+                std::vector<Point> ring;
+                ring.reserve(stretch.size() * 2);
+                for (const Placed& at : stretch) {
+                    ring.emplace_back(at.x, at.high);
+                }
+                for (auto at = stretch.rbegin(); at != stretch.rend(); ++at) {
+                    ring.emplace_back(at->x, at->low);
+                }
+                ring = clippedPolygon(std::move(ring), x0, y0, x1, y1);
+                if (ring.size() >= 3) {
+                    std::vector<Point>& placed = out.rings.emplace_back();
+                    for (const Point& at : ring) {
+                        placed.push_back(onPane(at));
+                    }
+                    if (want.values) {
+                        std::vector<Point>& valued = out.ringValues.emplace_back();
+                        for (const Point& at : ring) {
+                            valued.emplace_back(xMap.valueAt(at.x() / view.width),
+                                                yMap.valueAt(1.0 - at.y() / view.height));
+                        }
+                    }
+                }
+                // Between two stations a four-sided piece, which is convex
+                // unless the curves cross in it, and two triangles where they
+                // do.
+                std::vector<Point> triangles;
+                for (std::size_t i = 0; i + 1 < stretch.size(); ++i) {
+                    const Placed& a = stretch[i];
+                    const Placed& b = stretch[i + 1];
+                    const double before = a.low - a.high;
+                    const double after = b.low - b.high;
+                    if (before * after < 0.0) {
+                        const double t = before / (before - after);
+                        const Point cross(a.x + t * (b.x - a.x), a.high + t * (b.high - a.high));
+                        fanInto(clippedPolygon({Point(a.x, a.high), cross, Point(a.x, a.low)}, x0,
+                                               y0, x1, y1),
+                                triangles);
+                        fanInto(clippedPolygon({cross, Point(b.x, b.high), Point(b.x, b.low)}, x0,
+                                               y0, x1, y1),
+                                triangles);
+                        continue;
+                    }
+                    fanInto(clippedPolygon({Point(a.x, a.high), Point(b.x, b.high),
+                                            Point(b.x, b.low), Point(a.x, a.low)},
+                                           x0, y0, x1, y1),
+                            triangles);
+                }
+                for (const Point& at : triangles) {
+                    out.area.push_back(onPane(at));
+                }
+            }
+        }
+        else {
+            // A host that fills nothing is handed the two curves, as lines.
+            std::vector<double> xs;
+            std::vector<double> highs;
+            std::vector<double> lows;
+            // Broken where either is, as the area is.
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            for (const BandStation& station : stations) {
+                const bool whole = !std::isnan(station.low) && !std::isnan(station.high);
+                xs.push_back(station.x);
+                highs.push_back(whole ? station.high : nan);
+                lows.push_back(whole ? station.low : nan);
+            }
+            pathOnPane(PathPoints{xs, highs}, xMap, yMap, view, 0.5 / ratio, points, runs, thinned);
+            pathOnPane(PathPoints{xs, lows}, xMap, yMap, view, 0.5 / ratio, points, runs, thinned);
+        }
+    }
     if (drawn.kind == LineKind::Bins) {
         if (const std::optional<BinCounts> bins = source().drawBins(index)) {
             std::vector<Bar> bars;
@@ -543,6 +720,50 @@ std::optional<Figure::ShapePick> Figure::pickShape(int position, const PlotView&
         pick.distance = std::sqrt(nearest);
         best = pick;
     }
+    if (drawn.kind == LineKind::Band) {
+        // The station nearest the pointer along x, read as its two curves, and
+        // near by the nearer of them: a line drawn over the band is still the
+        // one read where it is nearer.
+        const std::optional<ColumnGrid> grid =
+            columnGridFor(view.xMin, view.xMax, view.xLog, view.xLogBase,
+                          view.width * std::max(view.pixelRatio, 1.0));
+        if (!grid.has_value()) {
+            return std::nullopt;
+        }
+        const std::vector<BandStation> stations = source().drawBand(drawn.line, *grid);
+        const BandStation* nearest = nullptr;
+        double across = kInfinity;
+        for (const BandStation& station : stations) {
+            if (!xMap.draws(station.x) || !std::isfinite(station.low) ||
+                !std::isfinite(station.high)) {
+                continue;
+            }
+            const double dx = std::abs(xMap.fractionOf(station.x) * view.width - at.x());
+            if (dx < across) {
+                across = dx;
+                nearest = &station;
+            }
+        }
+        if (nearest == nullptr) {
+            return std::nullopt;
+        }
+        const auto down = [&](double value) {
+            return yMap.draws(value) ? view.height - yMap.fractionOf(value) * view.height
+                                     : view.height;
+        };
+        ShapePick pick;
+        pick.x = nearest->x;
+        // Its middle as the axis places it.
+        pick.y = yMap.valueAt(1.0 - (down(nearest->low) + down(nearest->high)) / 2.0 / view.height);
+        const Point on = placeOn(position, pane, pick.x, pick.y);
+        pick.px = on.x();
+        pick.py = on.y();
+        pick.element = nearest->element;
+        pick.distance = std::hypot(across, std::min(std::abs(at.y() - down(nearest->high)),
+                                                    std::abs(at.y() - down(nearest->low))));
+        pick.yRange = Span{nearest->low, nearest->high};
+        best = pick;
+    }
     if (drawn.kind == LineKind::Bins) {
         // The bin under the pointer, or the one at the end it is past, read at
         // its top: how far the pointer is from that edge is how near it is,
@@ -597,6 +818,24 @@ std::optional<Span> Figure::shapeYWithin(int position, double low, double high) 
                 if (x >= low && x <= high && std::isfinite(y) && (!settings_.yLog || y > 0.0)) {
                     least = std::min(least, y);
                     most = std::max(most, y);
+                }
+            }
+        }
+    }
+    if (drawn.kind == LineKind::Band) {
+        // Folded over the window at a fine grid of its own: the least of the
+        // low curve and the greatest of the high one in it.
+        if (const std::optional<ColumnGrid> grid =
+                columnGridFor(low, high, settings_.xLog, settings_.xLogBase, 1024.0)) {
+            for (const BandStation& station : source().drawBand(drawn.line, *grid)) {
+                if (!(station.x >= low && station.x <= high)) {
+                    continue;
+                }
+                for (const double y : {station.low, station.high}) {
+                    if (std::isfinite(y) && (!settings_.yLog || y > 0.0)) {
+                        least = std::min(least, y);
+                        most = std::max(most, y);
+                    }
                 }
             }
         }

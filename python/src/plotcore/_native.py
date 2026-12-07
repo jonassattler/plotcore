@@ -215,6 +215,10 @@ _DECLARATIONS = {
         _status,
         [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
     ),
+    "plotcore_add_band": (
+        _status,
+        [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
+    ),
     "plotcore_begin_points": (_status, [_figure, c_int64, c_char_p, POINTER(c_int32)]),
     "plotcore_append_points": (_status, [_figure, c_int32, _doubles, _doubles, c_int64]),
     "plotcore_set_point_values": (_status, [_figure, c_int32, _doubles, c_int64]),

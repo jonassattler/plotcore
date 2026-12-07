@@ -84,12 +84,14 @@ class Layer(enum.IntEnum):
 class LineKind(enum.IntEnum):
     """What a line is: elements along the figure's x, a scatter's points, a
     path's, drawn as a stroke in the order given -- which reaches a host as a
-    line does, as runs -- or a histogram's bins, an area and its edge."""
+    line does, as runs -- a histogram's bins, an area and its edge, or a band
+    between two curves along a line's x, an area alone."""
 
     LINE = 0
     POINTS = 1
     PATH = 2
     BINS = 3
+    BAND = 4
 
 
 #: The forms of a line a scene can carry; `Figure.scene(forms=...)` takes
@@ -162,7 +164,8 @@ class Line:
     dense, an `image` of the pane. `marker_elements` says which point each
     marker is, and `marker_values` where, in the data's own units.
 
-    A histogram (`kind` BINS) has an area, filled in `fill` under every line --
+    A histogram (`kind` BINS) or a band (BAND) has an area, filled in `fill`
+    under every line --
     a host paints every line's area before any line -- as `area`, triangles
     three points each, and as `rings`, closed polygons that do not repeat
     their first point, the same in the data's units as `ring_values`; its runs

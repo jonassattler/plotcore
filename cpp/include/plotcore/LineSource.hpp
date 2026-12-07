@@ -36,9 +36,10 @@
 // The other kinds are the same bargain. A path is points drawn in the order
 // given, which a contour needs and a line's x that never goes back cannot
 // give; bins are a histogram, counts between edges, drawn as filled bars from
-// zero rather than as a stroke through a step; each kind is a question with an
-// answer that is no such line, so a source that has none of them answers
-// nothing and is asked nothing more.
+// zero rather than as a stroke through a step; a band is the area between two
+// curves on a line's x, folded into the pane's columns as a line's bars are;
+// each kind is a question with an answer that is no such line, so a source
+// that has none of them answers nothing and is asked nothing more.
 
 #include "plotcore/Camera.hpp"
 #include "plotcore/Levels.hpp"
@@ -77,14 +78,15 @@ struct DrawnColumns
 };
 
 /// What a line is: elements along an x the plot gives them, points that each
-/// carry an x of their own, points drawn as a stroke in the order given, or a
-/// histogram's bins.
+/// carry an x of their own, points drawn as a stroke in the order given, a
+/// histogram's bins, or the area between two curves along a line's x.
 enum class LineKind
 {
     Line,
     Points,
     Path,
     Bins,
+    Band,
 };
 
 /// A path's points, in the order they are drawn: an x and a y each, NaN in
@@ -101,6 +103,17 @@ struct BinCounts
 {
     std::span<const double> edges;
     std::span<const double> counts;
+};
+
+/// A place along a band: its x, and the two curves there -- one sample's, with
+/// its element, or the least low and the greatest high of a column of many,
+/// with none. NaN in either is a break.
+struct BandStation
+{
+    double x = 0.0;
+    double low = 0.0;
+    double high = 0.0;
+    long long element = -1;
 };
 
 class LineSource
@@ -248,6 +261,16 @@ public:
     {
         (void)line;
         return std::nullopt;
+    }
+    /// A band where the columns of `grid` show it, in order along x: a station
+    /// a sample where a column holds a sample or two, a column's fold where it
+    /// holds more, and the sample beyond each end of the columns, so the band
+    /// reaches past the pane. Nothing for a line that is not one.
+    [[nodiscard]] virtual std::vector<BandStation> drawBand(int line, const ColumnGrid& grid) const
+    {
+        (void)line;
+        (void)grid;
+        return {};
     }
 };
 
