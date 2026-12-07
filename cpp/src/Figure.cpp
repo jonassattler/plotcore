@@ -4,6 +4,8 @@
 
 #include "plotcore/Figure.hpp"
 
+#include "FigureLayout.hpp"
+
 #include "Json.hpp"
 #include "References.hpp"
 #include "plotcore/Format.hpp"
@@ -268,73 +270,6 @@ std::vector<Mark> Scene::marks(Mark::Kind kind, bool underLines) const
     return found;
 }
 
-// --- one line's own y ---------------------------------------------------------
-
-/// The window a line is drawn in, when it is not the common one: in the
-/// values, and on which scale.
-struct Figure::LineWindow
-{
-    bool own = false;
-    /// Whether it is numbered beside the pane: a line asked onto an axis of
-    /// its own, or stacked. A moved or scaled line is not -- see Figure.hpp.
-    bool axis = false;
-    double low = 0.0;
-    double high = 1.0;
-    bool logarithmic = false;
-    bool fixed = false;
-    /// The window the line's scale and shift are measured against, in the
-    /// axis's positions: the common axis's whole, the line's own padded
-    /// extent, or its band.
-    double baseLow = 0.0;
-    double baseHigh = 1.0;
-};
-
-/// Everything the frame is laid out from.
-struct Figure::Layout
-{
-    PaneRect area;
-    TickSet leftTicks;
-    TickSet footTicks;
-    TickSet xTicks;
-    TickSet yTicks;
-    bool common = true;
-    double tickHeight = 0.0;
-    double minorHeight = 0.0;
-    double nameHeight = 0.0;
-    double titleHeight = 0.0;
-    double sideWidth = 0.0;
-    double commonWidth = 0.0;
-    double footHeight = 0.0;
-    /// Whether the side left of the pane and the foot are numbered, and what
-    /// each is named: by what is common, what is flipped, and which axes
-    /// the frame draws.
-    bool leftNumbered = false;
-    bool footNumbered = false;
-    std::string leftName;
-    std::string footName;
-
-    /// The colour axis, while its bar is drawn: what it runs between, its
-    /// numbers, and how wide the column right of the pane is that holds it.
-    bool colourBar = false;
-    double colourLow = 0.0;
-    double colourHigh = 1.0;
-    TickSet colourTicks;
-    double colourWidest = 0.0;
-
-    struct Side
-    {
-        int line = -1;
-        LineWindow window;
-        Rgba colour;
-        std::string label;
-        TickSet ticks;
-        double at = 0.0;
-        double extent = 0.0;
-        double widest = 0.0;
-    };
-    std::vector<Side> sides;
-};
-
 Figure::Figure()
 {
     measure_ = style_.approximateMeasure();
@@ -479,6 +414,13 @@ void Figure::setXView(double x0, double x1)
                                                 pointPosition(high, settings_.xLog), from, to)) {
                 take(settings_.yLog ? std::pow(10.0, from) : from);
                 take(settings_.yLog ? std::pow(10.0, to) : to);
+            }
+            continue;
+        }
+        if (shaped(drawn_[k].kind)) {
+            if (const std::optional<Span> found = shapeYWithin(static_cast<int>(k), low, high)) {
+                take(found->low);
+                take(found->high);
             }
             continue;
         }
@@ -2138,6 +2080,25 @@ Scene Figure::compose(const SceneRequest& request)
             scene.legend.push_back(std::move(entry));
             continue;
         }
+        if (shaped(drawn_[static_cast<std::size_t>(k)].kind)) {
+            // A path and the kinds after it: drawn, read and picked by what
+            // they are (FigureKinds.cpp), and nothing in the vectors the
+            // lines' crosshair reads.
+            const LineWindow window = windowOf(k);
+            projected.emplace_back();
+            axes.emplace_back();
+            windows.push_back(window);
+            DrawnLine shape;
+            drawShape(k, upright, pane, window, lay, request, shape);
+            LegendEntry entry;
+            entry.line = index;
+            entry.kind = shape.kind;
+            entry.name = source().name(index);
+            entry.colour = lineColour(index, k);
+            scene.lines.push_back(std::move(shape));
+            scene.legend.push_back(std::move(entry));
+            continue;
+        }
         PlotLine line = source().drawLine(index);
         const Rgba colour = lineColour(index, k);
         line.colour = colour;
@@ -2894,6 +2855,23 @@ Scene Figure::compose(const SceneRequest& request)
                     }
                     continue;
                 }
+                if (shaped(drawn_[k].kind)) {
+                    const std::optional<ShapePick> pick =
+                        pickShape(static_cast<int>(k), pane, px, py);
+                    // Off the pane is not on screen to read, as a line's clip
+                    // neighbour is not.
+                    if (!pick.has_value() || pick->px < 0.0 || pick->py < 0.0 ||
+                        pick->px > a.width || pick->py > a.height) {
+                        continue;
+                    }
+                    const double distance = pick->covers ? 0.0 : pick->distance * pick->distance;
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        taken = Taken{static_cast<int>(k), pick->x,    pick->y, pick->px, pick->py,
+                                      pick->element,       pick->value};
+                    }
+                    continue;
+                }
                 const std::optional<NearestSample> found =
                     nearestSample(std::span<const PlotLine>(&projected[k], 1),
                                   std::span<const PlotAxis>(&axes[k], 1), pane, px, py);
@@ -3128,8 +3106,14 @@ Scene Figure::compose(const SceneRequest& request)
     // on, and in their face.
     if (scene.reading.valid && settings_.readout) {
         TextItem said;
+        // A path is read by its name: a contour is named for its level, and
+        // its x and y say only where on it the pointer is.
+        const int read = positionOf(scene.reading.line);
+        const bool named =
+            read >= 0 && drawn_[static_cast<std::size_t>(read)].kind == LineKind::Path;
         said.text = said.base =
-            "x " + scene.reading.xText + "   y " + scene.reading.yText +
+            (named ? source().name(scene.reading.line) + "   " : std::string()) + "x " +
+            scene.reading.xText + "   y " + scene.reading.yText +
             (scene.reading.valueText.empty() ? std::string() : "   c " + scene.reading.valueText);
         said.role = TextRole::Tick;
         said.colour = chrome.text;
@@ -3679,6 +3663,19 @@ std::optional<Picked> Figure::pointAt(double px, double py, double reach, bool p
             continue;
         }
         if (pointsOnly || covered) {
+            continue;
+        }
+        if (shaped(drawn_[k].kind)) {
+            const std::optional<ShapePick> pick = pickShape(static_cast<int>(k), pane, x, y);
+            if (!pick.has_value()) {
+                continue;
+            }
+            const double distance = pick->distance * pick->distance;
+            if (pick->covers || distance <= bestDistance) {
+                covered = pick->covers;
+                bestDistance = pick->covers ? 0.0 : distance;
+                best = Picked{index, pick->element, pick->x, pick->y};
+            }
             continue;
         }
         PlotLine line = source().drawLine(index);

@@ -30,7 +30,7 @@ from ctypes import (
 )
 from pathlib import Path
 
-ABI_VERSION = 4
+ABI_VERSION = 5
 
 
 class Rgba(Structure):
@@ -201,6 +201,10 @@ _DECLARATIONS = {
     "plotcore_line_has_dashes": (c_int32, [_figure, c_int32]),
     "plotcore_line_kind": (c_int32, [_figure, c_int32]),
     "plotcore_add_points": (
+        _status,
+        [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_path": (
         _status,
         [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
     ),

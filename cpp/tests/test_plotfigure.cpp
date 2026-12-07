@@ -5862,3 +5862,178 @@ TEST_CASE("labels that would overlap one drawn before them are left out, the top
     // The selected point is drawn on top, and so is its label: the first.
     CHECK(labels.front().text.text == "#12345");
 }
+
+// --- paths --------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one path through `x` and `y`, with no legend.
+Figure pathOf(const std::vector<double>& x, const std::vector<double>& y, double width = 800.0,
+              double height = 500.0)
+{
+    Figure figure;
+    figure.plot().addPath(x.data(), y.data(), static_cast<long long>(x.size()), "contour");
+    figure.setSize(width, height);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    settings.markers = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+} // namespace
+
+TEST_CASE("a path is drawn in the order given, turning back and closing on itself",
+          "[path][figure]")
+{
+    // A square walked round and back to its start, then out and back again.
+    const std::vector<double> x{0.0, 4.0, 4.0, 0.0, 0.0, 2.0, 0.5};
+    const std::vector<double> y{0.0, 0.0, 4.0, 4.0, 0.0, 2.0, 2.0};
+    Figure figure = pathOf(x, y);
+    SceneRequest request;
+    request.geometry.values = true;
+    const Scene scene = figure.scene(request);
+    REQUIRE(scene.lines.size() == 1);
+    const DrawnLine& path = scene.lines.front();
+    CHECK(path.kind == LineKind::Path);
+    REQUIRE(path.runs.size() == 1);
+    REQUIRE(path.runs.front().size() == x.size());
+    // Point for point as given, the closing point where the first was.
+    CHECK(path.runs.front()[4].x() == Approx(path.runs.front()[0].x()));
+    CHECK(path.runs.front()[4].y() == Approx(path.runs.front()[0].y()));
+    CHECK(path.runs.front()[6].x() < path.runs.front()[5].x());
+    REQUIRE(path.values.size() == 1);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        CHECK(path.values.front()[i].x() == Approx(x[i]).margin(1e-9));
+        CHECK(path.values.front()[i].y() == Approx(y[i]).margin(1e-9));
+    }
+    CHECK_FALSE(path.triangles.empty());
+    // What the axes run over is what its points span.
+    CHECK(figure.plot().xExtent(0).low == 0.0);
+    CHECK(figure.plot().xExtent(0).high == 4.0);
+    CHECK(figure.plot().extent(0).maximum == 4.0);
+    CHECK(figure.plot().length(0) == 7);
+}
+
+TEST_CASE("a NaN breaks a path, and a path that leaves the pane is cut where it leaves",
+          "[path][figure]")
+{
+    std::vector<double> x;
+    std::vector<double> y;
+    for (int i = 0; i <= 40; ++i) {
+        x.push_back(i);
+        y.push_back(i % 2 == 0 ? 0.0 : 1.0);
+    }
+    y[20] = std::nan("");
+    Figure figure = pathOf(x, y);
+    CHECK(figure.scene().lines.front().runs.size() == 2);
+    // Looking at the middle: what is drawn reaches a little past the pane and
+    // no further, in runs cut at each edge.
+    figure.setViewRange(5.0, 15.0, -0.5, 1.5);
+    const Scene close = figure.scene();
+    const DrawnLine& path = close.lines.front();
+    REQUIRE_FALSE(path.runs.empty());
+    for (const std::vector<Point>& run : path.runs) {
+        for (const Point& at : run) {
+            CHECK(at.x() >= close.area.x - 8.0 - 1e-9);
+            CHECK(at.x() <= close.area.x + close.area.width + 8.0 + 1e-9);
+        }
+    }
+    // Flipped, the same path runs up the pane.
+    FigureSettings settings = figure.settings();
+    settings.flipped = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene up = figure.scene();
+    const std::vector<Point>& first = up.lines.front().runs.front();
+    CHECK(first.back().y() < first.front().y());
+}
+
+TEST_CASE("a path is thinned within half a device pixel, and marks its points only while none is "
+          "left out",
+          "[path][figure]")
+{
+    // A hundred thousand points round a circle: far more than the pane can
+    // tell apart.
+    const int n = 100000;
+    std::vector<double> x(n);
+    std::vector<double> y(n);
+    for (int i = 0; i < n; ++i) {
+        const double t = 2.0 * std::numbers::pi * i / (n - 1);
+        x[static_cast<std::size_t>(i)] = std::cos(t);
+        y[static_cast<std::size_t>(i)] = std::sin(t);
+    }
+    Figure dense = pathOf(x, y);
+    FigureSettings settings = dense.settings();
+    settings.markers = true;
+    dense.setSettings(settings);
+    const Scene drawn = dense.scene();
+    const DrawnLine& circle = drawn.lines.front();
+    REQUIRE(circle.runs.size() == 1);
+    CHECK(circle.runs.front().size() < 4000);
+    CHECK(circle.runs.front().size() > 200);
+    CHECK(circle.markers.empty());
+    // A few points far apart: each drawn, and each marked.
+    Figure sparse = pathOf({0.0, 1.0, 2.0, 1.0}, {0.0, 1.0, 0.0, -1.0});
+    sparse.setSettings(settings);
+    const Scene thin = sparse.scene();
+    const DrawnLine& few = thin.lines.front();
+    CHECK(few.runs.front().size() == 4);
+    CHECK(few.markers.size() == 4);
+}
+
+TEST_CASE("a path is picked by its segments, read at the nearer end, and named in the readout",
+          "[path][figure]")
+{
+    Figure figure = pathOf({0.0, 10.0, 10.0}, {0.0, 0.0, 10.0});
+    const Scene scene = figure.scene();
+    const std::vector<Point>& run = scene.lines.front().runs.front();
+    // Two thirds of the way along the first segment, a few pixels off it: far
+    // from either end, and on the path all the same.
+    const Point a = run[0];
+    const Point b = run[1];
+    const double px = a.x() + (b.x() - a.x()) * 0.66;
+    const double py = a.y() - 3.0;
+    const std::optional<Picked> picked = figure.pointAt(px, py);
+    REQUIRE(picked.has_value());
+    CHECK(picked->line == 0);
+    CHECK(picked->element == 1);
+    CHECK(picked->x == 10.0);
+    CHECK(picked->y == 0.0);
+    CHECK_FALSE(figure.pointAt(px, py - 40.0).has_value());
+    figure.hover(px, py);
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.line == 0);
+    CHECK(read.reading.element == 1);
+    bool named = false;
+    for (const TextItem& text : read.texts()) {
+        named = named || text.text.starts_with("contour   x ");
+    }
+    CHECK(named);
+}
+
+TEST_CASE("a path fits y over a window of x, takes a dash, and keeps its x its own",
+          "[path][figure]")
+{
+    Figure figure = pathOf({0.0, 1.0, 2.0, 3.0, 4.0}, {5.0, -5.0, 1.0, 2.0, 3.0});
+    figure.setXView(1.5, 4.5);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low > -5.0);
+    CHECK(fitted.y.low < 1.0);
+    CHECK(fitted.y.high > 3.0);
+    CHECK(fitted.y.high < 5.0);
+    figure.resetView();
+    const std::size_t solid = figure.scene().lines.front().runs.size();
+    LineSettings own = figure.lineSettings(0);
+    own.dash = Dash::Dashed;
+    figure.setLineSettings(0, own);
+    CHECK(figure.scene().lines.front().runs.size() > solid + 10);
+    const double t[] = {0.0, 1.0, 2.0, 3.0, 4.0};
+    CHECK_THROWS_AS(figure.plot().setLineTime(0, t, 5), std::logic_error);
+    CHECK_THROWS_AS(figure.plot().setLineIndexAxis(0, 0.0, 1.0), std::logic_error);
+    const std::uint8_t flags[] = {1, 1, 0, 0, 0};
+    CHECK_THROWS_AS(figure.plot().setLineDashed(0, flags, 5), std::logic_error);
+    CHECK_THROWS_AS(figure.plot().setLineReader(0, LineReader{}), std::logic_error);
+    CHECK(figure.plot().sampleAt(0, 2) == std::optional<Point>(Point(2.0, 1.0)));
+}

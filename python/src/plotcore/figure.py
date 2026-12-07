@@ -377,6 +377,20 @@ class Figure:
                                         _encode(name), ctypes.byref(index)))
         return index.value
 
+    def add_path(self, x, y, name: str = "") -> int:
+        """Copy points in as a path, an x and a y each, drawn as a stroke in
+        the order given -- turning back and closing on itself as a contour
+        does; NaN in either breaks it. Its index, among the lines. It is
+        picked by its segments and read by its name."""
+        xs = _array(x)
+        ys = _array(y)
+        if xs.size != ys.size:
+            raise ValueError("a point is an x and a y: the two must be as long")
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_path(self._handle, _pointer(xs), _pointer(ys), xs.size,
+                                      _encode(name), ctypes.byref(index)))
+        return index.value
+
     def begin_points(self, count: int, name: str = "") -> int:
         """A scatter that arrives in pieces: append_points, then finish_line."""
         index = ctypes.c_int32()

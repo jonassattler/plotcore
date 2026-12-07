@@ -452,6 +452,11 @@ fn run(script: &str) -> Vec<String> {
                 let half = xy.len() / 2;
                 figure.add_points(&xy[..half], &xy[half..], rest(line, 1 + used)).map(|_| ())
             }
+            "path" => {
+                let (xy, used) = generate(&w[1..]);
+                let half = xy.len() / 2;
+                figure.add_path(&xy[..half], &xy[half..], rest(line, 1 + used)).map(|_| ())
+            }
             "point_values" => figure.set_point_values(index(w[1]), Some(&generate(&w[2..]).0)),
             "point_colours" => {
                 let target = index(w[1]);

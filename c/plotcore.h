@@ -54,7 +54,7 @@ extern "C" {
 
 /* Bumped whenever a declaration below changes meaning or layout. A binding
  * compares it with plotcore_abi_version() before it calls anything else. */
-#define PLOTCORE_ABI_VERSION 4
+#define PLOTCORE_ABI_VERSION 5
 
 typedef enum plotcore_status
 {
@@ -173,12 +173,14 @@ enum
     PLOTCORE_FORM_ALL = 63
 };
 
-/* What a line is: elements along the x the figure gives them, or a scatter's
- * points, which each carry an x of their own. */
+/* What a line is: elements along the x the figure gives them, a scatter's
+ * points, which each carry an x of their own, or a path's, drawn as a stroke
+ * in the order given. A path reaches a host as a line does, as runs. */
 typedef enum plotcore_kind
 {
     PLOTCORE_LINE = 0,
-    PLOTCORE_POINTS = 1
+    PLOTCORE_POINTS = 1,
+    PLOTCORE_PATH = 2
 } plotcore_kind;
 
 typedef enum plotcore_appetite
@@ -490,6 +492,18 @@ PLOTCORE_API plotcore_status plotcore_set_point_colours(plotcore_figure* figure,
  * overlap one drawn already left out. */
 PLOTCORE_API plotcore_status plotcore_set_point_labels(plotcore_figure* figure, int32_t line,
                                                        const char* const* labels, int64_t count);
+
+/* --- paths ------------------------------------------------------------------------ */
+
+/* Copy `count` points in as a path, an x and a y each, named `name` (UTF-8,
+ * or null), drawn as a stroke in the order given: turning back, crossing and
+ * closing on itself as a contour does. NaN in either breaks it. Its index,
+ * among the lines, is written to `line`. It takes a line's settings, a dash
+ * whole and no time base: its x is its own. It is picked by its segments and
+ * read at the nearer of their ends, its name before its x and y. */
+PLOTCORE_API plotcore_status plotcore_add_path(plotcore_figure* figure, const double* x,
+                                               const double* y, int64_t count, const char* name,
+                                               int32_t* line);
 
 /* What is under (px, py): the point of a scatter whose dot covers it, the
  * last drawn of any, or else the point or sample nearest it within `reach`

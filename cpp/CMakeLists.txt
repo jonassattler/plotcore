@@ -9,6 +9,7 @@ add_library(plotcore_core
   src/Budget.cpp
   src/Camera.cpp
   src/Figure.cpp
+  src/FigureKinds.cpp
   src/Format.cpp
   src/Json.cpp
   src/Levels.cpp

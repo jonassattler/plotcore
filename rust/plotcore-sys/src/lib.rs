@@ -14,7 +14,7 @@
 
 use std::ffi::{c_char, c_double, c_int, c_void};
 
-pub const PLOTCORE_ABI_VERSION: i32 = 4;
+pub const PLOTCORE_ABI_VERSION: i32 = 5;
 
 pub type plotcore_status = c_int;
 pub const PLOTCORE_OK: plotcore_status = 0;
@@ -72,6 +72,7 @@ pub const PLOTCORE_FORM_ALL: i32 = 63;
 pub type plotcore_kind = c_int;
 pub const PLOTCORE_LINE: plotcore_kind = 0;
 pub const PLOTCORE_POINTS: plotcore_kind = 1;
+pub const PLOTCORE_PATH: plotcore_kind = 2;
 
 pub type plotcore_appetite = c_int;
 pub const PLOTCORE_APPETITE_LOW: plotcore_appetite = 0;
@@ -353,6 +354,14 @@ unsafe extern "C" {
 
     // --- points
     pub fn plotcore_add_points(
+        figure: *mut plotcore_figure,
+        x: *const c_double,
+        y: *const c_double,
+        count: i64,
+        name: *const c_char,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_path(
         figure: *mut plotcore_figure,
         x: *const c_double,
         y: *const c_double,

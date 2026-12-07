@@ -50,6 +50,7 @@ title, a mode) is the rest of the line.
 | `wheel_line I S DELTA MODS` | the wheel over sample `S` of line `I` |
 | `click_line I S MODS` | press and release the left button on sample `S` of line `I` |
 | `points cloud N SEED NAME` | add a scatter of `N` points made by `cloud` (below), named `NAME` |
+| `path cloud N SEED NAME` | add a path through `N` points made by `cloud`, in the order made, named `NAME` |
 | `point_values I GEN ARGS...` | scatter `I`'s values, one a point, made by `GEN` |
 | `point_colours I SEED` | scatter `I`'s own colours: the walk's stream a byte at a time for red, green and blue, and 255 for alpha |
 | `point_labels I PREFIX` / `point_labels I` | scatter `I`'s labels, `PREFIX` and the element for each point; with no prefix, none |

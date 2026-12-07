@@ -26,7 +26,7 @@ def figure_of(*lines, width=800, height=500):
 
 
 def test_the_library_is_the_one_this_package_speaks_to():
-    assert plotcore.abi_version() == 4
+    assert plotcore.abi_version() == 5
     assert plotcore.version() == "0.3.0"
     assert plotcore.palette_names() == ["okabe-ito", "tol bright", "tol muted", "spectrum", "safe"]
     assert plotcore.ramp_names()[1] == "viridis"
@@ -409,6 +409,30 @@ def test_lines_on_the_colour_axis_take_their_values_colour_and_a_missing_one_its
     assert math.isnan(figure.line(2).settings["colourValue"])
     with pytest.raises(plotcore.Error):
         plotcore.ramp_colour("rainbow", 0.5)
+
+
+def test_a_path_turns_back_on_itself_and_is_picked_by_its_segments():
+    figure = Figure()
+    x = [0.0, 4.0, 4.0, 0.0, 0.0, 2.0]
+    y = [0.0, 0.0, 4.0, 4.0, 0.0, 2.0]
+    line = figure.add_path(x, y, "contour")
+    assert figure.line(line).kind == plotcore.LineKind.PATH
+    figure.settings["legend"] = False
+    figure.set_size(800, 500)
+    scene = figure.scene()
+    drawn = scene.lines[0]
+    assert drawn.kind == plotcore.LineKind.PATH
+    assert len(drawn.runs) == 1 and len(drawn.runs[0]) == len(x)
+    assert np.allclose(drawn.values[0][:, 0], x) and np.allclose(drawn.values[0][:, 1], y)
+    assert len(drawn.triangles) > 0
+    # Two thirds along the first side, off it a little: the side's far end.
+    (ax, ay), (bx, by) = drawn.runs[0][0], drawn.runs[0][1]
+    picked = figure.point_at(ax + (bx - ax) * 0.66, ay - 3.0)
+    assert picked is not None and picked[:2] == (0, 1)
+    with pytest.raises(plotcore.Error):
+        figure.set_line_time(line, np.arange(6.0))
+    with pytest.raises(ValueError):
+        figure.add_path([0.0, 1.0], [0.0], "short")
 
 
 def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():

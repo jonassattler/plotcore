@@ -89,6 +89,12 @@ public:
     /// A label a point, in the order they were handed over, drawn beside it
     /// (FigureSettings::pointLabels); none clears them.
     void setPointLabels(int line, std::vector<std::string> labels);
+    /// A path: `count` points given by an x and a y each, copied in and drawn
+    /// as a stroke in the order given -- turning back, crossing itself and
+    /// closing on itself as it goes, as a contour does. NaN in either breaks
+    /// it. Numbered, named and set as any line.
+    int addPath(const double* x, const double* y, long long count, std::string name = {});
+    [[nodiscard]] std::optional<PathPoints> drawPath(int line) const override;
     [[nodiscard]] const std::vector<std::string>* pointLabels(int line) const override;
     [[nodiscard]] LineKind kind(int line) const override;
     void removeLine(int line);
@@ -192,7 +198,8 @@ private:
     [[nodiscard]] long long share() const;
     /// Lines that are not scatters: what the budget's share is divided by.
     [[nodiscard]] int lineKindCount() const;
-    /// Doubles the scatters hold, which the lines' share is taken after.
+    /// Doubles the scatters and paths hold, which the lines' share is taken
+    /// after.
     [[nodiscard]] long long pointDoubles() const;
     /// Doubles the lines may hold between them: the budget, less what the
     /// scatters hold.

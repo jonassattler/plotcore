@@ -162,6 +162,17 @@ bool isPoints(const plotcore_figure* figure, int32_t line)
     return figure->figure.plot().kind(line) == LineKind::Points;
 }
 
+/// Whether it is a line in the first sense: elements along the figure's x,
+/// which is what a reader, a time base and dashed stretches are of.
+bool isLine(const plotcore_figure* figure, int32_t line)
+{
+    return figure->figure.plot().kind(line) == LineKind::Line;
+}
+
+static_assert(static_cast<int>(LineKind::Line) == PLOTCORE_LINE &&
+              static_cast<int>(LineKind::Points) == PLOTCORE_POINTS &&
+              static_cast<int>(LineKind::Path) == PLOTCORE_PATH);
+
 bool isRamp(std::string_view name)
 {
     const auto& ramps = rampNames();
@@ -564,11 +575,11 @@ plotcore_status plotcore_set_line_reader(plotcore_figure* figure, int32_t line,
                                          plotcore_free_context release)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (isPoints(figure, line)) {
+    if (!isLine(figure, line)) {
         if (release != nullptr) {
             release(context);
         }
-        return fail(PLOTCORE_ERROR_STATE, "a scatter is held whole and reads nothing");
+        return fail(PLOTCORE_ERROR_STATE, "a scatter or a path is held whole and reads nothing");
     }
     return guarded([&] {
         if (reader == nullptr) {
@@ -694,7 +705,7 @@ int32_t plotcore_line_kind(const plotcore_figure* figure, int32_t line)
     if (figure == nullptr || !hasLine(figure, line)) {
         return -1;
     }
-    return isPoints(figure, line) ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    return static_cast<int32_t>(figure->figure.plot().kind(line));
 }
 
 // --- points -------------------------------------------------------------------------------------
@@ -711,6 +722,22 @@ plotcore_status plotcore_add_points(plotcore_figure* figure, const double* x, co
     }
     return guarded([&] {
         const int index = figure->figure.plot().addPoints(x, y, count, name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_path(plotcore_figure* figure, const double* x, const double* y,
+                                  int64_t count, const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || ((x == nullptr || y == nullptr) && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a path's points need an x and a y each");
+    }
+    return guarded([&] {
+        const int index = figure->figure.plot().addPath(x, y, count, name != nullptr ? name : "");
         if (line != nullptr) {
             *line = index;
         }
@@ -938,8 +965,8 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     if (count < 0 || (values == nullptr && count > 0)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no times");
     }
-    if (isPoints(figure, line)) {
-        return fail(PLOTCORE_ERROR_STATE, "a scatter's x is its own");
+    if (!isLine(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's or a path's x is its own");
     }
     return guarded([&] {
         figure->figure.plot().setLineTime(line, values, count);
@@ -954,8 +981,8 @@ plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t li
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "an index axis is a finite start and step");
     }
-    if (isPoints(figure, line)) {
-        return fail(PLOTCORE_ERROR_STATE, "a scatter's x is its own");
+    if (!isLine(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's or a path's x is its own");
     }
     return guarded([&] {
         figure->figure.plot().setLineIndexAxis(line, start, step);
@@ -972,6 +999,9 @@ plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
     }
     if (isPoints(figure, line)) {
         return fail(PLOTCORE_ERROR_STATE, "a scatter's points join nothing to dash");
+    }
+    if (!isLine(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a path is dashed whole, by its setting");
     }
     if (count != 0 && count != figure->figure.plot().length(line)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a flag an element, as many as the line has");
@@ -2293,7 +2323,7 @@ plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,
     out->y_log = line.yLogarithmic ? 1 : 0;
     out->own = line.own ? 1 : 0;
     out->numbered = line.numbered ? 1 : 0;
-    out->kind = line.kind == LineKind::Points ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    out->kind = static_cast<int32_t>(line.kind);
     out->coloured = line.markerColours.empty() ? 0 : 1;
     out->image_width = line.image.has_value() ? line.image->width : 0;
     out->image_height = line.image.has_value() ? line.image->height : 0;
@@ -2486,7 +2516,7 @@ plotcore_status plotcore_scene_legend(const plotcore_scene* scene, int64_t index
     out->text_x = entry.textAt.x();
     out->text_y = entry.textAt.y();
     out->name = entry.name.c_str();
-    out->kind = entry.kind == LineKind::Points ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    out->kind = static_cast<int32_t>(entry.kind);
     out->marker_shape = static_cast<int32_t>(entry.marker);
     out->marker_filled = entry.markerFilled ? 1 : 0;
     return PLOTCORE_OK;

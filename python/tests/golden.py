@@ -248,6 +248,10 @@ def run(script: Path) -> List[str]:
             xy, used = generate(w[1:])
             half = len(xy) // 2
             figure.add_points(xy[:half], xy[half:], _rest(line, 1 + used))
+        elif command == "path":
+            xy, used = generate(w[1:])
+            half = len(xy) // 2
+            figure.add_path(xy[:half], xy[half:], _rest(line, 1 + used))
         elif command == "point_values":
             figure.set_point_values(int(w[1]), generate(w[2:])[0])
         elif command == "point_colours":

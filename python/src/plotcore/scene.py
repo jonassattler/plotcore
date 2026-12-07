@@ -82,10 +82,13 @@ class Layer(enum.IntEnum):
 
 
 class LineKind(enum.IntEnum):
-    """What a line is: elements along the figure's x, or a scatter's points."""
+    """What a line is: elements along the figure's x, a scatter's points, or a
+    path's, drawn as a stroke in the order given -- which reaches a host as a
+    line does, as runs."""
 
     LINE = 0
     POINTS = 1
+    PATH = 2
 
 
 #: The forms of a line a scene can carry; `Figure.scene(forms=...)` takes

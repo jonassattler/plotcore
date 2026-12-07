@@ -331,20 +331,23 @@ pub struct Chrome {
     pub cursor_ink: Rgba,
 }
 
-/// What a line is: elements along the figure's x, or a scatter's points.
+/// What a line is: elements along the figure's x, a scatter's points, or a
+/// path's, drawn as a stroke in the order given -- which reaches a host as a
+/// line does, as runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineKind {
     #[default]
     Line,
     Points,
+    Path,
 }
 
 impl LineKind {
     fn of(raw: i32) -> Self {
-        if raw == sys::PLOTCORE_POINTS {
-            LineKind::Points
-        } else {
-            LineKind::Line
+        match raw {
+            sys::PLOTCORE_POINTS => LineKind::Points,
+            sys::PLOTCORE_PATH => LineKind::Path,
+            _ => LineKind::Line,
         }
     }
 }
@@ -1061,6 +1064,33 @@ impl Figure {
         // SAFETY: both slices are as long as the count, and copied in the call.
         check(unsafe {
             sys::plotcore_add_points(
+                self.raw(),
+                x.as_ptr(),
+                y.as_ptr(),
+                x.len() as i64,
+                name.as_ptr(),
+                &mut line,
+            )
+        })?;
+        Ok(line)
+    }
+
+    /// Copy points in as a path, an x and a y each, drawn as a stroke in the
+    /// order given -- turning back and closing on itself as a contour does;
+    /// NaN in either breaks it. Its index, among the lines. It is picked by
+    /// its segments and read by its name.
+    pub fn add_path(&mut self, x: &[f64], y: &[f64], name: &str) -> Result<i32> {
+        if x.len() != y.len() {
+            return Err(Error {
+                status: Status::Argument,
+                message: "a point is an x and a y: the two must be as long".into(),
+            });
+        }
+        let name = c_string(name)?;
+        let mut line = -1;
+        // SAFETY: both slices are as long as the count, and copied in the call.
+        check(unsafe {
+            sys::plotcore_add_path(
                 self.raw(),
                 x.as_ptr(),
                 y.as_ptr(),
@@ -2252,6 +2282,28 @@ mod tests {
         assert!(close(again.lines[2].colour, Rgba::new(1.0, 0.0, 0.0, 1.0)));
         assert!(figure.line_number(2, "colourValue").unwrap().is_nan());
         assert!(ramp_colour("rainbow", 0.5, false).is_err());
+    }
+
+    #[test]
+    fn a_path_turns_back_on_itself_and_is_picked_by_its_segments() {
+        let mut figure = Figure::new();
+        let x = [0.0, 4.0, 4.0, 0.0, 0.0, 2.0];
+        let y = [0.0, 0.0, 4.0, 4.0, 0.0, 2.0];
+        let line = figure.add_path(&x, &y, "contour").unwrap();
+        assert_eq!(figure.line_kind(line), LineKind::Path);
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.set_bool("legend", false).unwrap();
+        let scene = figure.scene().unwrap();
+        let drawn = &scene.lines[0];
+        assert_eq!(drawn.kind, LineKind::Path);
+        assert_eq!(drawn.runs.len(), 1);
+        assert_eq!(drawn.runs[0].len(), x.len());
+        // Two thirds along the first side, off it a little: the side's far end.
+        let (a, b) = (drawn.runs[0][0], drawn.runs[0][1]);
+        let picked = figure.point_at(a[0] + (b[0] - a[0]) * 0.66, a[1] - 3.0, 12.0, false).unwrap();
+        assert_eq!((picked.line, picked.element), (0, 1));
+        assert!(figure.set_line_time(line, Some(&[0.0; 6])).is_err());
+        assert!(figure.add_path(&[0.0, 1.0], &[0.0], "short").is_err());
     }
 
     #[test]

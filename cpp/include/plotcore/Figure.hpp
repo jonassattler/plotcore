@@ -1232,6 +1232,41 @@ private:
     /// Where the point (`x`, `y`) of the line drawn at `position` is drawn, in
     /// pane pixels from its corner.
     [[nodiscard]] Point placeOn(int position, const PlotView& pane, double x, double y) const;
+
+    // The kinds that are neither a line nor a scatter -- a path -- each drawn,
+    // read, picked and fitted by one function that asks which kind it is,
+    // in FigureKinds.cpp, rather than by a branch in every loop over the lines.
+
+    /// Whether a line of `kind` is one of those.
+    [[nodiscard]] static bool shaped(LineKind kind)
+    {
+        return kind != LineKind::Line && kind != LineKind::Points;
+    }
+    /// The line drawn at `position`, of one of those kinds, drawn for a scene.
+    void drawShape(int position, const PlotView& upright, const PlotView& pane,
+                   const LineWindow& window, const Layout& layout, const SceneRequest& request,
+                   DrawnLine& out);
+    /// What the line drawn at `position` has nearest (`px`, `py`), in pane
+    /// pixels from its corner: where, what, and how far.
+    struct ShapePick
+    {
+        double x = 0.0;
+        double y = 0.0;
+        double px = 0.0;
+        double py = 0.0;
+        long long element = -1;
+        double value = std::numeric_limits<double>::quiet_NaN();
+        /// From the pointer, in pixels.
+        double distance = std::numeric_limits<double>::infinity();
+        /// Whether what it found is under the pointer, which beats anything
+        /// only near it, as a scatter's dot does.
+        bool covers = false;
+    };
+    [[nodiscard]] std::optional<ShapePick> pickShape(int position, const PlotView& pane, double px,
+                                                     double py) const;
+    /// The least and greatest y the line drawn at `position` has over x from
+    /// `low` to `high`, for setXView; nothing when it has none there.
+    [[nodiscard]] std::optional<Span> shapeYWithin(int position, double low, double high) const;
     /// The selection of `line` as `tree` sees it, worked out again when either
     /// has changed; null when nothing of it is selected.
     [[nodiscard]] const PointSelection* selectionOf(int line, const PointTree& tree);

@@ -151,6 +151,17 @@ struct Plot::Line
     std::vector<std::string> labels;
     double pointXPositive = 0.0;
     LineExtent values;
+    // A path's points, in its order: what it spans is kept in pointX, pointY
+    // and pointXPositive, as a scatter's is.
+    std::vector<double> pathX;
+    std::vector<double> pathY;
+
+    /// Whether it is held whole and spans what its points span: a scatter or
+    /// a path, which a time base or the plot's x has no say in.
+    [[nodiscard]] bool pointed() const
+    {
+        return kind == LineKind::Points || kind == LineKind::Path;
+    }
 
     void forget() const
     {
@@ -217,6 +228,7 @@ long long Plot::pointDoubles() const
             held += (line->points.bytes() + static_cast<long long>(sizeof(double)) - 1) /
                     static_cast<long long>(sizeof(double));
         }
+        held += static_cast<long long>(line->pathX.size() + line->pathY.size());
     }
     return held;
 }
@@ -334,8 +346,9 @@ void Plot::finishLine(int line)
 void Plot::setLineReader(int line, LineReader reader)
 {
     Line& held = at(line);
-    if (held.kind == LineKind::Points) {
-        throw std::logic_error("plotcore::Plot: a scatter is held whole and reads nothing");
+    if (held.pointed()) {
+        throw std::logic_error(
+            "plotcore::Plot: a scatter or a path is held whole and reads nothing");
     }
     held.reader = std::move(reader);
     held.forget();
@@ -440,6 +453,48 @@ const std::vector<std::string>* Plot::pointLabels(int line) const
     return held.labels.empty() ? nullptr : &held.labels;
 }
 
+int Plot::addPath(const double* x, const double* y, long long count, std::string name)
+{
+    if (count < 0) {
+        throw std::invalid_argument("plotcore::Plot: a path has no fewer than no points");
+    }
+    if (count > 0 && (x == nullptr || y == nullptr)) {
+        throw std::invalid_argument("plotcore::Plot: a path's points need an x and a y each");
+    }
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Path;
+    line->length = count;
+    line->pathX.assign(x, x + count);
+    line->pathY.assign(y, y + count);
+    // What it spans counts only the points it draws: an x and a y both finite.
+    std::vector<double> xs;
+    std::vector<double> ys;
+    for (long long i = 0; i < count; ++i) {
+        if (std::isfinite(x[i]) && std::isfinite(y[i])) {
+            xs.push_back(x[i]);
+            ys.push_back(y[i]);
+        }
+    }
+    line->pointY = extentOf(ys);
+    const LineExtent across = extentOf(xs);
+    line->pointX = across.finite ? Span{across.minimum, across.maximum} : Span{0.0, 0.0};
+    line->pointXPositive = across.positive ? across.positiveMinimum : 0.0;
+    line->finished = true;
+    lines_.push_back(std::move(line));
+    fitAll();
+    return lineCount() - 1;
+}
+
+std::optional<PathPoints> Plot::drawPath(int line) const
+{
+    const Line& held = at(line);
+    if (held.kind != LineKind::Path) {
+        return std::nullopt;
+    }
+    return PathPoints{held.pathX, held.pathY};
+}
+
 LineKind Plot::kind(int line) const
 {
     return at(line).kind;
@@ -520,8 +575,8 @@ void Plot::setTime(const double* values, long long count)
 void Plot::setLineTime(int line, const double* values, long long count)
 {
     Line& held = at(line);
-    if (held.kind == LineKind::Points) {
-        throw std::logic_error("plotcore::Plot: a scatter's x is its own");
+    if (held.pointed()) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
     }
     held.time.assign(values, values + std::max<long long>(values == nullptr ? 0 : count, 0));
     orderOf(held.time, held.timeSorted, held.timeAscending);
@@ -532,8 +587,8 @@ void Plot::setLineTime(int line, const double* values, long long count)
 void Plot::setLineIndexAxis(int line, double start, double step)
 {
     Line& held = at(line);
-    if (held.kind == LineKind::Points) {
-        throw std::logic_error("plotcore::Plot: a scatter's x is its own");
+    if (held.pointed()) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
     }
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         throw std::invalid_argument("plotcore::Plot: an index axis is a finite start and step");
@@ -558,6 +613,11 @@ void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
     Line& held = at(line);
     if (held.kind == LineKind::Points) {
         throw std::logic_error("plotcore::Plot: a scatter's points join nothing to dash");
+    }
+    // A stretch is kept as a span of x, which a path that turns back has no
+    // use for: a path takes a dash whole, as LineSettings::dash.
+    if (held.kind == LineKind::Path) {
+        throw std::logic_error("plotcore::Plot: a path is dashed whole, by its setting");
     }
     if (count != 0 && (flags == nullptr || count != held.length)) {
         throw std::invalid_argument("plotcore::Plot: a flag an element, as many as the line has");
@@ -601,6 +661,13 @@ std::optional<Point> Plot::sampleAt(int line, long long element) const
             }
         }
         return std::nullopt;
+    }
+    if (held.kind == LineKind::Path) {
+        const auto at = static_cast<std::size_t>(element);
+        const double x = held.pathX[at];
+        const double y = held.pathY[at];
+        return std::isfinite(x) && std::isfinite(y) ? std::optional<Point>(Point(x, y))
+                                                    : std::nullopt;
     }
     double value = std::numeric_limits<double>::quiet_NaN();
     if (held.pyramid.baseBucket() == 1) {
@@ -699,7 +766,7 @@ void Plot::setView(double xLow, double xHigh, bool xLog)
 LineExtent Plot::extent(int line) const
 {
     const Line& held = at(line);
-    if (held.kind == LineKind::Points) {
+    if (held.pointed()) {
         return held.finished ? held.pointY : LineExtent{};
     }
     LineExtent found;
@@ -722,7 +789,7 @@ LineExtent Plot::extent(int line) const
 Span Plot::xExtent(int line) const
 {
     const Line& held = at(line);
-    if (held.kind == LineKind::Points) {
+    if (held.pointed()) {
         return held.pointX;
     }
     const long long count = held.length;
@@ -753,7 +820,7 @@ Span Plot::xExtent(int line) const
 double Plot::xPositiveMinimum(int line) const
 {
     const Line& held = at(line);
-    if (held.kind == LineKind::Points) {
+    if (held.pointed()) {
         return held.pointXPositive;
     }
     if (const std::vector<double>* time = timeOf(held)) {

@@ -628,6 +628,35 @@ static void contract(void)
     CHECK(plotcore_line_ready(figure, 1) == 1 && plotcore_line_length(figure, 1) == 500);
     plotcore_figure_free(figure);
 
+    /* A path: drawn in the order given, a line's runs, its x its own. */
+    figure = plotcore_figure_new();
+    plotcore_set_size(figure, 800, 500, 1);
+    {
+        const double px[5] = {0.0, 4.0, 4.0, 0.0, 0.0};
+        const double py[5] = {0.0, 0.0, 4.0, 4.0, 0.0};
+        int32_t path = -1;
+        CHECK(plotcore_add_path(figure, px, py, 5, "square", &path) == PLOTCORE_OK && path == 0);
+        CHECK(plotcore_add_path(figure, NULL, py, 5, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_line_kind(figure, 0) == PLOTCORE_PATH);
+        CHECK(plotcore_line_length(figure, 0) == 5 && plotcore_line_ready(figure, 0) == 1);
+        CHECK(plotcore_set_line_time(figure, 0, px, 5) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_line_index_axis(figure, 0, 0.0, 1.0) == PLOTCORE_ERROR_STATE);
+        const uint8_t flags[5] = {1, 1, 1, 1, 1};
+        CHECK(plotcore_set_line_dashed(figure, 0, flags, 5) == PLOTCORE_ERROR_STATE);
+        released = 0;
+        CHECK(plotcore_set_line_reader(figure, 0, readRamp, NULL, releaseContext) ==
+              PLOTCORE_ERROR_STATE);
+        CHECK(released == 1);
+        scene = plotcore_scene_new(figure);
+        CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
+        CHECK(info.kind == PLOTCORE_PATH && info.run_count == 1 && info.marker_count == 0);
+        const double* values = plotcore_scene_line_run_values(scene, 0, 0);
+        CHECK(values != NULL && fabs(values[2 * 2] - 4.0) < 1e-9 &&
+              fabs(values[2 * 2 + 1] - 4.0) < 1e-9);
+        plotcore_scene_free(scene);
+    }
+    plotcore_figure_free(figure);
+
     /* ...and when the figure goes. */
     figure = plotcore_figure_new();
     double one = 1.0;
@@ -1115,6 +1144,18 @@ static int runScript(const char* path, Out* out)
             }
             else {
                 status = plotcore_add_points(figure, xy, xy + n, n, rest(line, 1 + used), NULL);
+            }
+            free(xy);
+        }
+        else if (strcmp(command, "path") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            double* xy = generate(words + 1, count - 1, &n, &used);
+            if (xy == NULL || strcmp(words[1], "cloud") != 0) {
+                status = PLOTCORE_ERROR_ARGUMENT;
+            }
+            else {
+                status = plotcore_add_path(figure, xy, xy + n, n, rest(line, 1 + used), NULL);
             }
             free(xy);
         }

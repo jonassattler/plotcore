@@ -678,3 +678,32 @@ point_values 4 holes 50 10
 set_text pointDrawing markers
 scene
 set_text pointDrawing adaptive
+
+# --- paths ------------------------------------------------------------------------
+# A walk through a cloud in the order made, turning back and crossing itself,
+# beside a line on an index axis of its own: marked while every point is drawn,
+# picked by its segments and read by its name; dashed and wide, zoomed into so
+# it is cut at the pane's edges, fitted to a window of x, and flipped.
+clear
+path cloud 60 31 contour
+line ramp 40 0 0.025 beside
+line_index 1 0 0.025
+set_bool markers 1
+scene
+set_bool markers 0
+pick 400 250
+hover 400 250
+scene
+leave
+line_text 0 dash dashed
+line_number 0 width 2
+scene
+view 0.3 0.6 0.3 0.6
+scene
+x_view 0.2 0.4
+scene
+set_bool flipped 1
+reset
+scene
+set_bool flipped 0
+reset

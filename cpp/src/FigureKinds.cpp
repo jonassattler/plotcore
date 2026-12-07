@@ -1,0 +1,419 @@
+// SPDX-FileCopyrightText: 2026 Jonas Sattler
+// SPDX-License-Identifier: BSD-3-Clause
+
+// The kinds that are neither a line nor a scatter: drawn, read, picked and
+// fitted.
+//
+// Each is one question to the source with an answer that is no such line
+// (LineSource.hpp), and here each is one function that asks which kind it is,
+// rather than a branch in every loop over the lines in Figure.cpp: the loops
+// ask whether a line is shaped(), and hand it here. They are members of the
+// figure all the same, because what a line is drawn in -- its colour, its
+// strength, its width, its own y -- is the figure's, and a path drawn in a
+// colour worked out a second way would be a path in another colour.
+//
+// A path is the first. A line's x never goes back, and that is what lets it be
+// folded into columns; a contour goes any way and closes on itself, so it is
+// drawn in the order given, as a stroke, and nothing is folded. What it costs
+// is a walk of every point a frame, which a contour of a few thousand points
+// does not notice, and what keeps the walk's output down is thinning: a point
+// within half a device pixel of the last one drawn is not drawn, as the
+// stroke through it would not move.
+
+#include "plotcore/Figure.hpp"
+
+#include "FigureLayout.hpp"
+#include "plotcore/Palettes.hpp"
+#include "plotcore/Projection.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <optional>
+#include <vector>
+
+namespace plotcore {
+namespace {
+
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+// How far past the pane a path is drawn before it is cut, in pixels: far
+// enough that a wide stroke's end lies outside the border it is clipped to,
+// and no further, so a path that wanders off the pane is not a stroke out to
+// coordinates a host cannot hold.
+constexpr double kOverPixels = 8.0;
+
+double squared(double value)
+{
+    return value * value;
+}
+
+// The part of the segment from `from` to `to` inside the box from (x0, y0) to
+// (x1, y1) (Liang and Barsky), and whether each end had to be cut to it.
+struct Cut
+{
+    Point from;
+    Point to;
+    bool cutFrom = false;
+    bool cutTo = false;
+};
+
+std::optional<Cut> clipped(Point from, Point to, double x0, double y0, double x1, double y1)
+{
+    double t0 = 0.0;
+    double t1 = 1.0;
+    const double dx = to.x() - from.x();
+    const double dy = to.y() - from.y();
+    // p t <= q, for every edge.
+    const auto edge = [&](double p, double q) {
+        if (p == 0.0) {
+            return q >= 0.0;
+        }
+        const double r = q / p;
+        if (p < 0.0) {
+            if (r > t1) {
+                return false;
+            }
+            t0 = std::max(t0, r);
+        }
+        else {
+            if (r < t0) {
+                return false;
+            }
+            t1 = std::min(t1, r);
+        }
+        return true;
+    };
+    if (!edge(-dx, from.x() - x0) || !edge(dx, x1 - from.x()) || !edge(-dy, from.y() - y0) ||
+        !edge(dy, y1 - from.y())) {
+        return std::nullopt;
+    }
+    Cut out;
+    out.from = Point(from.x() + t0 * dx, from.y() + t0 * dy);
+    out.to = Point(from.x() + t1 * dx, from.y() + t1 * dy);
+    out.cutFrom = t0 > 0.0;
+    out.cutTo = t1 < 1.0;
+    return out;
+}
+
+// How far `at` is from the segment from `a` to `b`, squared, and how far along
+// it the nearest place is, from 0 at `a` to 1 at `b`.
+double toSegment(Point at, Point a, Point b, double& along)
+{
+    const double dx = b.x() - a.x();
+    const double dy = b.y() - a.y();
+    const double length = dx * dx + dy * dy;
+    along = length > 0.0
+                ? std::clamp(((at.x() - a.x()) * dx + (at.y() - a.y()) * dy) / length, 0.0, 1.0)
+                : 0.0;
+    return squared(at.x() - (a.x() + along * dx)) + squared(at.y() - (a.y() + along * dy));
+}
+
+// A triangle strip, as strokeRunInto() emits it, as a list of triangles.
+void trianglesOf(const std::vector<Point>& strip, std::vector<Point>& out)
+{
+    for (std::size_t i = 0; i + 2 < strip.size(); ++i) {
+        out.push_back(strip[i]);
+        out.push_back(strip[i + 1]);
+        out.push_back(strip[i + 2]);
+    }
+}
+
+// Where a path is on the upright pane of `view`, as runs: broken where a point
+// has no place on an axis, cut where it leaves the pane by more than
+// kOverPixels, and thinned within `close` pixels. `thinned` says whether any
+// point was left out, which is when its markers would mark something else.
+void pathOnPane(const PathPoints& path, const AxisMapping& xMap, const AxisMapping& yMap,
+                const PlotView& view, double close, std::vector<Point>& points,
+                std::vector<PlotRun>& runs, bool& thinned)
+{
+    const double x0 = -kOverPixels;
+    const double y0 = -kOverPixels;
+    const double x1 = view.width + kOverPixels;
+    const double y1 = view.height + kOverPixels;
+    bool open = false;
+    // The last point placed, uncut, and the last one thinned away, which a run
+    // ends on so that it ends where the path does.
+    std::optional<Point> previous;
+    std::optional<Point> held;
+    const auto begin = [&](Point at) {
+        runs.push_back(PlotRun{static_cast<int>(points.size()), 1});
+        points.push_back(at);
+        open = true;
+        held.reset();
+    };
+    const auto add = [&](Point at, bool keep) {
+        const Point& last = points.back();
+        if (!keep && squared(at.x() - last.x()) + squared(at.y() - last.y()) < close * close) {
+            held = at;
+            thinned = true;
+            return;
+        }
+        points.push_back(at);
+        ++runs.back().count;
+        held.reset();
+    };
+    const auto end = [&] {
+        if (!open) {
+            return;
+        }
+        if (held.has_value()) {
+            points.push_back(*held);
+            ++runs.back().count;
+            held.reset();
+        }
+        if (runs.back().count < 2) {
+            points.resize(points.size() - static_cast<std::size_t>(runs.back().count));
+            runs.pop_back();
+        }
+        open = false;
+    };
+    const std::size_t count = std::min(path.x.size(), path.y.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!xMap.draws(path.x[i]) || !yMap.draws(path.y[i])) {
+            end();
+            previous.reset();
+            continue;
+        }
+        const Point at(xMap.fractionOf(path.x[i]) * view.width,
+                       view.height - yMap.fractionOf(path.y[i]) * view.height);
+        if (!previous.has_value()) {
+            previous = at;
+            continue;
+        }
+        const std::optional<Cut> cut = clipped(*previous, at, x0, y0, x1, y1);
+        previous = at;
+        if (!cut.has_value()) {
+            end();
+            continue;
+        }
+        if (!open || cut->cutFrom) {
+            end();
+            begin(cut->from);
+        }
+        add(cut->to, cut->cutTo);
+        if (cut->cutTo) {
+            end();
+        }
+    }
+    end();
+}
+
+} // namespace
+
+void Figure::drawShape(int position, const PlotView& upright, const PlotView& pane,
+                       const LineWindow& window, const Layout& lay, const SceneRequest& request,
+                       DrawnLine& out)
+{
+    const Drawn& drawn = drawn_[static_cast<std::size_t>(position)];
+    const int index = drawn.line;
+    const int series = source().series(index);
+    const auto count = static_cast<int>(drawn_.size());
+    const FigureStyle& s = style_;
+    const SceneOptions& want = request.geometry;
+    const LineSettings own = lineSettings(index);
+    const PlotView view = viewOf(upright, window);
+
+    // What every kind has as a line has it: its colour, its strength -- solid
+    // on paper, as a line is -- and its width.
+    const Rgba colour = lineColour(index, position);
+    double opacity = settings_.paper ? 1.0
+                                     : seriesOpacity(series, count, settings_.highlighted,
+                                                     settings_.bundle, settings_.dark);
+    double width =
+        seriesWidth(series, settings_.highlighted, own.width > 0.0 ? own.width : s.lineWidth);
+    if (own.emphasised) {
+        opacity = 1.0;
+        width = std::max(width, s.accentWidth);
+    }
+    Rgba ink = colour;
+    ink.alpha *= opacity;
+    out.line = index;
+    out.kind = drawn.kind;
+    out.colour = ink;
+    out.width = width;
+    out.y = Span{view.yMin, view.yMax};
+    out.yLogarithmic = view.yLog;
+    out.own = window.own;
+    out.numbered = window.own && window.axis && settings_.frame == FrameKind::Full;
+    out.markerRadius = (own.markerSize > 0.0 ? own.markerSize : s.markerSize) / 2.0;
+    out.markerShape = own.marker;
+    out.markerFilled = own.markerFilled;
+    out.markerEdge = markerEdgeFor(out.markerRadius, s.accentWidth);
+
+    const AxisMapping xMap = mappingOver(view.xMin, view.xMax, view.xLog, 10.0);
+    const AxisMapping yMap = mappingOver(view.yMin, view.yMax, view.yLog, 10.0);
+    if (!xMap.usable || !yMap.usable || !(view.width > 0.0) || !(view.height > 0.0)) {
+        return;
+    }
+    const double ratio = std::max(view.pixelRatio, 1.0);
+    const PaneRect& a = lay.area;
+    // Upright to where it is drawn: turned onto a flipped pane, then moved to
+    // the pane's corner.
+    const auto onPane = [&](Point at) {
+        if (pane.transposed) {
+            at = transposedPoint(at, pane);
+        }
+        return Point(at.x() + a.x, at.y() + a.y);
+    };
+
+    std::vector<Point> points;
+    std::vector<PlotRun> runs;
+    bool thinned = false;
+    if (drawn.kind == LineKind::Path) {
+        if (const std::optional<PathPoints> path = source().drawPath(index)) {
+            pathOnPane(*path, xMap, yMap, view, 0.5 / ratio, points, runs, thinned);
+            // A marker marks a point, so only while every point is drawn, and
+            // only the ones on the pane.
+            if (own.markers.value_or(settings_.markers) && !thinned) {
+                const std::size_t n = std::min(path->x.size(), path->y.size());
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (!xMap.draws(path->x[i]) || !yMap.draws(path->y[i])) {
+                        continue;
+                    }
+                    const Point at(xMap.fractionOf(path->x[i]) * view.width,
+                                   view.height - yMap.fractionOf(path->y[i]) * view.height);
+                    if (at.x() >= 0.0 && at.x() <= view.width && at.y() >= 0.0 &&
+                        at.y() <= view.height) {
+                        out.markers.push_back(onPane(at));
+                    }
+                }
+            }
+        }
+    }
+
+    // Dashed as a line is: cut here, upright and before anything is made of the
+    // stroke, by length on the pane.
+    if (own.dash != Dash::Solid && !points.empty()) {
+        const std::vector<unsigned char> cut(points.size(), 1);
+        const bool dotted = own.dash == Dash::Dotted;
+        dashRuns(points, runs, cut, dotted ? std::max(width, 1.0) : s.dashLength,
+                 dotted ? s.dotGap : s.dashGap);
+    }
+    for (const PlotRun& run : runs) {
+        std::vector<Point> stroke;
+        std::vector<Point> values;
+        stroke.reserve(static_cast<std::size_t>(run.count));
+        for (int i = 0; i < run.count; ++i) {
+            const Point& at = points[static_cast<std::size_t>(run.first + i)];
+            stroke.push_back(onPane(at));
+            if (want.values) {
+                values.emplace_back(xMap.valueAt(at.x() / view.width),
+                                    yMap.valueAt(1.0 - at.y() / view.height));
+            }
+        }
+        if (want.triangles || want.strips) {
+            std::vector<Point> strip;
+            strokeRunInto(stroke.data(), static_cast<int>(stroke.size()), width,
+                          [&](double px, double py) { strip.emplace_back(px, py); });
+            if (want.triangles) {
+                trianglesOf(strip, out.triangles);
+            }
+            if (want.strips) {
+                out.strips.push_back(std::move(strip));
+            }
+        }
+        if (want.runs) {
+            out.runs.push_back(std::move(stroke));
+        }
+        if (want.values) {
+            out.values.push_back(std::move(values));
+        }
+    }
+}
+
+std::optional<Figure::ShapePick> Figure::pickShape(int position, const PlotView& pane, double px,
+                                                   double py) const
+{
+    const Drawn& drawn = drawn_[static_cast<std::size_t>(position)];
+    const PlotView view = viewOf(uprightView(pane), windowOf(position));
+    const AxisMapping xMap = mappingOver(view.xMin, view.xMax, view.xLog, 10.0);
+    const AxisMapping yMap = mappingOver(view.yMin, view.yMax, view.yLog, 10.0);
+    if (!xMap.usable || !yMap.usable || !(view.width > 0.0) || !(view.height > 0.0)) {
+        return std::nullopt;
+    }
+    Point at(px, py);
+    if (pane.transposed) {
+        at = uprightPoint(at, pane);
+    }
+    const auto placed = [&](double x, double y) {
+        return Point(xMap.fractionOf(x) * view.width,
+                     view.height - yMap.fractionOf(y) * view.height);
+    };
+    std::optional<ShapePick> best;
+    if (drawn.kind == LineKind::Path) {
+        // Picked by its segments, which is what is drawn: a pointer on a long
+        // straight stretch of a contour is on the contour, however far it is
+        // from either end. What is read is the nearer end, a point the path
+        // was given.
+        const std::optional<PathPoints> path = source().drawPath(drawn.line);
+        if (!path.has_value()) {
+            return std::nullopt;
+        }
+        const std::size_t n = std::min(path->x.size(), path->y.size());
+        double nearest = kInfinity;
+        std::size_t chosen = n;
+        std::optional<Point> previous;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!xMap.draws(path->x[i]) || !yMap.draws(path->y[i])) {
+                previous.reset();
+                continue;
+            }
+            const Point here = placed(path->x[i], path->y[i]);
+            double along = 0.0;
+            const double distance = previous.has_value()
+                                        ? toSegment(at, *previous, here, along)
+                                        : squared(at.x() - here.x()) + squared(at.y() - here.y());
+            if (distance < nearest) {
+                nearest = distance;
+                chosen = previous.has_value() && along < 0.5 ? i - 1 : i;
+                // The nearer end of a segment whose start was a break is still
+                // its start: the element before it is the one placed.
+                while (chosen < i &&
+                       !(xMap.draws(path->x[chosen]) && yMap.draws(path->y[chosen]))) {
+                    ++chosen;
+                }
+            }
+            previous = here;
+        }
+        if (chosen >= n) {
+            return std::nullopt;
+        }
+        ShapePick pick;
+        pick.x = path->x[chosen];
+        pick.y = path->y[chosen];
+        const Point on = placeOn(position, pane, pick.x, pick.y);
+        pick.px = on.x();
+        pick.py = on.y();
+        pick.element = static_cast<long long>(chosen);
+        pick.distance = std::sqrt(nearest);
+        best = pick;
+    }
+    return best;
+}
+
+std::optional<Span> Figure::shapeYWithin(int position, double low, double high) const
+{
+    const Drawn& drawn = drawn_[static_cast<std::size_t>(position)];
+    double least = kInfinity;
+    double most = -kInfinity;
+    if (drawn.kind == LineKind::Path) {
+        if (const std::optional<PathPoints> path = source().drawPath(drawn.line)) {
+            const std::size_t n = std::min(path->x.size(), path->y.size());
+            for (std::size_t i = 0; i < n; ++i) {
+                const double x = path->x[i];
+                const double y = path->y[i];
+                if (x >= low && x <= high && std::isfinite(y) && (!settings_.yLog || y > 0.0)) {
+                    least = std::min(least, y);
+                    most = std::max(most, y);
+                }
+            }
+        }
+    }
+    if (!(most >= least)) {
+        return std::nullopt;
+    }
+    return Span{least, most};
+}
+
+} // namespace plotcore

@@ -32,12 +32,19 @@
 // moved, scaled, stacked and hidden as a line is, and the axes are drawn over
 // both. What a figure asks of one is its extent, as of any line, and its points
 // (drawPoints); a source with no scatters answers neither, and has none.
+//
+// The other kinds are the same bargain. A path is points drawn in the order
+// given, which a contour needs and a line's x that never goes back cannot
+// give; each kind is a question with an answer that is no such line, so a
+// source that has none of them answers nothing and is asked nothing more.
 
 #include "plotcore/Camera.hpp"
 #include "plotcore/Levels.hpp"
 #include "plotcore/Projection.hpp"
 #include "plotcore/Scatter.hpp"
 
+#include <optional>
+#include <span>
 #include <string>
 
 namespace plotcore {
@@ -67,12 +74,21 @@ struct DrawnColumns
     int count = 0;
 };
 
-/// What a line is: elements along an x the plot gives them, or points that
-/// each carry an x of their own.
+/// What a line is: elements along an x the plot gives them, points that each
+/// carry an x of their own, or points drawn as a stroke in the order given.
 enum class LineKind
 {
     Line,
     Points,
+    Path,
+};
+
+/// A path's points, in the order they are drawn: an x and a y each, NaN in
+/// either a break. Borrowed from the source, on the terms of drawPoints.
+struct PathPoints
+{
+    std::span<const double> x;
+    std::span<const double> y;
 };
 
 class LineSource
@@ -207,6 +223,13 @@ public:
         (void)xLog;
         (void)yLog;
         return nullptr;
+    }
+    /// A path's points, or nothing for a line that is not one. Held whole: a
+    /// contour is a few thousand points, and a frame walks them all.
+    [[nodiscard]] virtual std::optional<PathPoints> drawPath(int line) const
+    {
+        (void)line;
+        return std::nullopt;
     }
 };
 
