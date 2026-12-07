@@ -1989,6 +1989,34 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_marked_squares_its_points_and_a_focus_rings_one() {
+        let x: Vec<f64> = (0..400).map(|i| (i % 20) as f64).collect();
+        let y: Vec<f64> = (0..400).map(|i| (i / 20) as f64).collect();
+        let mut figure = Figure::new();
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.add_points(&x, &y, "grid").unwrap();
+        figure.add_line(&[0.0, 19.0], "trend").unwrap();
+        figure.set_text("pointDrawing", "markers").unwrap();
+        figure.set_selection(0, &[3, 30, 300]).unwrap();
+        figure.set_text("selectionStyle", "mark").unwrap();
+        let over = |figure: &mut Figure, kind: MarkKind| -> Vec<Mark> {
+            let scene = figure.scene().unwrap();
+            scene.over.into_iter().filter(|m| m.layer == Layer::Data && m.kind == kind).collect()
+        };
+        assert_eq!(over(&mut figure, MarkKind::Box).len(), 3);
+        figure.set_number("focusLine", 0.0).unwrap();
+        figure.set_number("focusElement", 30.0).unwrap();
+        let rings = over(&mut figure, MarkKind::Circle);
+        let [px, py] = figure.pixel_at(x[30], y[30], None).unwrap();
+        assert_eq!(rings.len(), 1);
+        assert!((rings[0].x0 - px).abs() < 1e-9 && (rings[0].y0 - py).abs() < 1e-9);
+        figure.set_line_bool(1, "emphasised", true).unwrap();
+        assert_eq!(figure.scene().unwrap().lines.last().unwrap().line, 1);
+        figure.set_text("selectionStyle", "dim").unwrap();
+        assert!(over(&mut figure, MarkKind::Box).is_empty());
+    }
+
+    #[test]
     fn an_axis_the_host_names_is_numbered_with_its_words() {
         let mut figure = figure_of(&[vec![0.2, 0.9, 0.4, 0.6]]);
         let said = ["mass", "speed", "drag", "cost"];

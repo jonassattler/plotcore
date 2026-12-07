@@ -567,6 +567,36 @@ double Plot::xOfElement(const Line& line, long long i) const
     return startOf(line) + static_cast<double>(i) * stepOf(line);
 }
 
+std::optional<Point> Plot::sampleAt(int line, long long element) const
+{
+    const Line& held = at(line);
+    if (!held.finished || element < 0 || element >= held.length) {
+        return std::nullopt;
+    }
+    if (held.kind == LineKind::Points) {
+        // The tree is in its own order; a focus is one point, found once.
+        const PointTree& tree = held.points;
+        for (std::size_t slot = 0; slot < tree.element.size(); ++slot) {
+            if (tree.element[slot] == static_cast<std::uint64_t>(element)) {
+                return Point(tree.x[slot], tree.y[slot]);
+            }
+        }
+        return std::nullopt;
+    }
+    double value = std::numeric_limits<double>::quiet_NaN();
+    if (held.pyramid.baseBucket() == 1) {
+        value = held.pyramid.levels.front().values[static_cast<std::size_t>(element)];
+    }
+    else if (!held.reader || !held.reader(element, 1, &value)) {
+        return std::nullopt;
+    }
+    const double x = xOfElement(held, element);
+    if (!std::isfinite(value) || !std::isfinite(x)) {
+        return std::nullopt;
+    }
+    return Point(x, value);
+}
+
 std::vector<Span> Plot::dashedStretches(int line) const
 {
     const Line& held = at(line);

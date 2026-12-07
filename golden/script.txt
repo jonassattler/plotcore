@@ -556,3 +556,36 @@ ticks 1
 set_bool yAxis 1
 set_text grid loose
 scene
+
+# --- a selection marked, a focus, an emphasised line ----------------------------
+# Squares round the selected points and nothing dimmed; a ring round a point and
+# round a line's sample; one line drawn last and wide, the rest as they were.
+clear
+set_text pointDrawing markers
+points cloud 2000 7 cloud
+line ramp 50 0 0.02 trend
+line ramp 50 1 -0.02 fall
+line_index 1 0 0.02
+line_index 2 0 0.02
+select 0 5 50 500 1999
+set_text selectionStyle mark
+scene
+set_number focusLine 0
+set_number focusElement 50
+scene
+set_number focusLine 1
+set_number focusElement 10
+line_bool 2 emphasised 1
+scene
+set_bool flipped 1
+scene
+set_bool flipped 0
+state
+remove 1
+scene
+set_text selectionStyle dim
+set_number focusLine -1
+line_bool 1 emphasised 0
+clear_selection
+set_text pointDrawing adaptive
+scene

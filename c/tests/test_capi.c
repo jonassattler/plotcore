@@ -118,6 +118,9 @@ static void contract(void)
     CHECK(plotcore_set_line_bool(figure, 0, "pickable", 0) == PLOTCORE_OK);
     CHECK(plotcore_get_line_bool(figure, 0, "pickable", &pickable) == PLOTCORE_OK && pickable == 0);
     CHECK(plotcore_set_line_bool(figure, 0, "pickable", 1) == PLOTCORE_OK);
+    int emphasised = 1;
+    CHECK(plotcore_get_line_bool(figure, 0, "emphasised", &emphasised) == PLOTCORE_OK &&
+          emphasised == 0);
     CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);
@@ -510,6 +513,26 @@ static void contract(void)
     CHECK(plotcore_set_text(figure, "bandButton", "middle") == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_text(figure, "doubleClick", "empty") == PLOTCORE_OK);
     CHECK(plotcore_set_text(figure, "doubleClick", "fit") == PLOTCORE_OK);
+    /* A selection marked rather than dimmed; a focus, which names data and is
+     * no part of a view. */
+    CHECK(plotcore_set_text(figure, "selectionStyle", "glow") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_text(figure, "selectionStyle", "mark") == PLOTCORE_OK);
+    {
+        char style[8];
+        int64_t written = 0;
+        CHECK(plotcore_get_text(figure, "selectionStyle", style, sizeof style, &written) ==
+                  PLOTCORE_OK &&
+              strcmp(style, "mark") == 0);
+        double focus = 0;
+        CHECK(plotcore_get_number(figure, "focusLine", &focus) == PLOTCORE_OK && focus == -1);
+        CHECK(plotcore_set_number(figure, "focusLine", 0) == PLOTCORE_OK);
+        CHECK(plotcore_set_number(figure, "focusElement", 7) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "focusElement", &focus) == PLOTCORE_OK && focus == 7);
+        CHECK(plotcore_set_number(figure, "focusLine", NAN) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_number(figure, "focusLine", -1) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "focusLine", &focus) == PLOTCORE_OK && focus == -1);
+    }
+    CHECK(plotcore_set_text(figure, "selectionStyle", "dim") == PLOTCORE_OK);
     /* The crosshair reads a point's element and its value. */
     CHECK(plotcore_hover(figure, cx, cy) == PLOTCORE_OK);
     scene = plotcore_scene_new(figure);

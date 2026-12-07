@@ -510,6 +510,8 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           viewGestures xAxis yAxis pointClicks
  *   number  gridStepX gridStepY xLogBase yLogBase highlighted colours.from
  *           colours.to
+ *           focusLine focusElement (an element ringed over everything; -1
+ *           for none, and not written into a view)
  *           colourLogBase colourLow colourHigh
  *           fitXLow fitXHigh fitYLow fitYHigh (what a fit takes in beside the
  *           lines; NaN, as each is until set, for none)
@@ -519,13 +521,14 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           wheelZoom ("always" "control" "never")
  *           frame ("full" "bare")
  *           bandButton ("right" "left") doubleClick ("fit" "empty")
+ *           selectionStyle ("dim" "mark")
  *           colours.mode (a palette, a ramp, "same" or "range")
  *           pointDrawing ("markers" "image" "adaptive")
  *           colourMap (a ramp) colourLabel
  *   colour  colours.single colours.rangeFrom colours.rangeTo
  *
  * One line:
- *   bool    visible ownAxis axisFixed pickable legend
+ *   bool    visible ownAxis axisFixed pickable legend emphasised
  *   number  scale shift width (0: the style's lineWidth)
  *   text    axisLabel legendGroup markers ("" the figure's, "on" "off")
  *           dash ("solid" "dashed" "dotted")

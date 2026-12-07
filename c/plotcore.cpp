@@ -243,7 +243,7 @@ const Field<std::string FigureSettings::*> kTexts[] = {
 const Field<bool LineSettings::*> kLineBools[] = {
     {"visible", &LineSettings::visible},     {"ownAxis", &LineSettings::ownAxis},
     {"axisFixed", &LineSettings::axisFixed}, {"pickable", &LineSettings::pickable},
-    {"legend", &LineSettings::legend},
+    {"legend", &LineSettings::legend},       {"emphasised", &LineSettings::emphasised},
 };
 
 const Field<double LineSettings::*> kLineNumbers[] = {
@@ -1020,6 +1020,12 @@ plotcore_status plotcore_set_number(plotcore_figure* figure, const char* name, d
         else if (key == "highlighted") {
             settings.highlighted = value < 0.0 ? -1 : static_cast<int>(value);
         }
+        else if (key == "focusLine") {
+            settings.focusLine = value < 0.0 ? -1 : static_cast<int>(value);
+        }
+        else if (key == "focusElement") {
+            settings.focusElement = value < 0.0 ? -1 : static_cast<long long>(value);
+        }
         else if (key == "colours.from") {
             settings.colours.from = std::clamp(value, 0.0, 1.0);
         }
@@ -1079,6 +1085,12 @@ plotcore_status plotcore_set_text(plotcore_figure* figure, const char* name, con
         else if (key == "doubleClick") {
             if (!doubleClickOf(value, settings.doubleClick)) {
                 return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such double click: ") + value);
+            }
+        }
+        else if (key == "selectionStyle") {
+            if (!selectionStyleOf(value, settings.selectionStyle)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT,
+                            std::string("no such selection style: ") + value);
             }
         }
         else if (key == "pointDrawing") {
@@ -1161,6 +1173,12 @@ plotcore_status plotcore_get_number(const plotcore_figure* figure, const char* n
     else if (key == "highlighted") {
         answer = settings.highlighted;
     }
+    else if (key == "focusLine") {
+        answer = settings.focusLine;
+    }
+    else if (key == "focusElement") {
+        answer = static_cast<double>(settings.focusElement);
+    }
     else if (key == "colours.from") {
         answer = settings.colours.from;
     }
@@ -1224,6 +1242,9 @@ plotcore_status plotcore_get_text(const plotcore_figure* figure, const char* nam
         }
         if (key == "doubleClick") {
             return copyText(doubleClickName(settings.doubleClick), buffer, capacity, length);
+        }
+        if (key == "selectionStyle") {
+            return copyText(selectionStyleName(settings.selectionStyle), buffer, capacity, length);
         }
         if (key == "pointDrawing") {
             return copyText(pointDrawingName(settings.pointDrawing), buffer, capacity, length);

@@ -285,6 +285,21 @@ enum class DoubleClick
 [[nodiscard]] const char* doubleClickName(DoubleClick click);
 [[nodiscard]] bool doubleClickOf(const std::string& name, DoubleClick& out);
 
+/// How a scatter's selection is shown.
+enum class SelectionStyle
+{
+    /// Every point not selected at the strength of a line not highlighted:
+    /// the selection by contrast, which reads well on one scatter.
+    Dim,
+    /// Nothing dimmed, and a hollow square round each selected point drawn:
+    /// for a selection every view shares and tables change too, where
+    /// dimming the whole cloud at each change is too loud.
+    Mark,
+};
+
+[[nodiscard]] const char* selectionStyleName(SelectionStyle style);
+[[nodiscard]] bool selectionStyleOf(const std::string& name, SelectionStyle& out);
+
 /// Which button draws the band that selects points, with Shift.
 enum class BandButton
 {
@@ -404,6 +419,13 @@ struct FigureSettings
     BandButton bandButton = BandButton::Right;
     /// What a double click does.
     DoubleClick doubleClick = DoubleClick::Fit;
+    /// How a scatter's selection is shown.
+    SelectionStyle selectionStyle = SelectionStyle::Dim;
+    /// The focus: an element of a line or a scatter, ringed over everything,
+    /// which neither dims nor selects anything -- the run a table's cursor is
+    /// on. -1 for none. Not written into a view's state: it names data.
+    int focusLine = -1;
+    long long focusElement = -1;
     /// The colour axis: what a scatter's values are coloured through. A ramp,
     /// the whole of it, low values at its start unless reversed.
     std::string colourMap = "viridis";
@@ -460,6 +482,10 @@ struct LineSettings
     /// read, picked, selected or moved -- and drawn over the lines that are,
     /// as a preview over what it previews.
     bool pickable = true;
+    /// Drawn last, at FigureStyle::accentWidth and full strength, and nothing
+    /// else dimmed for it: what `highlighted` does for a series, for one line,
+    /// without taking anything from the others.
+    bool emphasised = false;
 };
 
 /// Which button a press came from.
@@ -1235,6 +1261,10 @@ private:
     /// What each scatter's last frame on the pane knew whole, by the line's
     /// number, so a pan walks only what it uncovers.
     std::map<int, PointMemory> pointMemory_;
+    /// The squares a frame's scatters drew round their selected points under
+    /// SelectionStyle::Mark, each a centre on the pane and a half side: found
+    /// where the points are placed, painted with the marks.
+    std::vector<std::pair<Point, double>> selectionMarks_;
     PointWalk pointsWalked_;
     FigureStyle style_;
     TextMeasure measure_;

@@ -127,6 +127,7 @@ public:
     /// scatter, whose points join nothing, refuses it.
     void setLineDashed(int line, const std::uint8_t* flags, long long count);
     [[nodiscard]] std::vector<Span> dashedStretches(int line) const override;
+    [[nodiscard]] std::optional<Point> sampleAt(int line, long long element) const override;
 
     // --- holding -----------------------------------------------------------
     /// The share of the machine the lines may hold between them, as a tier...

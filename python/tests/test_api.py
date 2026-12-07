@@ -464,3 +464,30 @@ def test_an_axis_the_host_names_is_numbered_and_ruled_with_its_words():
         figure.set_ticks("y", [math.nan], ["nan"])
     figure.set_ticks("x")
     assert "mass" not in written()
+
+
+def test_a_selection_marked_squares_its_points_and_a_focus_rings_one():
+    x, y = cloud(400)
+    figure = scatter_of(x, y)
+    figure.add_line(np.linspace(0.0, 1.0, 20), "trend")
+    figure.line(0).selection = [3, 30, 300]
+    figure.settings["selectionStyle"] = "mark"
+    scene = figure.scene()
+
+    def over(kind):
+        return [m for m in figure.scene().over
+                if m.layer == plotcore.Layer.DATA and m.kind == kind]
+
+    # Nothing dimmed: the points in the scatter's one colour, at its strength.
+    assert len(scene.lines[0].marker_colours) == 0 and scene.lines[0].colour[3] == 1.0
+    assert len(over(plotcore.MarkKind.BOX)) == 3
+    figure.settings["focusLine"] = 0
+    figure.settings["focusElement"] = 30
+    rings = over(plotcore.MarkKind.CIRCLE)
+    px, py = figure.pixel_at(x[30], y[30])
+    assert len(rings) == 1 and rings[0].x0 == pytest.approx(px) and rings[0].y0 == pytest.approx(py)
+    figure.line(1).settings["emphasised"] = True
+    assert figure.scene().lines[-1].line == 1
+    assert '"emphasised":true' in figure.state()
+    figure.settings["selectionStyle"] = "dim"
+    assert not over(plotcore.MarkKind.BOX)

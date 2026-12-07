@@ -21,6 +21,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <vector>
 
 using namespace plotcore;
@@ -4018,7 +4019,9 @@ TEST_CASE("the colour axis is written in a view and read back, and the selection
     CHECK(read.pointDrawing == PointDrawing::Image);
     CHECK_FALSE(read.pointGestures);
     CHECK(other.selectionCount(0) == 0);
-    CHECK(state.find("\"selection") == std::string::npos);
+    // The points selected are data, not a view; how a selection is shown is.
+    CHECK(state.find("\"selection\"") == std::string::npos);
+    CHECK(state.find("\"selectionStyle\":\"dim\"") != std::string::npos);
 }
 
 TEST_CASE("a pan of a scatter walks only what it uncovers", "[points][figure]")
@@ -5401,4 +5404,149 @@ TEST_CASE("an axis the host names is numbered and ruled at its values and nowher
         CHECK(bare.xAxis.grid.empty());
         CHECK(bare.xAxis.ticks.values.size() == 4);
     }
+}
+
+TEST_CASE("a selection marked rather than dimmed takes nothing from the cloud and squares what "
+          "it holds",
+          "[points][selection]")
+{
+    Figure figure = scatterOf(cloud(1000, 71));
+    const std::vector<long long> chosen{3, 500, 999};
+    figure.setSelection(0, chosen);
+    FigureSettings settings = figure.settings();
+    settings.selectionStyle = SelectionStyle::Mark;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    // Nothing is dimmed: every point at the scatter's own strength.
+    for (std::size_t i = 0; i < dots.markers.size(); ++i) {
+        const double alpha =
+            dots.markerColours.empty() ? dots.colour.alpha : dots.markerColours[i].alpha;
+        CHECK(alpha == Approx(1.0));
+    }
+    // A square round each selected point drawn, centred on it, over the lines.
+    const std::vector<Mark> squares = dataMarks(scene, Mark::Kind::Box, false);
+    REQUIRE(squares.size() == chosen.size());
+    for (const long long element : chosen) {
+        const auto it = std::find(dots.markerElements.begin(), dots.markerElements.end(),
+                                  static_cast<std::uint32_t>(element));
+        REQUIRE(it != dots.markerElements.end());
+        const Point at = dots.markers[static_cast<std::size_t>(it - dots.markerElements.begin())];
+        CHECK(std::count_if(squares.begin(), squares.end(), [&](const Mark& m) {
+                  return std::abs((m.from.x() + m.to.x()) / 2.0 - at.x()) < 1e-9 &&
+                         std::abs((m.from.y() + m.to.y()) / 2.0 - at.y()) < 1e-9 &&
+                         m.to.x() - m.from.x() > 2.0 * dots.markerRadius && m.fill.alpha == 0.0;
+              }) == 1);
+    }
+    // Dimmed as ever, there are none.
+    settings.selectionStyle = SelectionStyle::Dim;
+    figure.setSettings(settings);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Box, false).empty());
+    // A selected crowd is a field of squares, not one a point: never more
+    // than the pane holds side by side.
+    std::vector<long long> all(1000);
+    std::iota(all.begin(), all.end(), 0);
+    figure.setSelection(0, all);
+    settings.selectionStyle = SelectionStyle::Mark;
+    figure.setSettings(settings);
+    const Scene crowd = figure.scene();
+    const std::size_t many = dataMarks(crowd, Mark::Kind::Box, false).size();
+    CHECK(many > 10);
+    CHECK(many < crowd.lines.front().markers.size());
+}
+
+TEST_CASE("a focus rings its element over everything and neither dims nor selects",
+          "[points][selection]")
+{
+    Figure figure = scatterOf(cloud(1000, 71));
+    const Cloud c = cloud(1000, 71);
+    const std::vector<double> wave{0.2, 0.9, 0.4, 0.6, 0.3};
+    (void)figure.plot().addLine(wave.data(), static_cast<long long>(wave.size()), "wave");
+    FigureSettings settings = figure.settings();
+    settings.focusLine = 0;
+    settings.focusElement = 500;
+    figure.setSettings(settings);
+    Scene scene = figure.scene();
+    std::vector<Mark> rings = dataMarks(scene, Mark::Kind::Circle, false);
+    REQUIRE(rings.size() == 1);
+    const std::optional<Point> at = figure.pixelAt(c.x[500], c.y[500]);
+    REQUIRE(at.has_value());
+    CHECK(rings.front().from.x() == Approx(at->x()));
+    CHECK(rings.front().from.y() == Approx(at->y()));
+    CHECK(rings.front().radius > scene.lines.front().markerRadius);
+    CHECK(figure.selectionCount(0) == 0);
+    for (const Rgba& colour : scene.lines.front().markerColours) {
+        CHECK(colour.alpha == Approx(1.0));
+    }
+    // On a line it rings the element's sample.
+    settings.focusLine = 1;
+    settings.focusElement = 1;
+    figure.setSettings(settings);
+    rings = dataMarks(figure.scene(), Mark::Kind::Circle, false);
+    REQUIRE(rings.size() == 1);
+    const std::optional<Point> sample = figure.pixelAt(1.0, 0.9);
+    REQUIRE(sample.has_value());
+    CHECK(rings.front().from.x() == Approx(sample->x()));
+    CHECK(rings.front().from.y() == Approx(sample->y()));
+    // An element the line does not have, or a line taken away, rings nothing.
+    settings.focusElement = 5;
+    figure.setSettings(settings);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Circle, false).empty());
+    settings.focusElement = 1;
+    figure.setSettings(settings);
+    figure.removeLine(1);
+    CHECK(figure.settings().focusLine == -1);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Circle, false).empty());
+}
+
+TEST_CASE("an emphasised line is drawn last, wide and whole, and dims nothing else",
+          "[figure][highlight]")
+{
+    Figure figure = figureOf({{0.0, 1.0, 0.0, 1.0}, {1.0, 0.0, 1.0, 0.0}, {0.5, 0.5, 0.5, 0.5}});
+    const Scene before = figure.scene();
+    REQUIRE(before.lines.size() == 3);
+    LineSettings own = figure.lineSettings(0);
+    own.emphasised = true;
+    figure.setLineSettings(0, own);
+    const Scene after = figure.scene();
+    REQUIRE(after.lines.size() == 3);
+    CHECK(after.lines.back().line == 0);
+    CHECK(after.lines.back().width == Approx(figure.style().accentWidth));
+    CHECK(after.lines.back().colour.alpha == Approx(1.0));
+    for (std::size_t k = 0; k < 2; ++k) {
+        const DrawnLine& other = after.lines[k];
+        const auto was = std::find_if(before.lines.begin(), before.lines.end(),
+                                      [&](const DrawnLine& l) { return l.line == other.line; });
+        REQUIRE(was != before.lines.end());
+        CHECK(other.width == Approx(was->width));
+        CHECK(other.colour.alpha == Approx(was->colour.alpha));
+    }
+    // The legend keeps the lines' order.
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene listed = figure.scene();
+    REQUIRE(listed.legend.size() == 3);
+    CHECK(listed.legend.front().line == 0);
+}
+
+TEST_CASE("a focus on a line held coarser than its elements and with no reader rings nothing",
+          "[figure][selection]")
+{
+    Plot plot;
+    plot.setBudgetBytes(1 << 20);
+    std::vector<double> line(1000000);
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        line[i] = std::sin(static_cast<double>(i) * 1e-3);
+    }
+    const int index = plot.addLine(line.data(), static_cast<long long>(line.size()), "long");
+    CHECK_FALSE(plot.sampleAt(index, 1234).has_value());
+    plot.setLineReader(index, [&](long long first, long long count, double* out) {
+        std::copy_n(line.begin() + first, count, out);
+        return true;
+    });
+    const std::optional<Point> read = plot.sampleAt(index, 1234);
+    REQUIRE(read.has_value());
+    CHECK(read->x() == Approx(1234.0));
+    CHECK(read->y() == Approx(line[1234]));
 }
