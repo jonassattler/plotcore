@@ -238,6 +238,21 @@ enum class WheelZoom
 [[nodiscard]] const char* wheelZoomName(WheelZoom zoom);
 [[nodiscard]] bool wheelZoomOf(const std::string& name, WheelZoom& out);
 
+/// What is drawn around the pane.
+enum class FrameKind
+{
+    /// The numbers, the names, the title, the axes of lines of their own and
+    /// the colour bar, each where it has room.
+    Full,
+    /// The pane, its ground and its border, as large as the figure, and
+    /// nothing outside it: a cell of a grid of figures, whose axes are the
+    /// grid's.
+    Bare,
+};
+
+[[nodiscard]] const char* frameName(FrameKind frame);
+[[nodiscard]] bool frameOf(const std::string& name, FrameKind& out);
+
 /// Everything a reader chooses about the plot as a whole -- PlotSurface's
 /// drawing settings.
 struct FigureSettings
@@ -257,6 +272,15 @@ struct FigureSettings
     std::string title;
     std::string xLabel;
     std::string yLabel;
+    /// What is drawn around the pane. The legend, the grid and the reading
+    /// are in it, and keep their own settings.
+    FrameKind frame = FrameKind::Full;
+    /// Whether x's numbers and name are drawn beside the pane; without them
+    /// the gutter they would take is not taken. The grid keeps its setting.
+    bool xAxis = true;
+    /// The same for the common y axis. A line on an axis of its own keeps
+    /// that axis.
+    bool yAxis = true;
     bool legend = true;
     Corner legendCorner = Corner::TopRight;
     LineColours colours = LineColours::defaults(true);
@@ -279,6 +303,11 @@ struct FigureSettings
     /// or Alt and a drag, Alt and Control and the wheel, and Control and a
     /// click to put it back (#30).
     bool lineGestures = true;
+    /// Whether the view can be moved: a drag pans, the wheel zooms, a right
+    /// drag zooms to its band, a double click fits. Off, the view is the
+    /// host's, and the pointer still reads, selects and moves lines as the
+    /// other gestures say.
+    bool viewGestures = true;
     /// What the wheel does: a host whose figures sit in a page that scrolls
     /// leaves the plain wheel to the page, and asks takesWheel() which turns
     /// to hand over.

@@ -120,6 +120,16 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
     if common:
         _scale(across_scale, y_log, y_base, y0, y1)
     (ax.xaxis if flipped else ax.yaxis).set_visible(common)
+    # An axis the frame leaves out keeps its grid and loses its numbers, its
+    # ticks and its name: a bare frame leaves out both.
+    full = settings["frame"] == "full"
+    show_x, show_y = full and settings["xAxis"], full and settings["yAxis"]
+    for shown, axis in ((show_x, ax.yaxis if flipped else ax.xaxis),
+                        (show_y, ax.xaxis if flipped else ax.yaxis)):
+        if axis is ax.xaxis:
+            axis.set_tick_params(which="both", labelbottom=shown, bottom=shown)
+        else:
+            axis.set_tick_params(which="both", labelleft=shown, left=shown)
 
     grid = settings["grid"]
     ax.grid(False)
@@ -202,13 +212,14 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
             drawn.set_label(names[line.line])
             handles.append(drawn)
 
-    if settings["title"]:
+    if settings["title"] and full:
         ax.set_title(settings["title"], color=chrome.ink[:3])
     x_label, y_label = settings["xLabel"], settings["yLabel"]
-    (ax.set_ylabel if flipped else ax.set_xlabel)(x_label, color=chrome.ink[:3])
+    (ax.set_ylabel if flipped else ax.set_xlabel)(x_label if show_x else "", color=chrome.ink[:3])
     if common:
-        (ax.set_xlabel if flipped else ax.set_ylabel)(y_label, color=chrome.ink[:3])
-    if scene.colour_axis is not None:
+        (ax.set_xlabel if flipped else ax.set_ylabel)(y_label if show_y else "",
+                                                      color=chrome.ink[:3])
+    if scene.colour_axis is not None and full:
         _colour_bar(figure, scene, ax, extra)
     if handles and settings["legend"]:
         legend = ax.legend(handles=handles, loc=_CORNERS.get(settings["legendCorner"], "best"),

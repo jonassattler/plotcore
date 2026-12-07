@@ -72,6 +72,30 @@ def test_matplotlib_takes_the_scales_the_figure_has():
     assert ax.get_title() == "both logarithmic"
 
 
+def test_an_axis_left_out_and_a_bare_frame_keep_the_grid_and_number_nothing():
+    figure = plotcore.Figure()
+    figure.add_line(np.arange(1000.0), "ramp")
+    figure.settings["title"] = "a cell"
+    figure.settings["xLabel"] = "the x"
+    figure.settings["yLabel"] = "the y"
+    figure.settings["xAxis"] = False
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    ax.figure.canvas.draw()
+    assert ax.get_xlabel() == "" and ax.get_ylabel() == "the y"
+    assert not any(label.get_visible() for label in ax.xaxis.get_ticklabels())
+    assert any(label.get_visible() and label.get_text() for label in ax.yaxis.get_ticklabels())
+    assert any(line.get_visible() for line in ax.xaxis.get_gridlines())
+
+    figure.settings["xAxis"] = True
+    figure.settings["frame"] = "bare"
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    ax.figure.canvas.draw()
+    assert ax.get_title() == "" and ax.get_xlabel() == "" and ax.get_ylabel() == ""
+    for axis in (ax.xaxis, ax.yaxis):
+        assert not any(label.get_visible() for label in axis.get_ticklabels())
+        assert any(line.get_visible() for line in axis.get_gridlines())
+
+
 def test_an_axis_of_its_own_is_a_twin_with_that_window():
     figure = plotcore.Figure()
     figure.add_line(np.arange(1000.0), "common")

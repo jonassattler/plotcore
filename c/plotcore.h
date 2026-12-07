@@ -482,6 +482,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           paneMessage lineGestures legend bundle dark paper stacked
  *           colours.reversed colours.custom
  *           pointGestures colourReversed colourLog colourBar
+ *           viewGestures xAxis yAxis
  *   number  gridStepX gridStepY xLogBase yLogBase highlighted colours.from
  *           colours.to
  *           colourLogBase colourLow colourHigh
@@ -489,6 +490,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           legendCorner ("top-left" "top-right" "bottom-left" "bottom-right")
  *           drawing ("stroke" "bars" "adaptive")
  *           wheelZoom ("always" "control" "never")
+ *           frame ("full" "bare")
  *           colours.mode (a palette, a ramp, "same" or "range")
  *           pointDrawing ("markers" "image" "adaptive")
  *           colourMap (a ramp) colourLabel

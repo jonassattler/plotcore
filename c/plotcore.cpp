@@ -214,6 +214,9 @@ const Field<bool FigureSettings::*> kBools[] = {
     {"paneMessage", &FigureSettings::paneMessage},
     {"lineGestures", &FigureSettings::lineGestures},
     {"pointGestures", &FigureSettings::pointGestures},
+    {"viewGestures", &FigureSettings::viewGestures},
+    {"xAxis", &FigureSettings::xAxis},
+    {"yAxis", &FigureSettings::yAxis},
     {"colourReversed", &FigureSettings::colourReversed},
     {"colourLog", &FigureSettings::colourLog},
     {"colourBar", &FigureSettings::colourBar},
@@ -963,6 +966,11 @@ plotcore_status plotcore_set_text(plotcore_figure* figure, const char* name, con
                 return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such wheel: ") + value);
             }
         }
+        else if (key == "frame") {
+            if (!frameOf(value, settings.frame)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such frame: ") + value);
+            }
+        }
         else if (key == "pointDrawing") {
             if (!pointDrawingOf(value, settings.pointDrawing)) {
                 return fail(PLOTCORE_ERROR_ARGUMENT,
@@ -1091,6 +1099,9 @@ plotcore_status plotcore_get_text(const plotcore_figure* figure, const char* nam
         }
         if (key == "wheelZoom") {
             return copyText(wheelZoomName(settings.wheelZoom), buffer, capacity, length);
+        }
+        if (key == "frame") {
+            return copyText(frameName(settings.frame), buffer, capacity, length);
         }
         if (key == "pointDrawing") {
             return copyText(pointDrawingName(settings.pointDrawing), buffer, capacity, length);

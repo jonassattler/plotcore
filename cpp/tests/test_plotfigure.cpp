@@ -4228,3 +4228,145 @@ TEST_CASE("a wheel the figure does not take is left to the page", "[figure][view
     REQUIRE(again.restore(figure.state()));
     REQUIRE(again.settings().wheelZoom == WheelZoom::Control);
 }
+
+TEST_CASE("a bare frame is the pane and its border, as large as the figure", "[figure][frame]")
+{
+    Figure figure = figureOf({walk(5000), ramp(5000, 1e6, 1.0)}, 300.0, 200.0);
+    FigureSettings settings = figure.settings();
+    settings.title = "a title";
+    settings.xLabel = "x";
+    settings.yLabel = "y";
+    figure.setSettings(settings);
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(1, own);
+    const Scene full = figure.scene();
+    REQUIRE(full.area.x > 20.0);
+    REQUIRE(!full.sideAxes.empty());
+    REQUIRE(!full.texts().empty());
+
+    settings.frame = FrameKind::Bare;
+    figure.setSettings(settings);
+    const Scene bare = figure.scene();
+    const double rule = figure.style().ruleWidth;
+    REQUIRE(bare.area.x == 0.0);
+    REQUIRE(bare.area.y == 0.0);
+    REQUIRE(bare.area.width == 300.0 - rule);
+    REQUIRE(bare.area.height == 200.0 - rule);
+    REQUIRE(bare.texts().empty());  // no title, numbers or names, and no legend asked for
+    REQUIRE(bare.sideAxes.empty()); // the line's own axis is outside the pane
+    REQUIRE(bare.lines.size() == 2);
+    // The grid is in the pane, and keeps its setting.
+    long long rules = 0;
+    for (const Mark& mark : bare.under) {
+        rules += mark.layer == Mark::Layer::Grid ? 1 : 0;
+    }
+    REQUIRE(rules > 0);
+
+    Figure again = figureOf({walk(5000)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.settings().frame == FrameKind::Bare);
+}
+
+TEST_CASE("an axis left out takes its numbers, its name and its gutter with it", "[figure][frame]")
+{
+    for (const bool flipped : {false, true}) {
+        INFO("flipped " << flipped);
+        Figure figure = figureOf({walk(5000)});
+        FigureSettings settings = figure.settings();
+        settings.xLabel = "the x";
+        settings.yLabel = "the y";
+        settings.flipped = flipped;
+        figure.setSettings(settings);
+        const Scene both = figure.scene();
+        const auto named = [](const Scene& scene, const std::string& name) {
+            const std::vector<TextItem> texts = scene.texts();
+            return std::any_of(texts.begin(), texts.end(),
+                               [&](const TextItem& text) { return text.text == name; });
+        };
+        REQUIRE(named(both, "the x"));
+        REQUIRE(named(both, "the y"));
+
+        settings.xAxis = false;
+        figure.setSettings(settings);
+        const Scene noX = figure.scene();
+        REQUIRE_FALSE(named(noX, "the x"));
+        REQUIRE(named(noX, "the y"));
+        // x is the foot upright and the left side flipped: that gutter is gone.
+        if (flipped) {
+            REQUIRE(noX.area.x < both.area.x);
+        }
+        else {
+            REQUIRE(noX.area.height > both.area.height);
+        }
+        REQUIRE(noX.xAxis.ticks.values == both.xAxis.ticks.values); // still ruled at them
+
+        settings.xAxis = true;
+        settings.yAxis = false;
+        figure.setSettings(settings);
+        const Scene noY = figure.scene();
+        REQUIRE(named(noY, "the x"));
+        REQUIRE_FALSE(named(noY, "the y"));
+        if (flipped) {
+            REQUIRE(noY.area.height > both.area.height);
+        }
+        else {
+            REQUIRE(noY.area.x < both.area.x);
+        }
+        // Every text left is x's: its numbers and its name.
+        REQUIRE(noY.texts().size() < both.texts().size());
+    }
+}
+
+TEST_CASE("without view gestures the pointer reads, selects and moves lines, and the view stays",
+          "[figure][frame]")
+{
+    // Scatters, which read, are selected, and are moved and scaled as a line
+    // is -- two, because a lone line's axis is the common one.
+    Figure figure = figureOf({});
+    addCloud(figure, cloud(2000, 5, 0.0, 0.0));
+    addCloud(figure, cloud(2000, 6, 0.0, 0.0));
+    FigureSettings settings = figure.settings();
+    settings.viewGestures = false;
+    figure.setSettings(settings);
+    const Scene first = figure.scene();
+    const PaneRect a = first.area;
+    const std::array<double, 4> view = {first.x.low, first.x.high, first.y.low, first.y.high};
+    const auto still = [&] {
+        const Scene now = figure.scene();
+        return now.x.low == view[0] && now.x.high == view[1] && now.y.low == view[2] &&
+               now.y.high == view[3];
+    };
+    const double cx = a.x + a.width / 2.0;
+    const double cy = a.y + a.height / 2.0;
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    const Modifiers altControl{false, true, true};
+
+    REQUIRE_FALSE(figure.takesWheel(none));
+    figure.wheel(cx, cy, 360.0, none);
+    figure.press(cx, cy, Button::Left, none);
+    figure.move(cx + 80.0, cy + 30.0, none);
+    figure.release(cx + 80.0, cy + 30.0, Button::Left, none);
+    figure.press(cx - 100.0, cy - 60.0, Button::Right, none);
+    figure.move(cx + 100.0, cy + 60.0, none);
+    REQUIRE_FALSE(figure.scene().band.has_value());
+    figure.release(cx + 100.0, cy + 60.0, Button::Right, none);
+    figure.doubleClick(cx, cy, Button::Left);
+    REQUIRE(still());
+
+    // What is not the view's is the figure's still.
+    figure.hover(cx, cy);
+    REQUIRE(figure.scene().reading.valid);
+    figure.press(cx - 100.0, cy - 60.0, Button::Right, shift);
+    figure.move(cx + 100.0, cy + 60.0, shift);
+    REQUIRE(figure.scene().band.has_value());
+    figure.release(cx + 100.0, cy + 60.0, Button::Right, shift);
+    REQUIRE(figure.selectionCount(0) + figure.selectionCount(1) > 0);
+    REQUIRE(figure.takesWheel(altControl));
+    const int under = figure.lineAt(cx, cy, 1e6);
+    REQUIRE(under >= 0);
+    figure.wheel(cx, cy, 240.0, altControl);
+    REQUIRE(figure.lineSettings(under).scale != 1.0);
+    REQUIRE(still());
+}

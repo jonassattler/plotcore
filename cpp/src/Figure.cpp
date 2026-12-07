@@ -303,6 +303,13 @@ struct Figure::Layout
     double sideWidth = 0.0;
     double commonWidth = 0.0;
     double footHeight = 0.0;
+    /// Whether the side left of the pane and the foot are numbered, and what
+    /// each is named: by what is common, what is flipped, and which axes
+    /// the frame draws.
+    bool leftNumbered = false;
+    bool footNumbered = false;
+    std::string leftName;
+    std::string footName;
 
     /// The colour axis, while its bar is drawn: what it runs between, its
     /// numbers, and how wide the column right of the pane is that holds it.
@@ -769,13 +776,21 @@ Figure::Layout Figure::layout() const
     lay.titleHeight = measure_.height(TextRole::Title);
 
     const bool flipped = settings_.flipped;
-    const bool leftNumbered = flipped || lay.common;
-    const bool footNumbered = !flipped || lay.common;
-    const std::string& leftName = flipped ? settings_.xLabel : lay.common ? settings_.yLabel : "";
-    const std::string& footName = !flipped ? settings_.xLabel : lay.common ? settings_.yLabel : "";
+    const bool full = settings_.frame == FrameKind::Full;
+    const bool showX = full && settings_.xAxis;
+    const bool showY = full && settings_.yAxis && lay.common;
+    lay.leftNumbered = flipped ? showX : showY;
+    lay.footNumbered = flipped ? showY : showX;
+    lay.leftName = !lay.leftNumbered ? "" : flipped ? settings_.xLabel : settings_.yLabel;
+    lay.footName = !lay.footNumbered ? "" : flipped ? settings_.yLabel : settings_.xLabel;
+    const bool leftNumbered = lay.leftNumbered;
+    const bool footNumbered = lay.footNumbered;
+    const std::string& leftName = lay.leftName;
+    const std::string& footName = lay.footName;
 
-    // The side axes: every line drawn on a window of its own.
-    const auto count = static_cast<int>(drawn_.size());
+    // The side axes: every line drawn on a window of its own -- outside the
+    // pane, so not in a bare frame.
+    const auto count = full ? static_cast<int>(drawn_.size()) : 0;
     for (int k = 0; k < count; ++k) {
         const LineWindow window = windowOf(k);
         if (!window.own || !window.axis) {
@@ -794,10 +809,14 @@ Figure::Layout Figure::layout() const
     // PlotFrame.gutterTop, footCommonHeight, sideHeight and gutterBottom --
     // none of which depends on a number up the side, which is what lets the
     // height be settled before the left gutter is.
+    // A bare frame is the pane, a border's width short of the figure on the
+    // right and at the foot, where the border is drawn outside the pane.
     const double top =
-        s.gapS + (settings_.title.empty() ? 0.0 : std::ceil(lay.titleHeight) + s.gapS);
-    lay.footHeight = (footNumbered ? std::ceil(lay.tickHeight) + s.gapS : s.gapS) +
-                     (footName.empty() ? 0.0 : std::ceil(lay.nameHeight) + s.gapXS);
+        !full ? 0.0
+              : s.gapS + (settings_.title.empty() ? 0.0 : std::ceil(lay.titleHeight) + s.gapS);
+    lay.footHeight = !full ? s.ruleWidth
+                           : (footNumbered ? std::ceil(lay.tickHeight) + s.gapS : s.gapS) +
+                                 (footName.empty() ? 0.0 : std::ceil(lay.nameHeight) + s.gapXS);
     double sideHeight = 0.0;
     if (flipped && !lay.sides.empty()) {
         const double numbers = s.accentWidth + s.s3 + std::ceil(lay.tickHeight);
@@ -816,15 +835,17 @@ Figure::Layout Figure::layout() const
     // yValuesUp, which are what keep the left gutter out of a cycle with them.
     const CameraAxis& x = camera_.x;
     const CameraAxis& y = camera_.y;
+    // Ruled whether or not they are numbered: the grid is drawn at them.
     if (flipped) {
         lay.xTicks =
             tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, areaHeight, true, ticks);
-        lay.leftTicks = lay.xTicks;
     }
     else if (lay.common) {
         lay.yTicks =
             tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base, areaHeight, true, ticks);
-        lay.leftTicks = lay.yTicks;
+    }
+    if (leftNumbered) {
+        lay.leftTicks = flipped ? lay.xTicks : lay.yTicks;
     }
 
     // Each side column, from the outside in: its name, its numbers, a gap, a
@@ -858,15 +879,16 @@ Figure::Layout Figure::layout() const
                                            ? 0.0
                                            : measure_.width(label.exponent, TextRole::TickMinor)));
     }
-    lay.commonWidth = !leftNumbered
+    lay.commonWidth = !full ? 0.0
+                      : !leftNumbered
                           ? s.gapS
                           : std::max(s.labelMargin, std::ceil(widest) + s.gapM) +
                                 (leftName.empty() ? 0.0 : std::ceil(lay.nameHeight) + s.gapXS);
     const double left = sideWidth + lay.commonWidth;
     // The colour bar's column, right of the pane: a gap, the bar, a tick, a
     // gap, its numbers and its name -- or the plain gutter, without a bar.
-    double right = s.s9;
-    if (settings_.colourBar && colourWindow(lay.colourLow, lay.colourHigh)) {
+    double right = full ? s.s9 : s.ruleWidth;
+    if (full && settings_.colourBar && colourWindow(lay.colourLow, lay.colourHigh)) {
         lay.colourBar = true;
         lay.colourTicks = tickValues(lay.colourLow, lay.colourHigh, settings_.colourLog,
                                      settings_.colourLogBase, areaHeight, true, ticks);
@@ -890,7 +912,6 @@ Figure::Layout Figure::layout() const
             lay.yTicks = tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base,
                                     lay.area.width, false, ticks);
         }
-        lay.footTicks = lay.yTicks;
         for (Layout::Side& side : lay.sides) {
             side.ticks = tickValues(side.window.low, side.window.high, side.window.logarithmic,
                                     y.base, lay.area.width, false, ticks);
@@ -899,7 +920,9 @@ Figure::Layout Figure::layout() const
     else {
         lay.xTicks = tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, lay.area.width,
                                 false, ticks);
-        lay.footTicks = lay.xTicks;
+    }
+    if (footNumbered) {
+        lay.footTicks = flipped ? lay.yTicks : lay.xTicks;
     }
     return lay;
 }
@@ -1043,6 +1066,22 @@ bool wheelZoomOf(const std::string& name, WheelZoom& out)
     for (const WheelZoom zoom : {WheelZoom::Always, WheelZoom::Control, WheelZoom::Never}) {
         if (name == wheelZoomName(zoom)) {
             out = zoom;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* frameName(FrameKind frame)
+{
+    return frame == FrameKind::Bare ? "bare" : "full";
+}
+
+bool frameOf(const std::string& name, FrameKind& out)
+{
+    for (const FrameKind frame : {FrameKind::Full, FrameKind::Bare}) {
+        if (name == frameName(frame)) {
+            out = frame;
             return true;
         }
     }
@@ -1352,7 +1391,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     out.y = Span{view.yMin, view.yMax};
     out.yLogarithmic = view.yLog;
     out.own = window.own;
-    out.numbered = window.own && window.axis;
+    out.numbered = window.own && window.axis && settings_.frame == FrameKind::Full;
 
     const PointTree* tree = source().drawPoints(index, view.xLog, view.yLog);
     // The tree's logarithms are decimal whatever the axes are numbered in: a
@@ -1852,7 +1891,7 @@ Scene Figure::compose(const SceneRequest& request)
         drawnLine.y = Span{view.yMin, view.yMax};
         drawnLine.yLogarithmic = view.yLog;
         drawnLine.own = window.own;
-        drawnLine.numbered = window.own && window.axis;
+        drawnLine.numbered = window.own && window.axis && settings_.frame == FrameKind::Full;
         // Across a column a bar is on device pixels, which needs the pane's own
         // edge to be: at a ratio of one and a half, a gutter of a whole logical
         // pixel may not land on one. A stroke beside bars stands on the same
@@ -2069,7 +2108,7 @@ Scene Figure::compose(const SceneRequest& request)
         addText(lay.leftTicks.texts[i], Point(a.x - s.gapS, upY(f)), TextItem::Align::End,
                 TextItem::Align::Middle, TextRole::Tick, chrome.ink);
     }
-    const bool footNumbered = !settings_.flipped || lay.common;
+    const bool footNumbered = lay.footNumbered;
     if (footNumbered) {
         for (std::size_t i = 0; i < lay.footTicks.values.size(); ++i) {
             const double f = footFraction(lay.footTicks.values[i]);
@@ -2099,7 +2138,7 @@ Scene Figure::compose(const SceneRequest& request)
         settings_.flipped ? scene.xAxis.minor : scene.yAxis.minor;
     const std::vector<MinorNumber>& footMinor =
         settings_.flipped ? scene.yAxis.minor : scene.xAxis.minor;
-    if (settings_.flipped || lay.common) {
+    if (lay.leftNumbered) {
         for (const MinorNumber& number : leftMinor) {
             addText(TickLabel{number.text, "", number.text}, Point(a.x - s.gapS, upY(number.at)),
                     TextItem::Align::End, TextItem::Align::Middle, TextRole::TickMinor, chrome.ink);
@@ -2114,12 +2153,8 @@ Scene Figure::compose(const SceneRequest& request)
     }
 
     // The names and the title, each cut to the side it names.
-    const std::string& leftName = settings_.flipped ? settings_.xLabel
-                                  : lay.common      ? settings_.yLabel
-                                                    : std::string();
-    const std::string& footName = !settings_.flipped ? settings_.xLabel
-                                  : lay.common       ? settings_.yLabel
-                                                     : std::string();
+    const std::string& leftName = lay.leftName;
+    const std::string& footName = lay.footName;
     if (!leftName.empty()) {
         addName(leftName,
                 Point(lay.sideWidth + std::ceil(lay.nameHeight) / 2.0, a.y + a.height / 2.0),
@@ -2131,7 +2166,7 @@ Scene Figure::compose(const SceneRequest& request)
                       bottom + (footNumbered ? s.s3 + std::ceil(lay.tickHeight) : 0.0) + s.gapXS),
                 TextItem::Align::Start, a.width, 0.0, chrome.ink);
     }
-    if (!settings_.title.empty()) {
+    if (!settings_.title.empty() && settings_.frame == FrameKind::Full) {
         TextItem title;
         title.text = title.base = elided(settings_.title, a.width, TextRole::Title);
         title.at = Point(a.x + a.width / 2.0, s.gapS);
@@ -3095,6 +3130,9 @@ void Figure::wheel(double px, double py, double angleDelta, Modifiers modifiers)
         }
         return;
     }
+    if (!settings_.viewGestures) {
+        return;
+    }
     // Where the zoom is heading goes to the lines before the window it makes
     // does (PlotSurface.pushZoomFocus), so that whatever is read for it is read
     // towards the pointer.
@@ -3114,15 +3152,21 @@ bool Figure::takesWheel(Modifiers modifiers) const
     // every figure under the pointer takes it as a zoom (egui_plot's
     // allow_scroll). So a host asks first, and hands over only what is the
     // figure's.
+    bool figures = true;
     switch (settings_.wheelZoom) {
     case WheelZoom::Never:
-        return false;
+        figures = false;
+        break;
     case WheelZoom::Control:
-        return modifiers.control;
+        figures = modifiers.control;
+        break;
     case WheelZoom::Always:
         break;
     }
-    return true;
+    // ...and only what it does something with: a line scaled, or the view
+    // zoomed while the view is the figure's to move.
+    const bool scalesLine = modifiers.alt && modifiers.control && settings_.lineGestures;
+    return figures && (scalesLine || settings_.viewGestures);
 }
 
 void Figure::press(double px, double py, Button button, Modifiers modifiers)
@@ -3141,13 +3185,13 @@ void Figure::press(double px, double py, Button button, Modifiers modifiers)
     // nothing older.
     beforeClick_.reset();
     if (button == Button::Right) {
-        drag_ = Drag::Band;
         // With Shift, the band is a selection of what it holds rather than a
         // window to zoom to -- while there is a scatter to select from.
         selecting_ = modifiers.shift && settings_.pointGestures &&
                      std::any_of(drawn_.begin(), drawn_.end(),
                                  [](const Drawn& line) { return line.kind == LineKind::Points; });
         adding_ = selecting_ && modifiers.control;
+        drag_ = selecting_ || settings_.viewGestures ? Drag::Band : Drag::None;
         return;
     }
     if (settings_.lineGestures &&
@@ -3173,7 +3217,7 @@ void Figure::move(double px, double py, Modifiers)
     banding_ =
         banding_ || (drag_ == Drag::Band && (std::abs(px - pressed_.x()) > style_.dragDistance ||
                                              std::abs(py - pressed_.y()) > style_.dragDistance));
-    if (drag_ == Drag::Pan) {
+    if (drag_ == Drag::Pan && settings_.viewGestures) {
         camera_.panBy(dx, dy);
         // A drag has nowhere it is heading (PlotSurface.panBy).
         source().clearFocus();
@@ -3239,7 +3283,9 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
 
 void Figure::doubleClick(double, double, Button button)
 {
-    if (button == Button::Left) {
+    // Without view gestures there is no fit to undo the first click for: the
+    // double click is two clicks, and the host's.
+    if (button == Button::Left && settings_.viewGestures) {
         drag_ = Drag::None;
         banding_ = false;
         // Its first click was a click and selected what it fell on; a double
@@ -3316,6 +3362,10 @@ std::string Figure::state(bool withLines) const
         .set("lineGestures", Value::of(settings_.lineGestures))
         .set("drawing", Value::of(std::string(drawingName(settings_.drawing))))
         .set("wheelZoom", Value::of(std::string(wheelZoomName(settings_.wheelZoom))))
+        .set("frame", Value::of(std::string(frameName(settings_.frame))))
+        .set("xAxis", Value::of(settings_.xAxis))
+        .set("yAxis", Value::of(settings_.yAxis))
+        .set("viewGestures", Value::of(settings_.viewGestures))
         .set("pointDrawing", Value::of(std::string(pointDrawingName(settings_.pointDrawing))))
         .set("pointGestures", Value::of(settings_.pointGestures))
         .set("colourMap", Value::of(settings_.colourMap))
@@ -3370,6 +3420,10 @@ bool Figure::restore(const std::string& text)
     next.lineGestures = root.boolOr("lineGestures", next.lineGestures);
     (void)drawingOf(root.textOr("drawing", drawingName(next.drawing)), next.drawing);
     (void)wheelZoomOf(root.textOr("wheelZoom", wheelZoomName(next.wheelZoom)), next.wheelZoom);
+    (void)frameOf(root.textOr("frame", frameName(next.frame)), next.frame);
+    next.xAxis = root.boolOr("xAxis", next.xAxis);
+    next.yAxis = root.boolOr("yAxis", next.yAxis);
+    next.viewGestures = root.boolOr("viewGestures", next.viewGestures);
     (void)pointDrawingOf(root.textOr("pointDrawing", pointDrawingName(next.pointDrawing)),
                          next.pointDrawing);
     next.pointGestures = root.boolOr("pointGestures", next.pointGestures);

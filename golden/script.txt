@@ -319,3 +319,27 @@ wheel 300 250 240 shift|control
 zoom
 scene
 set_text wheelZoom always
+
+# --- a bare cell, an axis left out, and a view the host keeps ------------------
+reset
+set_text title a cell
+set_text xLabel the x
+set_text yLabel the y
+set_bool xAxis 0
+scene
+set_bool xAxis 1
+set_bool yAxis 0
+scene
+set_bool yAxis 1
+set_text frame bare
+scene
+set_bool viewGestures 0
+takes_wheel none
+wheel 300 250 360 none
+press 300 250 left none
+move 380 280 none
+release 380 280 left none
+double 300 250 left
+zoom
+set_bool viewGestures 1
+set_text frame full

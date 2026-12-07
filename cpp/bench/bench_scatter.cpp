@@ -19,6 +19,11 @@
 // and a zoom across alone, the walk's worst case: a node fits a cell only when
 // it fits the narrower of its sides.
 //
+// `--grid` draws a pairs grid instead: six parameters, every pair of them a
+// bare figure (frame = bare, no gestures of the view), 36 a frame -- what
+// metasim's design view draws, and what it costs a frame to draw them all,
+// the first frame and every one after it.
+//
 // `--smoke` runs a little of it and fails on a count that is wrong. Durations
 // are printed and never asserted.
 
@@ -32,11 +37,13 @@
 #include <QPainter>
 #endif
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -245,6 +252,98 @@ void setUp(Figure& figure, const Kind& kind, PointDrawing drawing)
     figure.setSettings(settings);
 }
 
+/// A pairs grid: `parameters` columns of `rows` samples each, a bare figure
+/// `cell` pixels square for every pair, the column's parameter along x and
+/// the row's up y.
+struct PairsGrid
+{
+    double cell = 0.0;
+    std::vector<std::vector<double>> columns;
+    std::vector<std::unique_ptr<Figure>> cells;
+};
+
+PairsGrid pairsGrid(int parameters, long long rows, double cell)
+{
+    PairsGrid grid;
+    grid.cell = cell;
+    Noise noise(23);
+    for (int p = 0; p < parameters; ++p) {
+        std::vector<double> column(static_cast<std::size_t>(rows));
+        for (double& value : column) {
+            // Each parameter leans on the one before, so some cells are a band
+            // and some a square.
+            const double own = noise();
+            value = p == 0 ? own : 0.5 * own + 0.5 * grid.columns.back()[&value - column.data()];
+        }
+        grid.columns.push_back(std::move(column));
+    }
+    for (int row = 0; row < parameters; ++row) {
+        for (int column = 0; column < parameters; ++column) {
+            auto figure = std::make_unique<Figure>();
+            figure->setSize(cell, cell, 1.0);
+            const std::vector<double>& x = grid.columns[static_cast<std::size_t>(column)];
+            const std::vector<double>& y = grid.columns[static_cast<std::size_t>(row)];
+            (void)figure->plot().addPoints(x.data(), y.data(), rows);
+            FigureSettings settings = figure->settings();
+            settings.frame = FrameKind::Bare;
+            settings.viewGestures = false;
+            settings.legend = false;
+            settings.cursor = false;
+            settings.grid = GridMode::None;
+            figure->setSettings(settings);
+            grid.cells.push_back(std::move(figure));
+        }
+    }
+    return grid;
+}
+
+struct GridResult
+{
+    double firstMs = 0.0;
+    double steadyMs = 0.0;
+    double firstNodes = 0.0;
+    double steadyNodes = 0.0;
+    double drawn = 0.0;
+    int bare = 0;
+};
+
+/// The grid's first frame, then `frames` more with nothing changed, each
+/// frame a scene of every cell.
+GridResult runGrid(PairsGrid& grid, const std::function<void(const Scene&)>& paint, int frames)
+{
+    GridResult result;
+    const auto frame = [&](bool first) {
+        const auto start = Clock::now();
+        double nodes = 0.0;
+        for (const std::unique_ptr<Figure>& figure : grid.cells) {
+            const PointWalk before = figure->pointsWalked();
+            const Scene scene = figure->scene();
+            paint(scene);
+            nodes += static_cast<double>(figure->pointsWalked().nodes - before.nodes);
+            if (first) {
+                result.drawn += static_cast<double>(figure->pointsWalked().drawn - before.drawn);
+                const double rule = figure->style().ruleWidth;
+                result.bare += scene.area.x == 0.0 && scene.area.y == 0.0 &&
+                                       scene.area.width == grid.cell - rule &&
+                                       scene.area.height == grid.cell - rule
+                                   ? 1
+                                   : 0;
+            }
+        }
+        return std::pair{std::chrono::duration<double, std::milli>(Clock::now() - start).count(),
+                         nodes};
+    };
+    const auto [firstMs, firstNodes] = frame(true);
+    result.firstMs = firstMs;
+    result.firstNodes = firstNodes;
+    for (int i = 0; i < frames; ++i) {
+        const auto [ms, nodes] = frame(false);
+        result.steadyMs += ms / frames;
+        result.steadyNodes += nodes / frames;
+    }
+    return result;
+}
+
 /// A little of it, failing on a count that is wrong.
 int smoke()
 {
@@ -275,6 +374,15 @@ int smoke()
     setUp(few, kClouds[0], PointDrawing::Adaptive);
     const Result dots = run(few, none, Gesture::Pan, 5);
     expect(dots.images == 0.0 && dots.drawn > 100.0, "a sparse one is markers");
+
+    PairsGrid grid = pairsGrid(6, 5000, 120.0);
+    const GridResult pairs = runGrid(grid, none, 3);
+    std::printf("a pairs grid of 36: %.0f nodes the first frame, %.0f a frame after it\n",
+                pairs.firstNodes, pairs.steadyNodes);
+    expect(pairs.bare == 36, "every cell of the grid is its pane, bare");
+    expect(pairs.firstNodes <= 36.0 * 5.0 * 120.0 * 120.0,
+           "the grid's first frame visits its panes, not its points");
+    expect(pairs.drawn > 0.0 && pairs.drawn <= 36.0 * 5000.0, "...and draws its points");
     std::printf(failures == 0 ? "all counts as they should be\n" : "%d counts wrong\n", failures);
     return failures == 0 ? 0 : 1;
 }
@@ -287,11 +395,37 @@ int main(int argc, char** argv)
     QApplication application(argc, argv);
 #endif
     bool quick = false;
+    bool pairs = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--smoke") == 0) {
             return smoke();
         }
         quick = quick || std::strcmp(argv[i], "--quick") == 0;
+        pairs = pairs || std::strcmp(argv[i], "--grid") == 0;
+    }
+    if (pairs) {
+        std::printf("A pairs grid of six parameters, 36 bare figures of 160 by 160, in ms a\n"
+                    "frame of all of them: the first, and one with nothing changed.\n\n");
+        std::printf("%9s %9s %9s %11s %11s %9s\n", "rows", "first", "steady", "nodes first",
+                    "nodes after", "drawn");
+        for (const long long rows : {1000LL, 10000LL, 100000LL}) {
+            PairsGrid grid = pairsGrid(6, rows, 160.0);
+#ifdef PLOTCORE_BENCH_QT
+            plotcore::qt::PlotWidget host;
+            QImage image(160, 160, QImage::Format_ARGB32_Premultiplied);
+            const std::function<void(const Scene&)> paint = [&](const Scene& scene) {
+                QPainter painter(&image);
+                host.paintScene(painter, scene);
+            };
+#else
+            const std::function<void(const Scene&)> paint = [](const Scene&) {};
+#endif
+            const GridResult r = runGrid(grid, paint, quick ? 5 : 20);
+            std::printf("%9lld %9.2f %9.2f %11.0f %11.0f %9.0f\n", rows, r.firstMs, r.steadyMs,
+                        r.firstNodes, r.steadyNodes, r.drawn);
+            std::fflush(stdout);
+        }
+        return 0;
     }
     const int width = 1100;
     const int height = 480;
