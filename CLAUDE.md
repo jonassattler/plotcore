@@ -45,9 +45,12 @@ ctest --test-dir build --output-on-failure
   one Windows folder each and `verify.ps1` checks one; they need Windows.
 
 CI is `.github/workflows/ci.yml`: C++ and C, the Qt widget, Python and Rust,
-each built and tested on Linux and Windows; then every demo packaged for both,
-one artefact per demo per platform. It builds, tests and uploads artefacts;
-it publishes nothing.
+each built and tested on Linux and Windows, and C++ and Rust on macOS too;
+then every demo packaged for Linux and Windows, one artefact per demo per
+platform. It builds, tests and uploads artefacts; it publishes nothing. macOS
+is built for 13.3 and newer, the first whose C++ library writes a double with
+`std::to_chars` (`CMakeLists.txt` says so before `project()`); one without
+`from_chars` for a double reads one through `cpp/src/Numbers.*`.
 
 ## Releasing
 
@@ -96,8 +99,8 @@ each define their own targets.
 
 | Path | What it is |
 |---|---|
-| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives). `cpp/src/Json.*` is private. |
-| `cpp/bench/` | `plotcore-bench`, what each way of drawing a line costs and how still it holds, over the demos' signals; `plotcore-bench-qt` is the same through the widget, where painting is most of a frame. `plotcore-bench-scatter` (and `-qt`) is the same for scatters, over clouds that tell the walk's cases apart. Each `--smoke` is a ctest test, and asserts counts. |
+| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives). `cpp/src/Json.*` and `cpp/src/Numbers.*` are private. |
+| `cpp/bench/` | `plotcore-bench`, what each way of drawing a line costs and how still it holds, over the demos' signals; `plotcore-bench-qt` is the same through the widget, where painting is most of a frame. `plotcore-bench-scatter` (and `-qt`) is the same for scatters, over clouds that tell the walk's cases apart, and with `--grid` a pairs grid of 36 bare figures, what metasim's design view draws. Each `--smoke` is a ctest test, and asserts counts. |
 | `cpp/tests/` | The Catch2 suites: `test_plotprojection`, `test_plotlevels`, `test_plotruns`, `test_plotscatter` (the point tree, against brute force), `test_plotfigure`, `test_plotaxes` (the rules the viewer's suite held its QML axes to), and `test_plotviewer`, which asks again every question H5Scope's parity suite asked and holds the answers to the ones recorded in `viewer/answers.jsonl`. |
 | `cpp/qt/`, `cpp/qt-demo/` | `plotcore::qt`, a `QWidget` over a `Figure`, and the Qt demo. |
 | `c/` | `plotcore.h`, `Figure` as C, built as `plotcore_c`, and `tests/test_capi.c`. |
@@ -195,6 +198,31 @@ answered:
   saved view writes — so a new setting is a new name and not a new ABI.
   Nothing is borrowed across it, every failure is a status with
   `plotcore_last_error()` beside it, and `test_capi.c` is compiled as C.
+
+**What an application around the plot asks of it** is written in
+`docs/metasim-needs.md`, one numbered item each, and every answer is off until
+a host asks, so the viewer's picture does not change. A figure may be drawn
+`bare` (`frame`: the pane and its border, a cell of a grid of figures) or
+without one axis's numbers (`xAxis`, `yAxis`); it may leave the view to the
+host (`viewGestures`), the wheel to a page that scrolls (`wheelZoom`, and
+`takesWheel` to ask), a click on a point (`pointClicks`) or a double click on
+one (`doubleClick`) to the host, and put the selecting band on the left button
+(`bandButton`). A host asks without a gesture where a pixel is in the data and
+back (`dataAt`, `pixelAt`), which points a box holds (`pointsIn`), how far the
+view is zoomed (`zoom`), for a window of x with y fitted to it (`setXView`), and
+for a view without the lines' settings (`state(false)`). A line may be passed
+over by the pointer (`pickable`, drawn last), mark its samples whatever the
+figure says (`markers`), take a `width` and a `dash` of its own, stay out of the
+legend or share a row with its group (`legend`, `legendGroup`), and run on an
+even index axis of its own (`Plot::setLineIndexAxis`, which holds nothing). The
+legend may use the room it has (`legendRows`, `legendWidth`, `legendHeight`,
+`legendReach`) and keep a name's trailing `[units]` whole (`legendUnits`, which
+ports metasim's `fit_name`), and a fit may take in values beside the lines, the
+bounds an axis spans (`fitXLow` … `fitYHigh`, NaN for none, null in a saved
+view). **plotcore cuts dashes itself** (`dashRuns`): a dashed line reaches a
+host as more runs, its swatch as pieces, so every host shows the same dashes
+and none has a dash of its own to get wrong; a stretch of one line is dashed
+through `Plot::setLineDashed`, which `LineSource::dashedStretches` answers.
 
 A line is drawn three ways (`FigureSettings::drawing`, the text setting
 `drawing`), and stroke is the default, so nothing else changes until a host
