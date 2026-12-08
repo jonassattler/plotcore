@@ -53,9 +53,17 @@ private:
     QWidget* pointsPanel();
     QWidget* gesturesPanel();
     QWidget* marksPanel();
+    QWidget* kindsPanel();
     /// Rules across the middle of the view, a slope through it, a box over its
     /// middle third and a note: what a host draws in the data's units.
     void addReferences();
+    /// A contour, a histogram, a band or a map, placed in the view.
+    void addKind(int which);
+    /// The map veiled (1) or hatched (2) where it extrapolates, or neither.
+    void maskMap(int how);
+    void finerMap();
+    void removeKinds();
+    void colourLinesByValue(bool on);
     /// The x axis numbered in words at five places across the view, or in its
     /// own numbers again.
     void nameTicks(bool inWords);
@@ -165,6 +173,13 @@ private:
     QSpinBox* focusElement_ = nullptr;
     QCheckBox* pointLabels_ = nullptr;
     QLabel* selected_ = nullptr;
+
+    // Kinds.
+    QCheckBox* linesByValue_ = nullptr;
+    /// The map's line, and the box its nodes span, which a finer map spans
+    /// too.
+    int mapLine_ = -1;
+    double mapBox_[4] = {0.0, 1.0, 0.0, 1.0};
 
     // Gestures.
     QCheckBox* viewGestures_ = nullptr;

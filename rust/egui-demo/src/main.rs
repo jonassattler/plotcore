@@ -62,6 +62,39 @@ pub struct DemoApp {
     fit: [String; 4],
     save_lines: bool,
     in_view: String,
+    /// Every line on the colour axis, by its number.
+    lines_by_value: bool,
+    /// The map's line, and the box its nodes span, which a finer map spans
+    /// too.
+    map_line: Option<i32>,
+    map_box: [f64; 4],
+}
+
+/// The demo's map: a model's value over two inputs u and v from -1 to 1, on
+/// `nx` by `ny` nodes placed over `bounds` (x0, x1, y0, y1); the values along
+/// x first, and where it extrapolates -- outside the circle the inputs were
+/// sampled in.
+struct DemoMap {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    values: Vec<f64>,
+    outside: Vec<bool>,
+}
+
+fn demo_map(nx: usize, ny: usize, bounds: [f64; 4]) -> DemoMap {
+    let at = |k: usize, n: usize| -1.0 + 2.0 * k as f64 / (n - 1) as f64;
+    let x = (0..nx).map(|i| bounds[0] + (bounds[1] - bounds[0]) * (at(i, nx) + 1.0) / 2.0);
+    let y = (0..ny).map(|j| bounds[2] + (bounds[3] - bounds[2]) * (at(j, ny) + 1.0) / 2.0);
+    let mut values = Vec::with_capacity(nx * ny);
+    let mut outside = Vec::with_capacity(nx * ny);
+    for j in 0..ny {
+        for i in 0..nx {
+            let (u, v) = (at(i, nx), at(j, ny));
+            values.push((3.0 * u).sin() * (2.0 * v).cos() + 0.5 * u * v);
+            outside.push(u * u + v * v > 0.8);
+        }
+    }
+    DemoMap { x: x.collect(), y: y.collect(), values, outside }
 }
 
 fn rgba(c: Color32) -> Rgba {
@@ -178,6 +211,9 @@ impl DemoApp {
             fit: Default::default(),
             save_lines: true,
             in_view: String::new(),
+            lines_by_value: false,
+            map_line: None,
+            map_box: [0.0, 1.0, 0.0, 1.0],
         };
         app.add_signal(0);
         app.add_signal(1);
@@ -481,6 +517,157 @@ impl DemoApp {
         let [x0, x1, ..] = figure.view();
         let values: Vec<f64> = (0..5).map(|k| x0 + (x1 - x0) * (0.1 + 0.2 * k as f64)).collect();
         let _ = figure.set_ticks(Axis::X, &values, &NAMED);
+    }
+
+    /// A contour, a histogram, a band or a map, placed in the view.
+    fn add_kind(&mut self, which: usize) {
+        let [x0, x1, y0, y1] = self.view.figure.view();
+        let (w, h) = (x1 - x0, y1 - y0);
+        let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let turn = std::f64::consts::TAU;
+        let figure = &mut self.view.figure;
+        match which {
+            0 => {
+                // A contour that turns back and closes on itself: a rose round
+                // the middle of the view.
+                let n = 2000;
+                let t: Vec<f64> = (0..=n).map(|i| turn * f64::from(i) / f64::from(n)).collect();
+                let r: Vec<f64> = t.iter().map(|t| 1.0 + 0.35 * (5.0 * t).cos()).collect();
+                let x: Vec<f64> =
+                    t.iter().zip(&r).map(|(t, r)| mx + 0.2 * w * r * t.cos()).collect();
+                let y: Vec<f64> =
+                    t.iter().zip(&r).map(|(t, r)| my + 0.25 * h * r * t.sin()).collect();
+                let _ = figure.add_path(&x, &y, "contour");
+            }
+            1 => {
+                // Sixty bins across the middle of the view, rising from zero.
+                let edges: Vec<f64> =
+                    (0..=60).map(|k| x0 + w * (0.1 + 0.8 * f64::from(k) / 60.0)).collect();
+                let counts: Vec<f64> = (0..60)
+                    .map(|k| {
+                        let z = (f64::from(k) - 30.0) / 10.0;
+                        0.5 * h.abs() * (-z * z).exp() * (1.0 + 0.2 * f64::from(k).sin())
+                    })
+                    .collect();
+                let _ = figure.add_bins(&edges, &counts, "histogram");
+            }
+            2 => {
+                // A spread round a wave across the view, missing where it has
+                // no samples, on an index axis of its own that spans the view.
+                let n = 4000usize;
+                let mut low = Vec::with_capacity(n);
+                let mut high = Vec::with_capacity(n);
+                for i in 0..n {
+                    let u = i as f64 / (n - 1) as f64;
+                    let centre = my + 0.2 * h * (3.0 * turn * u).sin();
+                    let spread = h * (0.05 + 0.04 * (1.0 + (turn * 2.0 * u).sin()));
+                    let missing = i >= n * 6 / 10 && i < n * 62 / 100;
+                    low.push(if missing { f64::NAN } else { centre - spread });
+                    high.push(centre + spread);
+                }
+                if let Ok(line) = figure.add_band(&low, &high, "band") {
+                    let _ = figure.set_line_index_axis(line, x0, w / (n - 1) as f64);
+                }
+            }
+            _ => {
+                // A model's value over two inputs on 40 by 30 nodes, over most
+                // of the view.
+                self.map_box = [mx - 0.45 * w, mx + 0.45 * w, my - 0.45 * h, my + 0.45 * h];
+                let map = demo_map(40, 30, self.map_box);
+                self.map_line = figure.add_grid(&map.x, &map.y, &map.values, "map").ok();
+            }
+        }
+        self.line_times.push(0);
+    }
+
+    /// The map's line, while there is one.
+    fn map(&self) -> Option<i32> {
+        let figure = &self.view.figure;
+        self.map_line
+            .filter(|&line| line < figure.line_count() && figure.line_kind(line) == LineKind::Grid)
+    }
+
+    /// The map veiled (1) or hatched (2) where it extrapolates, or neither.
+    fn mask_map(&mut self, how: usize) {
+        let Some(line) = self.map() else { return };
+        let figure = &mut self.view.figure;
+        if how == 0 {
+            let _ = figure.set_grid_mask(line, None, Rgba::default(), false);
+            return;
+        }
+        let (nx, ny) = if figure.line_length(line) == 40 * 30 { (40, 30) } else { (160, 120) };
+        let map = demo_map(nx, ny, self.map_box);
+        let colour =
+            if how == 1 { Rgba::new(0.5, 0.5, 0.5, 0.6) } else { Rgba::new(0.1, 0.1, 0.1, 0.85) };
+        let _ = figure.set_grid_mask(line, Some(&map.outside), colour, how == 2);
+    }
+
+    /// 160 by 120 nodes over the same box, in place: the same line, the same
+    /// view.
+    fn finer_map(&mut self) {
+        let Some(line) = self.map() else { return };
+        let map = demo_map(160, 120, self.map_box);
+        let _ = self.view.figure.set_grid(line, &map.x, &map.y, &map.values);
+    }
+
+    fn remove_kinds(&mut self) {
+        let figure = &mut self.view.figure;
+        for line in (0..figure.line_count()).rev() {
+            if !matches!(figure.line_kind(line), LineKind::Line | LineKind::Points)
+                && figure.remove_line(line).is_ok()
+                && (line as usize) < self.line_times.len()
+            {
+                self.line_times.remove(line as usize);
+            }
+        }
+        self.map_line = None;
+    }
+
+    fn colour_lines_by_value(&mut self, on: bool) {
+        self.lines_by_value = on;
+        let figure = &mut self.view.figure;
+        for line in 0..figure.line_count() {
+            if figure.line_kind(line) == LineKind::Line {
+                let _ = figure.set_line_bool(line, "colourByValue", on);
+                let _ = figure.set_line_number(line, "colourValue", f64::from(line));
+            }
+        }
+    }
+
+    fn kinds_panel(&mut self, ui: &mut Ui) {
+        let mut on = self.lines_by_value;
+        if ui
+            .checkbox(&mut on, "Lines on the colour axis, each by its number")
+            .on_hover_text("An ensemble coloured by a parameter, as a scatter's points are")
+            .changed()
+        {
+            self.colour_lines_by_value(on);
+        }
+        ui.horizontal(|ui| {
+            ui.label("Placed in the view");
+            for (which, name) in ["A contour", "A histogram", "A band", "A map"].iter().enumerate()
+            {
+                if ui.button(*name).clicked() {
+                    self.add_kind(which);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("The map");
+            for (how, name) in
+                ["No veil", "Veil where it extrapolates", "Hatch it"].iter().enumerate()
+            {
+                if ui.button(*name).clicked() {
+                    self.mask_map(how);
+                }
+            }
+            if ui.button("A finer map in its place").clicked() {
+                self.finer_map();
+            }
+        });
+        if ui.button("Remove these kinds").clicked() {
+            self.remove_kinds();
+        }
     }
 
     fn marks_panel(&mut self, ui: &mut Ui) {
@@ -963,6 +1150,9 @@ impl DemoApp {
                 egui::CollapsingHeader::new("Marks")
                     .default_open(true)
                     .show(ui, |ui| self.marks_panel(ui));
+                egui::CollapsingHeader::new("Kinds")
+                    .default_open(true)
+                    .show(ui, |ui| self.kinds_panel(ui));
                 egui::CollapsingHeader::new("Gestures")
                     .default_open(true)
                     .show(ui, |ui| self.gestures_panel(ui));
@@ -1624,9 +1814,70 @@ mod self_test {
         let labelled = walk.frame(vec![]);
         walk.check(data_marks(&labelled, MarkKind::Text) > 10, "points labelled with their ids");
         walk.app.label_points(false);
-        let figure = &mut walk.app.view.figure;
-        figure.set_text("pointDrawing", "adaptive").unwrap();
-        figure.reset_view().unwrap();
+        walk.app.view.figure.set_text("pointDrawing", "adaptive").unwrap();
+
+        // The kinds of line beside a line: lines on the colour axis, then a
+        // contour, a histogram, a band and a map, each in the view.
+        walk.app.colour_lines_by_value(true);
+        let coloured = walk.frame(vec![]);
+        walk.check(coloured.colour_axis.is_some(), "lines on the colour axis, its bar beside them");
+        walk.app.colour_lines_by_value(false);
+        let before_kinds = walk.frame(vec![]);
+        for which in 0..4 {
+            walk.app.add_kind(which);
+        }
+        let placed = walk.frame(vec![]);
+        let kind_of = |kind: LineKind| placed.lines.iter().find(|line| line.kind == kind);
+        walk.check(
+            kind_of(LineKind::Path).is_some_and(|l| !l.runs.is_empty()),
+            "a contour drawn in the order given",
+        );
+        walk.check(
+            kind_of(LineKind::Bins)
+                .is_some_and(|l| !l.area.is_empty() && !l.rings.is_empty() && !l.runs.is_empty()),
+            "a histogram filled under its outline",
+        );
+        walk.check(
+            kind_of(LineKind::Band).is_some_and(|l| !l.area.is_empty() && l.runs.is_empty()),
+            "a band filled between its curves",
+        );
+        walk.check(
+            kind_of(LineKind::Grid).is_some_and(|l| l.image.is_some())
+                && placed.colour_axis.is_some(),
+            "a map as an image of tiles, on the colour axis",
+        );
+        let map_pixels = |walk: &mut Walk| -> Vec<u8> {
+            let scene = walk.frame(vec![]);
+            scene
+                .lines
+                .iter()
+                .find(|line| line.kind == LineKind::Grid)
+                .and_then(|line| line.image.as_ref())
+                .map(|image| image.rgba.clone())
+                .unwrap_or_default()
+        };
+        let plain = map_pixels(&mut walk);
+        walk.app.mask_map(1);
+        let veiled = map_pixels(&mut walk);
+        walk.app.mask_map(2);
+        let hatched = map_pixels(&mut walk);
+        walk.check(
+            !plain.is_empty() && veiled != plain && hatched != plain && hatched != veiled,
+            "the map veiled where it extrapolates, or hatched",
+        );
+        walk.app.mask_map(0);
+        let along = walk.frame(vec![]).view;
+        walk.app.finer_map();
+        let finer = walk.frame(vec![]);
+        let map = walk.app.map().unwrap_or(-1);
+        walk.check(
+            walk.app.view.figure.line_length(map) == 160 * 120 && finer.view[..2] == along[..2],
+            "a finer map in its place, in the same view",
+        );
+        walk.app.remove_kinds();
+        let removed = walk.frame(vec![]);
+        walk.check(removed.lines.len() == before_kinds.lines.len(), "...and the kinds gone again");
+        walk.app.view.figure.reset_view().unwrap();
 
         println!("{}", if walk.failed == 0 { "all checks passed" } else { "checks failed" });
         walk.failed

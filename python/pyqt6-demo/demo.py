@@ -117,6 +117,7 @@ class DemoWindow(QMainWindow):
         tabs.addTab(self._lines_panel(), "Lines")
         tabs.addTab(self._points_panel(), "Points")
         tabs.addTab(self._marks_panel(), "Marks")
+        tabs.addTab(self._kinds_panel(), "Kinds")
         tabs.addTab(self._gestures_panel(), "Gestures")
         tabs.addTab(self._view_panel(), "View")
         scroll = QScrollArea()
@@ -477,6 +478,142 @@ class DemoWindow(QMainWindow):
         row.addWidget(numbers)
         form.addRow("x numbered", row)
         return panel
+
+    def _kinds_panel(self) -> QWidget:
+        panel = QWidget()
+        form = QFormLayout(panel)
+        self.map_line = -1
+        self.map_box = (0.0, 1.0, 0.0, 1.0)
+        self.lines_by_value = QCheckBox("each by its number")
+        self.lines_by_value.setToolTip("Every line coloured on the colour axis, as a scatter's "
+                                       "points are, by its number: an ensemble coloured by a "
+                                       "parameter")
+        self.lines_by_value.toggled.connect(self.colour_lines_by_value)
+        form.addRow("Lines on the colour axis", self.lines_by_value)
+        row = QHBoxLayout()
+        for which, name in enumerate(["A contour", "A histogram", "A band", "A map"]):
+            button = QPushButton(name)
+            button.clicked.connect(lambda _=False, w=which: self.add_kind(w))
+            row.addWidget(button)
+        form.addRow("Placed in the view", row)
+        row = QHBoxLayout()
+        for how, name in enumerate(["No veil", "Veil where it extrapolates", "Hatch it"]):
+            button = QPushButton(name)
+            button.clicked.connect(lambda _=False, h=how: self.mask_map(h))
+            row.addWidget(button)
+        finer = QPushButton("A finer map in its place")
+        finer.clicked.connect(self.finer_map)
+        row.addWidget(finer)
+        form.addRow("The map", row)
+        remove = QPushButton("Remove these kinds")
+        remove.clicked.connect(self.remove_kinds)
+        form.addRow("", remove)
+        return panel
+
+    @staticmethod
+    def demo_map(nx: int, ny: int, box):
+        """A model's value over two inputs u and v from -1 to 1, on `nx` by
+        `ny` nodes placed over `box` (x0, x1, y0, y1), and where it
+        extrapolates -- outside the circle the inputs were sampled in."""
+        u = np.linspace(-1.0, 1.0, nx)
+        v = np.linspace(-1.0, 1.0, ny)
+        uu, vv = np.meshgrid(u, v)
+        x = box[0] + (box[1] - box[0]) * (u + 1.0) / 2.0
+        y = box[2] + (box[3] - box[2]) * (v + 1.0) / 2.0
+        values = np.sin(3.0 * uu) * np.cos(2.0 * vv) + 0.5 * uu * vv
+        return x, y, values, uu * uu + vv * vv > 0.8
+
+    def add_kind(self, which: int) -> None:
+        """A contour, a histogram, a band or a map, placed in the view."""
+        x0, x1, y0, y1 = self.figure.view
+        w, h = x1 - x0, y1 - y0
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        if which == 0:
+            # A contour that turns back and closes on itself: a rose round
+            # the middle of the view.
+            t = np.linspace(0.0, 2.0 * math.pi, 2001)
+            r = 1.0 + 0.35 * np.cos(5.0 * t)
+            self.figure.add_path(mx + 0.2 * w * r * np.cos(t), my + 0.25 * h * r * np.sin(t),
+                                 "contour")
+        elif which == 1:
+            # Sixty bins across the middle of the view, rising from zero.
+            k = np.arange(60)
+            edges = x0 + w * (0.1 + 0.8 * np.arange(61) / 60)
+            counts = 0.5 * abs(h) * np.exp(-((k - 30.0) / 10.0) ** 2) * (1.0 + 0.2 * np.sin(k))
+            self.figure.add_bins(edges, counts, "histogram")
+        elif which == 2:
+            # A spread round a wave across the view, missing where it has no
+            # samples, on an index axis of its own that spans the view.
+            n = 4000
+            u = np.arange(n) / (n - 1)
+            centre = my + 0.2 * h * np.sin(6.0 * math.pi * u)
+            spread = h * (0.05 + 0.04 * (1.0 + np.sin(4.0 * math.pi * u)))
+            low = centre - spread
+            low[n * 6 // 10:n * 62 // 100] = np.nan
+            line = self.figure.add_band(low, centre + spread, "band")
+            self.figure.set_line_index_axis(line, x0, w / (n - 1))
+        else:
+            # A model's value over two inputs on 40 by 30 nodes, over most of
+            # the view.
+            self.map_box = (mx - 0.45 * w, mx + 0.45 * w, my - 0.45 * h, my + 0.45 * h)
+            x, y, values, _ = self.demo_map(40, 30, self.map_box)
+            self.map_line = self.figure.add_grid(x, y, values, "map")
+        self.refresh_lines()
+        self.plot.update()
+
+    def _map(self):
+        """The map's line, or None while there is none."""
+        if not 0 <= self.map_line < len(self.figure) \
+                or self.figure.line(self.map_line).kind != plotcore.LineKind.GRID:
+            return None
+        return self.map_line
+
+    def mask_map(self, how: int) -> None:
+        """The map veiled (1) or hatched (2) where it extrapolates, or neither."""
+        line = self._map()
+        if line is None:
+            return
+        if how == 0:
+            self.figure.set_grid_mask(line, None)
+        else:
+            nx, ny = self.map_nodes
+            outside = self.demo_map(nx, ny, self.map_box)[3]
+            self.figure.set_grid_mask(
+                line, outside, (0.5, 0.5, 0.5, 0.6) if how == 1 else (0.1, 0.1, 0.1, 0.85),
+                hatch=how == 2)
+        self.plot.update()
+
+    @property
+    def map_nodes(self):
+        length = self.figure.line(self.map_line).length
+        return (40, 30) if length == 40 * 30 else (160, 120)
+
+    def finer_map(self) -> None:
+        """160 by 120 nodes over the same box, in place: the same line, the
+        same view."""
+        line = self._map()
+        if line is None:
+            return
+        x, y, values, _ = self.demo_map(160, 120, self.map_box)
+        self.figure.set_grid(line, x, y, values)
+        self.refresh_lines()
+        self.plot.update()
+
+    def remove_kinds(self) -> None:
+        for index in reversed(range(len(self.figure))):
+            if self.figure.line(index).kind not in (plotcore.LineKind.LINE,
+                                                     plotcore.LineKind.POINTS):
+                self.figure.remove_line(index)
+        self.map_line = -1
+        self.refresh_lines()
+        self.plot.update()
+
+    def colour_lines_by_value(self, on: bool) -> None:
+        for index, line in enumerate(self.figure.lines()):
+            if line.kind == plotcore.LineKind.LINE:
+                line.settings["colourByValue"] = on
+                line.settings["colourValue"] = float(index)
+        self.plot.update()
 
     def add_references(self) -> None:
         """Rules across the middle of the view, a slope through it, a box over
@@ -1564,6 +1701,53 @@ class DemoWindow(QMainWindow):
         check(data_marks(frame(), kinds.TEXT) > 10, "points labelled with their ids")
         press("No labels")
         self.point_drawing.setCurrentText("adaptive")
+
+        # The kinds of line beside a line: lines on the colour axis, then a
+        # contour, a histogram, a band and a map, each in the view.
+        self.lines_by_value.setChecked(True)
+        check(frame().colour_axis is not None, "lines on the colour axis, its bar beside them")
+        self.lines_by_value.setChecked(False)
+        before_kinds = frame()
+        for name in ("A contour", "A histogram", "A band", "A map"):
+            press(name)
+        placed = frame()
+
+        def kind_of(kind):
+            return next((line for line in placed.lines if line.kind == kind), None)
+
+        path = kind_of(plotcore.LineKind.PATH)
+        bins = kind_of(plotcore.LineKind.BINS)
+        band = kind_of(plotcore.LineKind.BAND)
+        grid = kind_of(plotcore.LineKind.GRID)
+        check(path is not None and len(path.runs) > 0, "a contour drawn in the order given")
+        check(bins is not None and len(bins.area) > 0 and bins.rings and bins.runs,
+              "a histogram filled under its outline")
+        check(band is not None and len(band.area) > 0 and not band.runs,
+              "a band filled between its curves")
+        check(grid is not None and grid.image is not None and placed.colour_axis is not None,
+              "a map as an image of tiles, on the colour axis")
+
+        def map_pixels():
+            for line in frame().lines:
+                if line.kind == plotcore.LineKind.GRID and line.image is not None:
+                    return line.image.pixels.tobytes()
+            return b""
+
+        plain = map_pixels()
+        press("Veil where it extrapolates")
+        veiled = map_pixels()
+        press("Hatch it")
+        hatched = map_pixels()
+        check(plain and veiled != plain and hatched != plain and hatched != veiled,
+              "the map veiled where it extrapolates, or hatched")
+        press("No veil")
+        along = frame().view[:2]
+        press("A finer map in its place")
+        check(self.figure.line(self.map_line).length == 160 * 120
+              and frame().view[:2] == along,
+              "a finer map in its place, in the same view")
+        press("Remove these kinds")
+        check(len(frame().lines) == len(before_kinds.lines), "...and the kinds gone again")
         self.figure.reset_view()
 
         self.open_in_matplotlib()
