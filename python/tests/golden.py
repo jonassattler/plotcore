@@ -368,6 +368,10 @@ def run(script: Path) -> List[str]:
             figure.set_line_dashed(int(w[1]), flags if count > 0 else None)
         elif command == "line_time":
             figure.set_line_time(int(w[1]), generate(w[2:])[0])
+        elif command == "line_time_read":
+            times = generate(w[2:])[0]
+            figure.set_line_time_reader(int(w[1]), len(times),
+                                        lambda first, n, t=times: t[first:first + n])
         elif command == "ticks":
             pairs = [word.split(":", 1) for word in w[2:]]
             figure.set_ticks(int(w[1]), [float(v) for v, _ in pairs], [t for _, t in pairs])

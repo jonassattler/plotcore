@@ -630,6 +630,19 @@ fn run(script: &str) -> Vec<String> {
             "time" if w[1] == "none" => figure.set_time(None),
             "time" => figure.set_time(Some(&generate(&w[1..]).0)),
             "line_time" => figure.set_line_time(index(w[1]), Some(&generate(&w[2..]).0)),
+            "line_time_read" => {
+                let times = generate(&w[2..]).0;
+                let count = times.len();
+                figure.set_line_time_reader(
+                    index(w[1]),
+                    count,
+                    Some(Box::new(move |first, out: &mut [f64]| {
+                        let first = first as usize;
+                        out.copy_from_slice(&times[first..first + out.len()]);
+                        true
+                    })),
+                )
+            }
             "line_index" => figure.set_line_index_axis(index(w[1]), number(w[2]), number(w[3])),
             "line_dashed" => {
                 let count: usize = w[2].parse().unwrap();

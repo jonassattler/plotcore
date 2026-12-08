@@ -248,6 +248,50 @@ def test_a_reader_that_fails_is_a_closer_look_not_taken():
     assert scene.lines and scene.lines[0].runs
 
 
+def test_a_time_base_read_through_a_reader_is_drawn_as_the_whole_one():
+    # Steps of their own, so that it is no stretch, under a budget too small
+    # to hold it whole: held at a stride, and read again under a narrow view.
+    count = 400_000
+    rng = np.random.default_rng(3)
+    times = 2.0 + np.cumsum(1e-3 * (1.0 + rng.integers(0, 256, count) / 256.0))
+    values = np.arange(count, dtype=np.float64) % 211
+    asked = []
+
+    def reader(first, n):
+        asked.append((first, n))
+        return times[first:first + n]
+
+    figures = []
+    held = len(_readers)
+    for read in (False, True):
+        figure = figure_of()
+        figure.budget_bytes = 1 << 20
+        figure.add_line(values, "a")
+        if read:
+            figure.line(0).set_time_reader(count, reader)
+        else:
+            figure.line(0).set_time(times)
+        figures.append(figure)
+    assert asked == [(0, count)], "read once, whole"
+    assert len(_readers) == held + 1
+    figures[1].scene()
+    x0, x1, _, _ = figures[1].view
+    assert x0 <= times[0] and x1 >= times[-1]
+
+    for figure in figures:
+        figure.set_x_view(times[300_000], times[300_100])
+    whole, read = (np.concatenate(figure.scene().lines[0].values) for figure in figures)
+    assert len(whole) > 100
+    np.testing.assert_array_equal(whole, read)
+    assert len(asked) > 1, "the run drawn is read"
+
+    figures[1].line(0).set_time(None)
+    assert len(_readers) == held, "setting the time again lets the reader go"
+    with pytest.raises(plotcore.Error):
+        figures[1].line(0).set_time_reader(count, lambda first, n: [])
+    assert len(_readers) == held, "a reader that fails is let go"
+
+
 def test_the_host_s_measure_lays_the_frame_out():
     figure = figure_of(np.arange(1000.0))
     measured = []

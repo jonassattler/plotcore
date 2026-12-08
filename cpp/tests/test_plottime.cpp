@@ -244,3 +244,190 @@ TEST_CASE("a line on a time base held in stretches is drawn at its elements' own
     own.plot().setLineTime(0, time.data(), static_cast<long long>(time.size()));
     CHECK(own.plot().heldDoubles() - without < static_cast<long long>(time.size()) / 1000);
 }
+
+namespace {
+
+/// A time base with no stretch in it: steps of their own, each above zero.
+std::vector<double> noisy(long long count)
+{
+    std::vector<double> out(static_cast<std::size_t>(count));
+    unsigned state = 7;
+    double at = 1.0;
+    for (auto& t : out) {
+        t = at;
+        state = state * 1103515245U + 12345U;
+        at += 1e-3 * (1.0 + static_cast<double>((state >> 16) & 0xffU) / 256.0);
+    }
+    return out;
+}
+
+/// A reader over `time` that counts what it is asked.
+struct Counted
+{
+    const std::vector<double>* time = nullptr;
+    long long* calls = nullptr;
+    long long* elements = nullptr;
+    bool operator()(long long first, long long count, double* out) const
+    {
+        ++*calls;
+        *elements += count;
+        if (first < 0 || first + count > static_cast<long long>(time->size())) {
+            return false;
+        }
+        std::copy_n(time->data() + first, count, out);
+        return true;
+    }
+};
+
+} // namespace
+
+TEST_CASE("a time base read through a reader is read once, and held in stretches that fit")
+{
+    const std::vector<double> time = adaptive(3000000);
+    const std::vector<double> values(time.size(), 1.0);
+    long long calls = 0;
+    long long elements = 0;
+    Figure figure;
+    figure.setSize(800, 400, 1.0);
+    Plot& plot = figure.plot();
+    plot.addLine(values.data(), static_cast<long long>(values.size()), "line");
+    const long long without = plot.heldDoubles();
+    plot.setLineTimeReader(0, static_cast<long long>(time.size()),
+                           Counted{&time, &calls, &elements});
+    // Once, in pieces of a million, and then held for next to nothing.
+    CHECK(calls == 3);
+    CHECK(elements == static_cast<long long>(time.size()));
+    CHECK(plot.heldDoubles() - without < static_cast<long long>(time.size()) / 1000);
+    const Span span = plot.xExtent(0);
+    CHECK(same(span.low, time.front()));
+    CHECK(same(span.high, time.back()));
+    // Drawn, zoomed in and out, with nothing read again: every element is held.
+    figure.setViewRange(time[20000 - 30], time[20000 + 30], 0.0, 2.0);
+    (void)figure.scene();
+    figure.resetView();
+    (void)figure.scene();
+    CHECK(calls == 3);
+    const std::optional<Point> sample = plot.sampleAt(0, 1234567);
+    REQUIRE(sample.has_value());
+    CHECK(same(sample->x(), time[1234567]));
+}
+
+TEST_CASE("a time base read at a stride is drawn as the whole one is, and exactly once the view is "
+          "narrow")
+{
+    const long long n = 2000000;
+    const std::vector<double> time = noisy(n);
+    std::vector<double> values(time.size());
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = std::sin(static_cast<double>(i) * 0.01);
+    }
+    long long calls = 0;
+    long long elements = 0;
+    long long valueCalls = 0;
+    long long valueElements = 0;
+    // The same line twice, under a budget a sixteenth of the time base: its
+    // time handed over whole, and read through a reader, which holds it at a
+    // stride. Both read their values below the base.
+    const auto made = [&](Figure& figure, bool read) {
+        figure.setSize(800, 400, 1.0);
+        Plot& plot = figure.plot();
+        plot.setBudgetBytes(n / 2 * static_cast<long long>(sizeof(double)));
+        plot.addLine(values.data(), n, "line");
+        plot.setLineReader(0, Counted{&values, &valueCalls, &valueElements});
+        if (read) {
+            plot.setLineTimeReader(0, n, Counted{&time, &calls, &elements});
+        }
+        else {
+            plot.setLineTime(0, time.data(), n);
+        }
+    };
+    Figure whole;
+    Figure strided;
+    made(whole, false);
+    const long long wholeHeld = whole.plot().heldDoubles();
+    made(strided, true);
+    CHECK(calls == 2);
+    CHECK(strided.plot().heldDoubles() < wholeHeld - n / 2);
+
+    // What the read found is every element's.
+    const Span span = strided.plot().xExtent(0);
+    CHECK(same(span.low, time.front()));
+    CHECK(same(span.high, time.back()));
+    CHECK(same(strided.plot().xPositiveMinimum(0), time.front()));
+
+    const auto drawn = [](Figure& figure) {
+        std::vector<Point> points;
+        const Scene scene = figure.scene();
+        REQUIRE(scene.lines.size() == 1);
+        for (const auto& run : scene.lines[0].values) {
+            points.insert(points.end(), run.begin(), run.end());
+        }
+        return points;
+    };
+
+    // Wide: the same samples, each drawn within a column of where the whole
+    // time base draws it -- at the nearest sample held.
+    whole.resetView();
+    strided.resetView();
+    std::vector<Point> a = drawn(whole);
+    std::vector<Point> b = drawn(strided);
+    REQUIRE(a.size() == b.size());
+    CHECK(a.size() > 100);
+    const double column = (span.high - span.low) / 800.0;
+    long long apart = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        apart += std::abs(a[i].x() - b[i].x()) < column && same(a[i].y(), b[i].y()) ? 0 : 1;
+    }
+    CHECK(apart == 0);
+
+    // Narrow: the elements about the view are read once, and the picture is
+    // the whole time base's to the bit.
+    const long long at = 1234567;
+    const long long callsBefore = calls;
+    for (Figure* figure : {&whole, &strided}) {
+        figure->setViewRange(time[at - 40], time[at + 40], -1.5, 1.5);
+    }
+    a = drawn(whole);
+    b = drawn(strided);
+    // A stride for each edge of the view, before the run is known, and the
+    // run.
+    const long long callsNarrow = calls;
+    CHECK(callsNarrow - callsBefore <= 3);
+    REQUIRE(a.size() == b.size());
+    CHECK(a.size() >= 80);
+    long long differ = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        differ += same(a[i].x(), b[i].x()) && same(a[i].y(), b[i].y()) ? 0 : 1;
+    }
+    CHECK(differ == 0);
+    // Drawn again, and panned a little: nothing read.
+    for (Figure* figure : {&whole, &strided}) {
+        (void)drawn(*figure);
+        figure->setViewRange(time[at - 35], time[at + 45], -1.5, 1.5);
+        (void)drawn(*figure);
+    }
+    CHECK(calls == callsNarrow);
+
+    // On a logarithmic x, folded onto its columns: the same, to the bit.
+    for (Figure* figure : {&whole, &strided}) {
+        FigureSettings settings = figure->settings();
+        settings.xLog = true;
+        figure->setSettings(settings);
+        figure->setViewRange(time[at - 40], time[at + 40], -1.5, 1.5);
+    }
+    a = drawn(whole);
+    b = drawn(strided);
+    REQUIRE(a.size() == b.size());
+    CHECK(a.size() >= 80);
+    differ = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        differ += same(a[i].x(), b[i].x()) && same(a[i].y(), b[i].y()) ? 0 : 1;
+    }
+    CHECK(differ == 0);
+    const long long callsLog = calls;
+    // An element between two samples, far from the view, read where it is.
+    const std::optional<Point> sample = strided.plot().sampleAt(0, 3);
+    REQUIRE(sample.has_value());
+    CHECK(same(sample->x(), time[3]));
+    CHECK(calls == callsLog + 1);
+}

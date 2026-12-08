@@ -150,7 +150,12 @@ answered:
 - **`Plot`** holds lines: copied in (the pyramid *is* the copy) or streamed
   through `PyramidBuilder`, at the base the budget affords, with an optional
   `LineReader` below it, and time bases as a `TimeBase`, which a projection
-  reads through `PlotAxis::time` where it holds no array. Every picture is a fold of what is held; with no
+  reads through `PlotAxis::time` where it holds no array. A line's time may
+  come through a reader too (`setLineTimeReader`): read once in pieces, and
+  past half the line's share held as every stride-th element, the run drawn
+  read again in `drawLine` -- which a figure asks before `drawAxis`, whose
+  axis borrows it -- so a narrow view is the whole time base's picture to
+  the bit. Every picture is a fold of what is held; with no
   reader, a window finer than the base is drawn *at* the base rather than from
   the whole-line summary. It is one **`LineSource`**: what a `Figure` asks of
   its lines, and all it asks. A host that holds its lines its own way — the

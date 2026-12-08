@@ -1550,6 +1550,58 @@ impl Figure {
         check(unsafe { sys::plotcore_set_line_time(self.raw(), line, pointer, count) })
     }
 
+    /// A line's own time base of `count` elements, read through `reader`
+    /// rather than handed over, so that neither side holds it whole on the
+    /// way in. It is read once, in pieces, during this call, and held in
+    /// stretches while they fit in half the line's share of the budget; past
+    /// that as every stride-th element, the reader kept to read the elements
+    /// between, those under the run drawn. A reader that fails is an error,
+    /// the line as it was; the reader is dropped when the time is set again,
+    /// when the line goes, or with the figure. None, or a count of 0, is no
+    /// time of its own.
+    pub fn set_line_time_reader(
+        &mut self,
+        line: i32,
+        count: usize,
+        reader: Option<Reader>,
+    ) -> Result<()> {
+        let reader = match reader {
+            Some(reader) if count > 0 => reader,
+            _ => {
+                // SAFETY: a null reader clears it.
+                return check(unsafe {
+                    sys::plotcore_set_line_time_reader(
+                        self.raw(),
+                        line,
+                        0,
+                        None,
+                        std::ptr::null_mut(),
+                        None,
+                    )
+                });
+            }
+        };
+        let context = Box::into_raw(Box::new(reader)).cast::<c_void>();
+        // SAFETY: the C side owns `context` from here and gives it back to
+        // release_reader exactly once -- or now, when the call fails.
+        let status = unsafe {
+            sys::plotcore_set_line_time_reader(
+                self.raw(),
+                line,
+                count as i64,
+                Some(call_reader),
+                context,
+                Some(release_reader),
+            )
+        };
+        if status != sys::PLOTCORE_OK && status != sys::PLOTCORE_ERROR_INTERNAL {
+            // Refused before the reader was taken: it is still ours to let go.
+            // SAFETY: not handed over.
+            unsafe { release_reader(context) };
+        }
+        check(status)
+    }
+
     /// A line's own index axis, x = start + i * step, which beats the shared
     /// time base and index axis and costs nothing. A line's own time, or
     /// `set_line_time(line, None)`, puts it back on the shared axes.
@@ -2237,6 +2289,119 @@ mod tests {
         assert_eq!(dropped.load(Ordering::SeqCst), 0);
         figure.remove_line(0).unwrap();
         assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_time_base_read_through_a_reader_is_drawn_as_the_whole_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // Steps of their own, so that it is no stretch, under a budget too
+        // small to hold it whole: held at a stride, and read again under a
+        // narrow view.
+        let count = 400_000;
+        let mut state: u32 = 3;
+        let mut at = 2.0;
+        let times: Vec<f64> = (0..count)
+            .map(|_| {
+                let t = at;
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                at += 1e-3 * (1.0 + f64::from((state >> 16) & 0xff) / 256.0);
+                t
+            })
+            .collect();
+        let values: Vec<f64> = (0..count).map(|i| (i % 211) as f64).collect();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut figures = [Figure::new(), Figure::new()];
+        for figure in &mut figures {
+            figure.set_size(800.0, 400.0, 1.0).unwrap();
+            figure.set_budget_bytes(1 << 20).unwrap();
+            figure.add_line(&values, "a").unwrap();
+        }
+        figures[0].set_line_time(0, Some(&times)).unwrap();
+        let guard = Counted(dropped.clone());
+        let counter = asked.clone();
+        let source = times.clone();
+        figures[1]
+            .set_line_time_reader(
+                0,
+                count,
+                Some(Box::new(move |first, out: &mut [f64]| {
+                    let _ = &guard;
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let first = first as usize;
+                    out.copy_from_slice(&source[first..first + out.len()]);
+                    true
+                })),
+            )
+            .unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "read once, whole");
+
+        let drawn = |figure: &mut Figure| -> Vec<[f64; 2]> {
+            figure.scene().unwrap().lines[0].values.concat()
+        };
+        for figure in &mut figures {
+            figure.set_x_view(times[300_000], times[300_100]).unwrap();
+        }
+        let whole = drawn(&mut figures[0]);
+        let read = drawn(&mut figures[1]);
+        assert!(whole.len() > 100);
+        assert_eq!(whole, read);
+        assert!(asked.load(Ordering::SeqCst) > 1, "the run drawn is read");
+
+        assert_eq!(dropped.load(Ordering::SeqCst), 0);
+        figures[1].set_line_time(0, None).unwrap();
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+        let refused = figures[1].set_line_time_reader(0, count, Some(Box::new(|_, _| false)));
+        assert_eq!(refused.unwrap_err().status, Status::Internal);
+    }
+
+    #[test]
+    fn a_reader_a_scatter_refuses_is_dropped_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // Refused before the C side takes it, so ours to drop, and dropped by
+        // nobody else: the C side once let go of it too.
+        let mut figure = Figure::new();
+        figure.add_points(&[1.0, 2.0], &[3.0, 4.0], "points").unwrap();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let guard = Counted(dropped.clone());
+        let refused = figure.set_line_reader(
+            0,
+            Some(Box::new(move |_, _: &mut [f64]| {
+                let _ = &guard;
+                true
+            })),
+        );
+        assert_eq!(refused.unwrap_err().status, Status::State);
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+        let guard = Counted(dropped.clone());
+        let refused = figure.set_line_time_reader(
+            0,
+            2,
+            Some(Box::new(move |_, _: &mut [f64]| {
+                let _ = &guard;
+                true
+            })),
+        );
+        assert_eq!(refused.unwrap_err().status, Status::State);
+        assert_eq!(dropped.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -1041,7 +1041,8 @@ class DemoWindow(QMainWindow):
                     self.lines.setCellWidget(i, TIME, QLabel("its own x"))
                 else:
                     time = QComboBox()
-                    time.addItems(["shared", "own, steady", "own, wandering", "own index axis"])
+                    time.addItems(["shared", "own, steady", "own, wandering", "own index axis",
+                                   "own, wandering, read"])
                     time.currentIndexChanged.connect(
                         lambda mode, index=i: self._line_time(index, mode))
                     self.lines.setCellWidget(i, TIME, time)
@@ -1098,6 +1099,12 @@ class DemoWindow(QMainWindow):
             # An even axis of its own, which holds nothing: a run of a study
             # with a step of its own.
             self.figure.set_line_index_axis(index, 0.0, 0.0005 * (index + 1))
+        elif mode == 4:
+            # The wandering time, read through a reader as a file would be
+            # rather than handed over: held in stretches, or at a stride under
+            # a tight budget with the run in view read again.
+            times = irregular_time(line.length, 11 + index)
+            line.set_time_reader(len(times), lambda first, count: times[first:first + count])
         else:
             line.set_time(regular_time(line.length, 0.0005) if mode == 1
                           else irregular_time(line.length, 11 + index))
@@ -1452,6 +1459,11 @@ class DemoWindow(QMainWindow):
         self.stacked.setChecked(False)
         self.lines.cellWidget(1, TIME).setCurrentIndex(2)
         check(self.figure.line(1).has_time, "a time of its own")
+        frame()
+        wandering = self.figure.view
+        self.lines.cellWidget(1, TIME).setCurrentIndex(4)
+        check(self.figure.line(1).has_time and len(frame().lines) == 8
+              and self.figure.view == wandering, "a time of its own, read through a reader")
         self.x_axis.setCurrentIndex(3)
         check(len(frame().lines) == 8, "a shared time that wanders")
         self.x_axis.setCurrentIndex(0)

@@ -48,6 +48,12 @@ namespace plotcore {
 /// when it cannot. What a closer look below the pyramid's base asks.
 using LineReader = std::function<bool(long long first, long long count, double* out)>;
 
+/// The most elements of a time base read through a reader (setLineTimeReader)
+/// that are read about the view: a view narrower than this is drawn at its
+/// elements' own times, and a wider one, whose columns each hold hundreds of
+/// elements, at the samples held.
+inline constexpr long long kViewTime = 1LL << 20;
+
 /// Every line held whole, so every question a Figure asks of a LineSource is
 /// answered out of memory and the news it is told needs nothing read.
 class Plot : public LineSource
@@ -175,6 +181,18 @@ public:
     /// scatter's x is its own, and it refuses one. It takes the place of the
     /// line's own index axis, as that takes the place of its time.
     void setLineTime(int line, const double* values, long long count);
+    /// A line's own time base of `count` elements, read through `reader`
+    /// rather than handed over, so that neither the host nor the plot holds
+    /// it whole on the way in. It is read once, in pieces, and held in
+    /// stretches (TimeBase.hpp) while they fit in half the line's share of
+    /// the budget; past that, as every `stride`-th element, the stride a power
+    /// of two the budget sets, and `reader` is kept to read the elements
+    /// between: those about the view, once a view is narrow enough to read
+    /// (kViewTime), and the one a reading asks for. Its extent, least positive
+    /// value and order are those of every element, found by the read. Only a
+    /// line takes one; a reader that fails leaves the line as it was, and an
+    /// empty reader is setLineTime with none.
+    void setLineTimeReader(int line, long long count, LineReader reader);
     /// A line's own index axis, `start + i * step`, which beats the shared
     /// time base and the shared index axis and costs nothing: the runs of a
     /// study, evenly spaced each with a step or a start of its own, which a
@@ -270,6 +288,28 @@ private:
     [[nodiscard]] long long lineBudget() const;
     void fitAll();
     [[nodiscard]] const TimeBase* timeOf(const Line& line) const;
+    // A line's time base, asked through these rather than of `time` itself,
+    // since one read at a stride holds only its samples. `time` is timeOf's.
+    /// Elements of it.
+    [[nodiscard]] long long timeCount(const Line& line, const TimeBase& time) const;
+    [[nodiscard]] bool timeSorted(const Line& line, const TimeBase& time) const;
+    [[nodiscard]] bool timeAscending(const Line& line, const TimeBase& time) const;
+    /// How many of the first `count` elements are before `x`, as
+    /// TimeBase::before. A strided time answers from the elements read about
+    /// the view, or else by reading the stride the answer is in; with `exact`
+    /// false it answers to within its stride instead, and says so in
+    /// `approximate`.
+    [[nodiscard]] long long timeBefore(const Line& line, const TimeBase& time, long long count,
+                                       double x, bool exact, bool* approximate = nullptr) const;
+    /// Element `i`: exact, reading it if it must; or with `exact` false, from
+    /// the elements read about the view, or else the nearest sample.
+    [[nodiscard]] double timeAt(const Line& line, const TimeBase& time, long long i,
+                                bool exact) const;
+    /// What a line's time base read through a reader may hold, in doubles.
+    [[nodiscard]] long long timeAllowance() const;
+    /// Read elements `from` to `to` of a strided time base, and some either
+    /// side, unless those read already hold them. See Line::viewTime.
+    void armViewTime(const Line& line, long long from, long long to) const;
     /// The index axis a line without a time is drawn on: its own, or the
     /// shared one.
     [[nodiscard]] double startOf(const Line& line) const;

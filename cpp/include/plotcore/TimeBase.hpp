@@ -62,6 +62,10 @@ public:
     /// The first `count` of `values`.
     TimeBase(const double* values, long long count);
 
+    /// `piece` after the elements already held: a time base read in pieces,
+    /// held as one. A stretch does not reach across the seam.
+    void append(const TimeBase& piece);
+
     [[nodiscard]] long long size() const { return size_; }
     [[nodiscard]] bool empty() const { return size_ == 0; }
     /// Element `i`; NaN past either end.
@@ -70,8 +74,8 @@ public:
     [[nodiscard]] const double* data() const { return whole_ ? values_.data() : nullptr; }
 
     /// Whether every element is finite and they run one way, and which way.
-    [[nodiscard]] bool sorted() const { return sorted_; }
-    [[nodiscard]] bool ascending() const { return ascending_; }
+    [[nodiscard]] bool sorted() const { return up_ || down_; }
+    [[nodiscard]] bool ascending() const { return up_; }
 
     /// How many of the first `count` elements lie before `x` in the order the
     /// time base runs: below it when it ascends, at or above it when it
@@ -120,8 +124,9 @@ private:
     std::vector<std::int8_t> nudges_;
     long long size_ = 0;
     bool whole_ = true;
-    bool sorted_ = false;
-    bool ascending_ = true;
+    /// Every element finite, and none below the one before it; and none above.
+    bool up_ = true;
+    bool down_ = true;
 };
 
 } // namespace plotcore

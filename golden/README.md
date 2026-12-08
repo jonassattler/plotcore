@@ -30,6 +30,7 @@ title, a mode) is the rest of the line.
 | `append I FROM TO GEN ARGS...` / `finish I` | append the values made by `GEN` from `FROM` up to `TO` to line `I` / `finish_line(I)` |
 | `time GEN ARGS...` / `time none` | the shared time base, or none |
 | `line_time I GEN ARGS...` | line `I`'s own time base |
+| `line_time_read I GEN ARGS...` | the same, handed over through a reader that copies out of the generated values |
 | `budget BYTES` | `set_budget_bytes(BYTES)` |
 | `set_bool K V`, `set_number K V`, `set_text K TEXT` | the named setting |
 | `set_colour K R G B A` | the named colour |

@@ -633,10 +633,9 @@ plotcore_status plotcore_set_line_reader(plotcore_figure* figure, int32_t line,
                                          plotcore_free_context release)
 {
     PLOTCORE_NEED_LINE(figure, line)
+    // Refused before it is taken, the context is still the caller's, as it is
+    // for no such line: a binding that let it go on a refusal let it go twice.
     if (!isLine(figure, line)) {
-        if (release != nullptr) {
-            release(context);
-        }
         return fail(PLOTCORE_ERROR_STATE, "only a line reads: every other kind is held whole");
     }
     return guarded([&] {
@@ -1145,6 +1144,41 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     }
     return guarded([&] {
         figure->figure.plot().setLineTime(line, values, count);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_line_time_reader(plotcore_figure* figure, int32_t line, int64_t count,
+                                              plotcore_reader reader, void* context,
+                                              plotcore_free_context release)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (count < 0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a negative count");
+    }
+    if (!isLine(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE,
+                    "only a line reads its time: every other kind's is whole");
+    }
+    return guarded([&] {
+        if (reader == nullptr || count == 0) {
+            if (release != nullptr) {
+                release(context);
+            }
+            figure->figure.plot().setLineTimeReader(line, 0, {});
+            return PLOTCORE_OK;
+        }
+        // Held as a line's reader is, and let go by the plot when it lets go
+        // of the function -- which a failed read is.
+        std::shared_ptr<void> held(context, [release](void* c) {
+            if (release != nullptr) {
+                release(c);
+            }
+        });
+        figure->figure.plot().setLineTimeReader(
+            line, count, [reader, held](long long first, long long n, double* out) {
+                return reader(held.get(), first, n, out) != 0;
+            });
         return PLOTCORE_OK;
     });
 }

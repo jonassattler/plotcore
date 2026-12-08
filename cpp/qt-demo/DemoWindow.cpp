@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numbers>
 
 namespace demo {
@@ -1506,7 +1507,8 @@ void DemoWindow::refreshLines()
         }
         auto* time = new QComboBox;
         time->addItems({QStringLiteral("shared"), QStringLiteral("own, steady"),
-                        QStringLiteral("own, wandering"), QStringLiteral("own index axis")});
+                        QStringLiteral("own, wandering"), QStringLiteral("own index axis"),
+                        QStringLiteral("own, wandering, read")});
         time->setProperty("line", i);
         connect(time, &QComboBox::currentIndexChanged, this, [this, i](int mode) {
             plotcore::Plot& p = plot_->figure().plot();
@@ -1517,6 +1519,17 @@ void DemoWindow::refreshLines()
                 // An even axis of its own, which holds nothing: a run of a
                 // study with a step of its own.
                 p.setLineIndexAxis(i, 0.0, 0.0005 * (i + 1));
+            }
+            else if (mode == 4) {
+                // The wandering time, read through a reader as a file would be
+                // rather than handed over: held in stretches, or at a stride
+                // under a tight budget with the run in view read again.
+                auto t = std::make_shared<std::vector<double>>(irregularTime(p.length(i), 11u + i));
+                p.setLineTimeReader(i, static_cast<long long>(t->size()),
+                                    [t](long long first, long long count, double* out) {
+                                        std::copy_n(t->data() + first, count, out);
+                                        return true;
+                                    });
             }
             else {
                 const std::vector<double> t = mode == 1 ? regularTime(p.length(i), 0.0005)
@@ -1987,6 +2000,11 @@ int DemoWindow::selfTest(const QString& picture)
     stacked_->setChecked(false);
     qobject_cast<QComboBox*>(lines_->cellWidget(1, OwnTime))->setCurrentIndex(2);
     check(plot_->figure().plot().hasTime(1), "a time of its own");
+    const plotcore::Span wandering = plot_->figure().plot().xExtent(1);
+    qobject_cast<QComboBox*>(lines_->cellWidget(1, OwnTime))->setCurrentIndex(4);
+    check(plot_->figure().plot().hasTime(1) && plot_->figure().plot().xExtent(1) == wandering &&
+              frame().lines.size() == 8,
+          "a time of its own, read through a reader");
     xAxis_->setCurrentIndex(3);
     check(frame().lines.size() == 8, "a shared time that wanders");
     xAxis_->setCurrentIndex(0);

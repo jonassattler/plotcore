@@ -28,7 +28,8 @@ const GRIDS: [&str; 4] = ["none", "loose", "dense", "custom"];
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 const X_AXES: [&str; 4] =
     ["Index from 0", "Index from 1", "Shared time, steady", "Shared time, wandering"];
-const TIMES: [&str; 4] = ["shared", "own, steady", "own, wandering", "own index axis"];
+const TIMES: [&str; 5] =
+    ["shared", "own, steady", "own, wandering", "own index axis", "own, wandering, read"];
 const DASHES: [&str; 4] = ["solid", "dashed", "dotted", "last third dashed"];
 const MARKS: [(&str, &str); 3] = [("", "figure's"), ("on", "on"), ("off", "off")];
 const FITS: [&str; 4] = ["fitXLow", "fitXHigh", "fitYLow", "fitYHigh"];
@@ -307,6 +308,23 @@ impl DemoApp {
             // with a step of its own.
             let step = 0.0005 * f64::from(line + 1);
             let _ = self.figure().set_line_index_axis(line, 0.0, step);
+            let _ = self.figure().reset_view();
+            return;
+        }
+        if mode == 4 {
+            // The wandering time, read through a reader as a file would be
+            // rather than handed over: held in stretches, or at a stride under
+            // a tight budget with the run in view read again.
+            let time = signals::irregular_time(length, 11 + line as u32);
+            let _ = self.figure().set_line_time_reader(
+                line,
+                time.len(),
+                Some(Box::new(move |first, out: &mut [f64]| {
+                    let first = first as usize;
+                    out.copy_from_slice(&time[first..first + out.len()]);
+                    true
+                })),
+            );
             let _ = self.figure().reset_view();
             return;
         }
@@ -1498,6 +1516,16 @@ mod self_test {
         walk.app.view.figure.set_bool("stacked", false).unwrap();
         walk.app.set_line_time(1, 2);
         walk.check(walk.app.view.figure.line_has_time(1), "a time of its own");
+        walk.frame(vec![]);
+        let wandering = walk.app.view.figure.view();
+        walk.app.set_line_time(1, 4);
+        let scene = walk.frame(vec![]);
+        walk.check(
+            walk.app.view.figure.line_has_time(1)
+                && scene.lines.len() == 8
+                && walk.app.view.figure.view() == wandering,
+            "a time of its own, read through a reader",
+        );
         walk.app.x_axis = 3;
         walk.app.apply_x_axis();
         let scene = walk.frame(vec![]);

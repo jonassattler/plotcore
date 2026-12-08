@@ -250,6 +250,8 @@ _DECLARATIONS = {
     "plotcore_set_index_axis": (_status, [_figure, c_double, c_double]),
     "plotcore_set_time": (_status, [_figure, _doubles, c_int64]),
     "plotcore_set_line_time": (_status, [_figure, c_int32, _doubles, c_int64]),
+    "plotcore_set_line_time_reader": (_status, [_figure, c_int32, c_int64, READER, c_void_p,
+                                                FREE_CONTEXT]),
     "plotcore_set_line_dashed": (_status, [_figure, c_int32, _bytes, c_int64]),
     "plotcore_set_line_index_axis": (_status, [_figure, c_int32, c_double, c_double]),
     "plotcore_set_ticks": (

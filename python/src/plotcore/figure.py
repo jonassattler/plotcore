@@ -341,6 +341,13 @@ class Line:
     def set_reader(self, reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:
         self._figure.set_line_reader(self.index, reader)
 
+    def set_time_reader(self, count: int,
+                        reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:
+        """A time base of the line's own, `count` elements read through
+        `reader(first, count)` rather than handed over; see
+        Figure.set_line_time_reader."""
+        self._figure.set_line_time_reader(self.index, count, reader)
+
     @property
     def selection(self) -> np.ndarray:
         """A scatter's selected points, by element, ascending."""
@@ -638,6 +645,32 @@ class Figure:
         try:
             _check(_lib.plotcore_set_line_reader(self._handle, line, _call_reader, token,
                                                  _release_reader))
+        except Error:
+            with _readers_lock:
+                _readers.pop(token, None)
+            raise
+
+    def set_line_time_reader(self, line: int, count: int,
+                             reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:
+        """A line's own time base of `count` elements, read through
+        `reader(first, count)` -- which returns that many values, or raises --
+        rather than handed over, so that neither side holds it whole on the
+        way in. It is read once, in pieces, during this call, and held in
+        stretches while they fit in half the line's share of the budget; past
+        that as every stride-th element, the reader kept to read the elements
+        between, those under the run drawn. A reader that fails raises, and
+        leaves the line as it was. None, or a count of 0, is no time of its
+        own."""
+        if reader is None or count == 0:
+            _check(_lib.plotcore_set_line_time_reader(self._handle, line, 0, _native.READER(),
+                                                      None, _native.FREE_CONTEXT()))
+            return
+        with _readers_lock:
+            token = next(_tokens)
+            _readers[token] = reader
+        try:
+            _check(_lib.plotcore_set_line_time_reader(self._handle, line, int(count),
+                                                      _call_reader, token, _release_reader))
         except Error:
             with _readers_lock:
                 _readers.pop(token, None)

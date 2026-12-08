@@ -407,7 +407,8 @@ typedef struct plotcore_figure plotcore_figure;
 typedef struct plotcore_scene plotcore_scene;
 
 /* Reads `count` elements of a line from element `first` into `out`, for a
- * closer look finer than the line is held at. Nonzero for success. */
+ * closer look finer than the line is held at -- or of its time base, for
+ * plotcore_set_line_time_reader. Nonzero for success. */
 typedef int (*plotcore_reader)(void* context, int64_t first, int64_t count, double* out);
 /* Called once when a reader's context is let go. */
 typedef void (*plotcore_free_context)(void* context);
@@ -466,7 +467,9 @@ PLOTCORE_API plotcore_status plotcore_append_line(plotcore_figure* figure, int32
                                                   const double* values, int64_t count);
 PLOTCORE_API plotcore_status plotcore_finish_line(plotcore_figure* figure, int32_t line);
 /* Where a closer look finer than the line's base reads from; `release` (or
- * null) is called with `context` when the reader is replaced or the line goes. */
+ * null) is called with `context` when the reader is replaced or the line goes.
+ * A call refused before the reader is taken -- no such line, or one that is
+ * not a line -- leaves `context` the caller's. */
 PLOTCORE_API plotcore_status plotcore_set_line_reader(plotcore_figure* figure, int32_t line,
                                                       plotcore_reader reader, void* context,
                                                       plotcore_free_context release);
@@ -636,6 +639,21 @@ PLOTCORE_API plotcore_status plotcore_set_time(plotcore_figure* figure, const do
 /* A line's own time base, which beats the shared one. */
 PLOTCORE_API plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line,
                                                     const double* values, int64_t count);
+/* A line's own time base of `count` elements, read through `reader` rather
+ * than handed over, so that neither side holds it whole on the way in. It is
+ * read once, in pieces, during this call, and held in stretches while they
+ * fit in half the line's share of the budget; past that as every stride-th
+ * element, the reader kept to read the elements between: those under the run
+ * drawn, and one a reading asks for. Its extent and order are every
+ * element's. `release` (or null) is called with `context` when the time is
+ * set again or the line goes; a reader that fails is PLOTCORE_ERROR_INTERNAL,
+ * the line as it was and `context` let go. A call refused before the reader
+ * is taken leaves `context` the caller's. Only a line takes one; a null
+ * reader or a count of 0 is no time base of its own. */
+PLOTCORE_API plotcore_status plotcore_set_line_time_reader(plotcore_figure* figure, int32_t line,
+                                                           int64_t count, plotcore_reader reader,
+                                                           void* context,
+                                                           plotcore_free_context release);
 /* A line's own index axis, x = start + i * step, which beats the shared time
  * base and index axis and costs nothing; a line's own time, or none, puts it
  * back on the shared axes. A scatter refuses it, as do a step of 0 and

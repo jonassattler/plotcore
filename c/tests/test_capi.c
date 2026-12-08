@@ -485,7 +485,10 @@ static void contract(void)
     released = 0;
     CHECK(plotcore_set_line_reader(figure, 0, readRamp, NULL, releaseContext) ==
           PLOTCORE_ERROR_STATE);
-    CHECK(released == 1); /* refused, and let go of all the same */
+    CHECK(released == 0); /* refused before it was taken: still the caller's */
+    CHECK(plotcore_set_line_time_reader(figure, 0, 500, readRamp, NULL, releaseContext) ==
+          PLOTCORE_ERROR_STATE);
+    CHECK(released == 0);
     CHECK(plotcore_set_point_values(figure, 0, vs, 499) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_point_values(figure, 0, vs, 500) == PLOTCORE_OK);
     CHECK(plotcore_set_text(figure, "pointDrawing", "markers") == PLOTCORE_OK);
@@ -646,7 +649,7 @@ static void contract(void)
         released = 0;
         CHECK(plotcore_set_line_reader(figure, 0, readRamp, NULL, releaseContext) ==
               PLOTCORE_ERROR_STATE);
-        CHECK(released == 1);
+        CHECK(released == 0);
         scene = plotcore_scene_new(figure);
         CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
         CHECK(info.kind == PLOTCORE_PATH && info.run_count == 1 && info.marker_count == 0);
@@ -1315,6 +1318,30 @@ static int sampleAt(plotcore_scene* last, int line, int64_t sample, double* x, d
     return 0;
 }
 
+/* A time base the script generated, handed over through a reader. */
+typedef struct
+{
+    double* values;
+    int64_t count;
+} Generated;
+
+static int readGenerated(void* context, int64_t first, int64_t count, double* out)
+{
+    const Generated* generated = (const Generated*)context;
+    if (first < 0 || first + count > generated->count) {
+        return 0;
+    }
+    memcpy(out, generated->values + first, (size_t)count * sizeof(double));
+    return 1;
+}
+
+static void freeGenerated(void* context)
+{
+    Generated* generated = (Generated*)context;
+    free(generated->values);
+    free(generated);
+}
+
 static int runScript(const char* path, Out* out)
 {
     FILE* file = fopen(path, "r");
@@ -1639,6 +1666,26 @@ static int runScript(const char* path, Out* out)
                          : own          ? plotcore_set_line_time(figure, atoi(words[1]), values, n)
                                         : plotcore_set_time(figure, values, n);
                 free(values);
+            }
+        }
+        else if (strcmp(command, "line_time_read") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            Generated* generated = malloc(sizeof(Generated));
+            double* values = generate(words + 2, count - 2, &n, &used);
+            if (generated == NULL || values == NULL) {
+                free(generated);
+                free(values);
+                status = PLOTCORE_ERROR_ARGUMENT;
+            }
+            else {
+                generated->values = values;
+                generated->count = n;
+                status = plotcore_set_line_time_reader(figure, atoi(words[1]), n, readGenerated,
+                                                       generated, freeGenerated);
+                if (status != PLOTCORE_OK && status != PLOTCORE_ERROR_INTERNAL) {
+                    freeGenerated(generated);
+                }
             }
         }
         else if (strcmp(command, "budget") == 0) {
@@ -2004,6 +2051,122 @@ static void generations(void)
     plotcore_figure_free(figure);
 }
 
+/* --- a time base read ------------------------------------------------------------- */
+
+enum
+{
+    kTimeCount = 400000
+};
+static double timeData[kTimeCount];
+static int timeReads = 0;
+
+static int readTime(void* context, int64_t first, int64_t count, double* out)
+{
+    (void)context;
+    ++timeReads;
+    if (first < 0 || first + count > kTimeCount) {
+        return 0;
+    }
+    memcpy(out, timeData + first, (size_t)count * sizeof(double));
+    return 1;
+}
+
+static int readNothing(void* context, int64_t first, int64_t count, double* out)
+{
+    (void)context;
+    (void)first;
+    (void)count;
+    (void)out;
+    return 0;
+}
+
+/* The run values of a figure's one line, all of them, in `out`. */
+static int64_t runValues(plotcore_figure* figure, double* out, int64_t capacity)
+{
+    plotcore_scene* scene = plotcore_scene_new(figure);
+    plotcore_line_info info;
+    int64_t taken = 0;
+    if (scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK) {
+        for (int64_t run = 0; run < info.run_count; ++run) {
+            const int64_t length = plotcore_scene_line_run_length(scene, 0, run);
+            const double* values = plotcore_scene_line_run_values(scene, 0, run);
+            for (int64_t k = 0; k < 2 * length && taken < capacity; ++k) {
+                out[taken++] = values[k];
+            }
+        }
+    }
+    plotcore_scene_free(scene);
+    return taken;
+}
+
+static void timeRead(void)
+{
+    /* A time base of steps of their own, so that it is no stretch, under a
+     * budget too small to hold it whole: held at a stride. */
+    unsigned state = 3;
+    double at = 2.0;
+    double* values = malloc(kTimeCount * sizeof(double));
+    CHECK(values != NULL);
+    for (int i = 0; i < kTimeCount; ++i) {
+        timeData[i] = at;
+        state = state * 1103515245U + 12345U;
+        at += 1e-3 * (1.0 + (double)((state >> 16) & 0xffU) / 256.0);
+        values[i] = (double)(i % 211);
+    }
+    plotcore_figure* figures[2] = {plotcore_figure_new(), plotcore_figure_new()};
+    for (int f = 0; f < 2; ++f) {
+        CHECK(plotcore_set_size(figures[f], 800, 400, 1) == PLOTCORE_OK);
+        CHECK(plotcore_set_budget_bytes(figures[f], 1 << 20) == PLOTCORE_OK);
+        CHECK(plotcore_add_line(figures[f], values, kTimeCount, "a", NULL) == PLOTCORE_OK);
+    }
+    CHECK(plotcore_set_line_time(figures[0], 0, timeData, kTimeCount) == PLOTCORE_OK);
+    timeReads = 0;
+    released = 0;
+    CHECK(plotcore_set_line_time_reader(figures[1], 0, kTimeCount, readTime, NULL,
+                                        releaseContext) == PLOTCORE_OK);
+    CHECK(timeReads == 1); /* once, whole: it is one piece */
+    CHECK(released == 0);
+
+    /* Fitted to every element, and drawn as the whole one is in a narrow view. */
+    double x0 = 0;
+    double x1 = 0;
+    plotcore_scene_free(plotcore_scene_new(figures[1]));
+    CHECK(plotcore_view(figures[1], &x0, &x1, NULL, NULL) == PLOTCORE_OK);
+    CHECK(x0 <= timeData[0] && x1 >= timeData[kTimeCount - 1]);
+    enum
+    {
+        kCapacity = 1 << 16
+    };
+    double* a = malloc(kCapacity * sizeof(double));
+    double* b = malloc(kCapacity * sizeof(double));
+    CHECK(a != NULL && b != NULL);
+    for (int f = 0; f < 2; ++f) {
+        CHECK(plotcore_set_x_view(figures[f], timeData[300000], timeData[300100]) == PLOTCORE_OK);
+    }
+    const int64_t takenA = runValues(figures[0], a, kCapacity);
+    const int64_t takenB = runValues(figures[1], b, kCapacity);
+    CHECK(takenA > 200 && takenA == takenB);
+    CHECK(memcmp(a, b, (size_t)takenA * sizeof(double)) == 0);
+    CHECK(timeReads > 1);
+    free(a);
+    free(b);
+
+    /* Let go once, when the time is set again; a reader that fails leaves the
+     * line as it was, and is let go. */
+    CHECK(plotcore_set_line_time(figures[1], 0, NULL, 0) == PLOTCORE_OK);
+    CHECK(released == 1);
+    CHECK(plotcore_set_line_time_reader(figures[1], 0, kTimeCount, readNothing, NULL,
+                                        releaseContext) == PLOTCORE_ERROR_INTERNAL);
+    CHECK(released == 2);
+    CHECK(plotcore_set_line_time_reader(figures[1], 0, -1, readTime, NULL, releaseContext) ==
+          PLOTCORE_ERROR_ARGUMENT);
+    CHECK(released == 2);
+    for (int f = 0; f < 2; ++f) {
+        plotcore_figure_free(figures[f]);
+    }
+    free(values);
+}
+
 /* --- a scene as a file ----------------------------------------------------------- */
 
 static void svgFile(void)
@@ -2046,6 +2209,7 @@ int main(int argc, char** argv)
     contract();
     arriving();
     generations();
+    timeRead();
     svgFile();
     if (argc >= 3) {
         Out out = {NULL, 0, 0};

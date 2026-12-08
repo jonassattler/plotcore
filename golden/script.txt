@@ -840,3 +840,20 @@ append 0 45000 60000 walk 60000 31
 finish 0
 scene
 set_bool drawArriving 0
+
+# --- a time base read -----------------------------------------------------------
+# A line's time handed over through a reader is drawn as one handed over whole:
+# under a budget too small to hold it, a time base of no stretch is held at a
+# stride and the run in a narrow view read again, and the two scenes are the
+# same.
+clear
+reset
+budget 1048576
+line ramp 300000 0 1 ramped
+line_time 0 quadratic 300000 0.001
+view 40000000 40016000 199990 200050
+scene
+line_time_read 0 quadratic 300000 0.001
+view 40000000 40016000 199990 200050
+scene
+budget 0

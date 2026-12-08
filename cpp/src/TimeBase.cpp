@@ -92,8 +92,8 @@ TimeBase::TimeBase(const double* values, long long count)
             down = down && values[i - 1] >= values[i];
         }
     }
-    sorted_ = up || down;
-    ascending_ = up;
+    up_ = up;
+    down_ = down;
 
     // The stretches, greedily. From each element: as far as its first step
     // holds exactly; failing that, as far as a step fitted over a window holds
@@ -255,6 +255,37 @@ TimeBase::TimeBase(const double* values, long long count)
     }
 }
 
+void TimeBase::append(const TimeBase& piece)
+{
+    if (piece.empty()) {
+        return;
+    }
+    if (empty()) {
+        *this = piece;
+        return;
+    }
+    const double last = at(size_ - 1);
+    const double first = piece.at(0);
+    up_ = up_ && piece.up_ && last <= first;
+    down_ = down_ && piece.down_ && last >= first;
+    // A whole one is one explicit stretch, which it goes on being.
+    whole_ = false;
+    for (Stretch stretch : piece.stretches_) {
+        stretch.first += size_;
+        if (stretch.kind == Kind::Explicit) {
+            stretch.offset += static_cast<long long>(values_.size());
+        }
+        else if (stretch.kind == Kind::Nudged) {
+            stretch.offset += static_cast<long long>(nudges_.size());
+        }
+        stretches_.push_back(stretch);
+    }
+    // Offsets above were shifted by the sizes before these grow.
+    values_.insert(values_.end(), piece.values_.begin(), piece.values_.end());
+    nudges_.insert(nudges_.end(), piece.nudges_.begin(), piece.nudges_.end());
+    size_ += piece.size_;
+}
+
 std::size_t TimeBase::stretchOf(long long i) const
 {
     const auto after =
@@ -292,7 +323,7 @@ double TimeBase::at(long long i) const
 long long TimeBase::before(long long count, double x) const
 {
     count = std::clamp<long long>(count, 0, size_);
-    const auto isBefore = [&](double t) { return ascending_ ? t < x : t >= x; };
+    const auto isBefore = [&](double t) { return up_ ? t < x : t >= x; };
     // The stretch the answer is in: the last whose first element is before x,
     // since every element of every stretch ahead of it is. Then inside it.
     std::size_t low = 0;

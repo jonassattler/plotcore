@@ -514,6 +514,14 @@ unsafe extern "C" {
         values: *const c_double,
         count: i64,
     ) -> plotcore_status;
+    pub fn plotcore_set_line_time_reader(
+        figure: *mut plotcore_figure,
+        line: i32,
+        count: i64,
+        reader: plotcore_reader,
+        context: *mut c_void,
+        release: plotcore_free_context,
+    ) -> plotcore_status;
     pub fn plotcore_set_line_index_axis(
         figure: *mut plotcore_figure,
         line: i32,
