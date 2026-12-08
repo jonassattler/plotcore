@@ -26,6 +26,7 @@ add_library(plotcore_core
   src/Scatter.cpp
   src/Svg.cpp
   src/Ticks.cpp
+  src/TimeBase.cpp
 )
 add_library(plotcore::core ALIAS plotcore_core)
 set_target_properties(plotcore_core PROPERTIES

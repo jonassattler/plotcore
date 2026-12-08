@@ -34,6 +34,7 @@
 #include "plotcore/LineSource.hpp"
 #include "plotcore/Projection.hpp"
 #include "plotcore/Pyramid.hpp"
+#include "plotcore/TimeBase.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -268,7 +269,7 @@ private:
     /// scatters hold.
     [[nodiscard]] long long lineBudget() const;
     void fitAll();
-    [[nodiscard]] const std::vector<double>* timeOf(const Line& line) const;
+    [[nodiscard]] const TimeBase* timeOf(const Line& line) const;
     /// The index axis a line without a time is drawn on: its own, or the
     /// shared one.
     [[nodiscard]] double startOf(const Line& line) const;
@@ -285,9 +286,7 @@ private:
     std::vector<std::unique_ptr<Line>> lines_;
     double indexStart_ = 0.0;
     double indexStep_ = 1.0;
-    std::vector<double> time_;
-    bool timeSorted_ = false;
-    bool timeAscending_ = true;
+    TimeBase time_;
     Appetite appetite_ = Appetite::Medium;
     long long budgetBytes_ = 0;
     int columns_ = 1000;

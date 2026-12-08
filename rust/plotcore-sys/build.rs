@@ -27,6 +27,7 @@ const SOURCES: &[&str] = &[
     "cpp/src/Scatter.cpp",
     "cpp/src/Svg.cpp",
     "cpp/src/Ticks.cpp",
+    "cpp/src/TimeBase.cpp",
     "c/plotcore.cpp",
 ];
 
