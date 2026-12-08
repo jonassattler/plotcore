@@ -303,6 +303,13 @@ struct Figure::Layout
     double sideWidth = 0.0;
     double commonWidth = 0.0;
     double footHeight = 0.0;
+    /// Whether the side left of the pane and the foot are numbered, and what
+    /// each is named: by what is common, what is flipped, and which axes
+    /// the frame draws.
+    bool leftNumbered = false;
+    bool footNumbered = false;
+    std::string leftName;
+    std::string footName;
 
     /// The colour axis, while its bar is drawn: what it runs between, its
     /// numbers, and how wide the column right of the pane is that holds it.
@@ -428,6 +435,65 @@ void Figure::setViewRange(double x0, double x1, double y0, double y1)
     refresh();
     camera_.area = layout().area;
     camera_.setViewRange(x0, x1, y0, y1);
+}
+
+void Figure::setXView(double x0, double x1)
+{
+    refresh();
+    const Layout lay = layout();
+    camera_.area = lay.area;
+    // The window as the axis clips it first: y is fitted to what is drawn,
+    // not to what was asked for past the end of the lines.
+    camera_.setViewRange(x0, x1, camera_.viewMinY(), camera_.viewMaxY());
+    const double low = camera_.viewMinX();
+    const double high = camera_.viewMaxX();
+    LineSource& lines = source();
+    lines.setPaneColumns(
+        columnsOf((settings_.flipped ? lay.area.height : lay.area.width) * pixelRatio_));
+    lines.setView(low, high, settings_.xLog);
+
+    // What each line on the common window holds between the two: a line's
+    // fold of the window, whose every value is an element at an x of its own,
+    // and a scatter's tree, by its nodes' boxes. A line on a window of its own
+    // is no part of the common y, here as in the fit.
+    double yMin = kInfinity;
+    double yMax = -kInfinity;
+    const auto take = [&](double v) {
+        if (std::isfinite(v) && (!settings_.yLog || v > 0.0)) {
+            yMin = std::min(yMin, v);
+            yMax = std::max(yMax, v);
+        }
+    };
+    for (std::size_t k = 0; k < drawn_.size(); ++k) {
+        if (!commonLine(static_cast<int>(k))) {
+            continue;
+        }
+        const int index = drawn_[k].line;
+        if (drawn_[k].kind == LineKind::Points) {
+            const PointTree* tree = lines.drawPoints(index, settings_.xLog, settings_.yLog);
+            double from = 0.0;
+            double to = 0.0;
+            if (tree != nullptr && yRangeWithin(*tree, pointPosition(low, settings_.xLog),
+                                                pointPosition(high, settings_.xLog), from, to)) {
+                take(settings_.yLog ? std::pow(10.0, from) : from);
+                take(settings_.yLog ? std::pow(10.0, to) : to);
+            }
+            continue;
+        }
+        const PlotLine line = lines.drawLine(index);
+        const PlotAxis axis = lines.drawAxis(index);
+        for (long long i = 0; i < line.count; ++i) {
+            const double x = xOf(line, axis, i);
+            if (x >= low && x <= high) {
+                take(line.values[i]);
+            }
+        }
+    }
+    if (!(yMax >= yMin)) {
+        return;
+    }
+    const Span y = padded(yMin, yMax, settings_.yLog, settings_.yLogBase);
+    camera_.setViewRange(low, high, y.low, y.high);
 }
 
 void Figure::removeLine(int line)
@@ -567,6 +633,26 @@ void Figure::refresh()
         }
         if (extent.positive && (yPositive == 0.0 || extent.positiveMinimum < yPositive)) {
             yPositive = extent.positiveMinimum;
+        }
+    }
+    // What the host asks a fit to take in, folded in as a line's extent is.
+    for (const double x : {settings_.fitXLow, settings_.fitXHigh}) {
+        if (std::isfinite(x) && (!settings_.xLog || x > 0.0)) {
+            xMin = std::min(xMin, x);
+            xMax = std::max(xMax, x);
+            if (x > 0.0 && (xPositive == 0.0 || x < xPositive)) {
+                xPositive = x;
+            }
+        }
+    }
+    for (const double y : {settings_.fitYLow, settings_.fitYHigh}) {
+        if (std::isfinite(y) && (!settings_.yLog || y > 0.0)) {
+            yMin = std::min(yMin, y);
+            yMax = std::max(yMax, y);
+            anyCommon = true;
+            if (y > 0.0 && (yPositive == 0.0 || y < yPositive)) {
+                yPositive = y;
+            }
         }
     }
     if (!(xMax >= xMin)) {
@@ -710,13 +796,21 @@ Figure::Layout Figure::layout() const
     lay.titleHeight = measure_.height(TextRole::Title);
 
     const bool flipped = settings_.flipped;
-    const bool leftNumbered = flipped || lay.common;
-    const bool footNumbered = !flipped || lay.common;
-    const std::string& leftName = flipped ? settings_.xLabel : lay.common ? settings_.yLabel : "";
-    const std::string& footName = !flipped ? settings_.xLabel : lay.common ? settings_.yLabel : "";
+    const bool full = settings_.frame == FrameKind::Full;
+    const bool showX = full && settings_.xAxis;
+    const bool showY = full && settings_.yAxis && lay.common;
+    lay.leftNumbered = flipped ? showX : showY;
+    lay.footNumbered = flipped ? showY : showX;
+    lay.leftName = !lay.leftNumbered ? "" : flipped ? settings_.xLabel : settings_.yLabel;
+    lay.footName = !lay.footNumbered ? "" : flipped ? settings_.yLabel : settings_.xLabel;
+    const bool leftNumbered = lay.leftNumbered;
+    const bool footNumbered = lay.footNumbered;
+    const std::string& leftName = lay.leftName;
+    const std::string& footName = lay.footName;
 
-    // The side axes: every line drawn on a window of its own.
-    const auto count = static_cast<int>(drawn_.size());
+    // The side axes: every line drawn on a window of its own -- outside the
+    // pane, so not in a bare frame.
+    const auto count = full ? static_cast<int>(drawn_.size()) : 0;
     for (int k = 0; k < count; ++k) {
         const LineWindow window = windowOf(k);
         if (!window.own || !window.axis) {
@@ -735,10 +829,14 @@ Figure::Layout Figure::layout() const
     // PlotFrame.gutterTop, footCommonHeight, sideHeight and gutterBottom --
     // none of which depends on a number up the side, which is what lets the
     // height be settled before the left gutter is.
+    // A bare frame is the pane, a border's width short of the figure on the
+    // right and at the foot, where the border is drawn outside the pane.
     const double top =
-        s.gapS + (settings_.title.empty() ? 0.0 : std::ceil(lay.titleHeight) + s.gapS);
-    lay.footHeight = (footNumbered ? std::ceil(lay.tickHeight) + s.gapS : s.gapS) +
-                     (footName.empty() ? 0.0 : std::ceil(lay.nameHeight) + s.gapXS);
+        !full ? 0.0
+              : s.gapS + (settings_.title.empty() ? 0.0 : std::ceil(lay.titleHeight) + s.gapS);
+    lay.footHeight = !full ? s.ruleWidth
+                           : (footNumbered ? std::ceil(lay.tickHeight) + s.gapS : s.gapS) +
+                                 (footName.empty() ? 0.0 : std::ceil(lay.nameHeight) + s.gapXS);
     double sideHeight = 0.0;
     if (flipped && !lay.sides.empty()) {
         const double numbers = s.accentWidth + s.s3 + std::ceil(lay.tickHeight);
@@ -757,15 +855,17 @@ Figure::Layout Figure::layout() const
     // yValuesUp, which are what keep the left gutter out of a cycle with them.
     const CameraAxis& x = camera_.x;
     const CameraAxis& y = camera_.y;
+    // Ruled whether or not they are numbered: the grid is drawn at them.
     if (flipped) {
         lay.xTicks =
             tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, areaHeight, true, ticks);
-        lay.leftTicks = lay.xTicks;
     }
     else if (lay.common) {
         lay.yTicks =
             tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base, areaHeight, true, ticks);
-        lay.leftTicks = lay.yTicks;
+    }
+    if (leftNumbered) {
+        lay.leftTicks = flipped ? lay.xTicks : lay.yTicks;
     }
 
     // Each side column, from the outside in: its name, its numbers, a gap, a
@@ -799,15 +899,16 @@ Figure::Layout Figure::layout() const
                                            ? 0.0
                                            : measure_.width(label.exponent, TextRole::TickMinor)));
     }
-    lay.commonWidth = !leftNumbered
+    lay.commonWidth = !full ? 0.0
+                      : !leftNumbered
                           ? s.gapS
                           : std::max(s.labelMargin, std::ceil(widest) + s.gapM) +
                                 (leftName.empty() ? 0.0 : std::ceil(lay.nameHeight) + s.gapXS);
     const double left = sideWidth + lay.commonWidth;
     // The colour bar's column, right of the pane: a gap, the bar, a tick, a
     // gap, its numbers and its name -- or the plain gutter, without a bar.
-    double right = s.s9;
-    if (settings_.colourBar && colourWindow(lay.colourLow, lay.colourHigh)) {
+    double right = full ? s.s9 : s.ruleWidth;
+    if (full && settings_.colourBar && colourWindow(lay.colourLow, lay.colourHigh)) {
         lay.colourBar = true;
         lay.colourTicks = tickValues(lay.colourLow, lay.colourHigh, settings_.colourLog,
                                      settings_.colourLogBase, areaHeight, true, ticks);
@@ -831,7 +932,6 @@ Figure::Layout Figure::layout() const
             lay.yTicks = tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base,
                                     lay.area.width, false, ticks);
         }
-        lay.footTicks = lay.yTicks;
         for (Layout::Side& side : lay.sides) {
             side.ticks = tickValues(side.window.low, side.window.high, side.window.logarithmic,
                                     y.base, lay.area.width, false, ticks);
@@ -840,7 +940,9 @@ Figure::Layout Figure::layout() const
     else {
         lay.xTicks = tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, lay.area.width,
                                 false, ticks);
-        lay.footTicks = lay.xTicks;
+    }
+    if (footNumbered) {
+        lay.footTicks = flipped ? lay.yTicks : lay.xTicks;
     }
     return lay;
 }
@@ -960,6 +1062,102 @@ bool drawingOf(const std::string& name, LineDrawing& out)
          {LineDrawing::Stroke, LineDrawing::Bars, LineDrawing::Adaptive}) {
         if (name == drawingName(drawing)) {
             out = drawing;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* wheelZoomName(WheelZoom zoom)
+{
+    switch (zoom) {
+    case WheelZoom::Control:
+        return "control";
+    case WheelZoom::Never:
+        return "never";
+    case WheelZoom::Always:
+        break;
+    }
+    return "always";
+}
+
+bool wheelZoomOf(const std::string& name, WheelZoom& out)
+{
+    for (const WheelZoom zoom : {WheelZoom::Always, WheelZoom::Control, WheelZoom::Never}) {
+        if (name == wheelZoomName(zoom)) {
+            out = zoom;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* dashName(Dash dash)
+{
+    switch (dash) {
+    case Dash::Dashed:
+        return "dashed";
+    case Dash::Dotted:
+        return "dotted";
+    case Dash::Solid:
+        break;
+    }
+    return "solid";
+}
+
+bool dashOf(const std::string& name, Dash& out)
+{
+    for (const Dash dash : {Dash::Solid, Dash::Dashed, Dash::Dotted}) {
+        if (name == dashName(dash)) {
+            out = dash;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* doubleClickName(DoubleClick click)
+{
+    return click == DoubleClick::Empty ? "empty" : "fit";
+}
+
+bool doubleClickOf(const std::string& name, DoubleClick& out)
+{
+    for (const DoubleClick click : {DoubleClick::Fit, DoubleClick::Empty}) {
+        if (name == doubleClickName(click)) {
+            out = click;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* bandButtonName(BandButton button)
+{
+    return button == BandButton::Left ? "left" : "right";
+}
+
+bool bandButtonOf(const std::string& name, BandButton& out)
+{
+    for (const BandButton button : {BandButton::Right, BandButton::Left}) {
+        if (name == bandButtonName(button)) {
+            out = button;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* frameName(FrameKind frame)
+{
+    return frame == FrameKind::Bare ? "bare" : "full";
+}
+
+bool frameOf(const std::string& name, FrameKind& out)
+{
+    for (const FrameKind frame : {FrameKind::Full, FrameKind::Bare}) {
+        if (name == frameName(frame)) {
+            out = frame;
             return true;
         }
     }
@@ -1269,7 +1467,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     out.y = Span{view.yMin, view.yMax};
     out.yLogarithmic = view.yLog;
     out.own = window.own;
-    out.numbered = window.own && window.axis;
+    out.numbered = window.own && window.axis && settings_.frame == FrameKind::Full;
 
     const PointTree* tree = source().drawPoints(index, view.xLog, view.yLog);
     // The tree's logarithms are decimal whatever the axes are numbered in: a
@@ -1522,12 +1720,25 @@ void Figure::clearSelection()
     }
 }
 
+bool Figure::selectable(std::size_t position) const
+{
+    const Drawn& line = drawn_[position];
+    return line.kind == LineKind::Points && lineSettings(line.line).pickable;
+}
+
+bool Figure::anySelectable() const
+{
+    for (std::size_t k = 0; k < drawn_.size(); ++k) {
+        if (selectable(k)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Figure::selectClick(double px, double py, bool toggle)
 {
-    const bool scatters = std::any_of(drawn_.begin(), drawn_.end(), [](const Drawn& line) {
-        return line.kind == LineKind::Points;
-    });
-    if (!scatters) {
+    if (!anySelectable()) {
         return; // a click on a plot of lines selects nothing, and clears nothing
     }
     const std::optional<Picked> picked = pointAt(px, py, 12.0, true);
@@ -1560,19 +1771,17 @@ void Figure::selectClick(double px, double py, bool toggle)
     ++selectionVersion_;
 }
 
-void Figure::selectBand(Point from, Point to, bool adding)
+std::vector<std::pair<int, std::vector<std::uint64_t>>> Figure::bandPoints(Point from, Point to)
 {
     // The band as the zoom takes it: clamped to the pane, in its pixels.
+    std::vector<std::pair<int, std::vector<std::uint64_t>>> held;
     const PaneRect& a = camera_.area;
     const auto paneX = [&](double x) { return std::clamp(x - a.x, 0.0, a.width); };
     const auto paneY = [&](double y) { return std::clamp(y - a.y, 0.0, a.height); };
     const Layout lay = layout();
     const PlotView pane = paneView(lay);
-    if (!adding) {
-        selections_.clear();
-    }
     for (std::size_t k = 0; k < drawn_.size(); ++k) {
-        if (drawn_[k].kind != LineKind::Points) {
+        if (!selectable(k)) {
             continue;
         }
         const int index = drawn_[k].line;
@@ -1595,10 +1804,26 @@ void Figure::selectBand(Point from, Point to, bool adding)
         const auto upY = [&](double y) {
             return yMap.low + (1.0 - y / view.height) * (yMap.high - yMap.low);
         };
+        std::vector<std::uint64_t> bits(static_cast<std::size_t>((tree->size() + 63) / 64), 0);
+        if (pointsInside(*tree, alongX(p.x()), alongX(q.x()), upY(p.y()), upY(q.y()), bits) > 0) {
+            held.emplace_back(index, std::move(bits));
+        }
+    }
+    return held;
+}
+
+void Figure::selectBand(Point from, Point to, bool adding)
+{
+    std::vector<std::pair<int, std::vector<std::uint64_t>>> held = bandPoints(from, to);
+    if (!adding) {
+        selections_.clear();
+    }
+    for (auto& [index, bits] : held) {
         Chosen& chosen = selections_[index];
-        chosen.bits.resize(static_cast<std::size_t>((tree->size() + 63) / 64), 0);
-        (void)pointsInside(*tree, alongX(p.x()), alongX(q.x()), upY(p.y()), upY(q.y()),
-                           chosen.bits);
+        chosen.bits.resize(std::max(chosen.bits.size(), bits.size()), 0);
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            chosen.bits[i] |= bits[i];
+        }
         chosen.count = bitsIn(chosen.bits);
         chosen.stale = true;
         if (chosen.count == 0) {
@@ -1606,6 +1831,22 @@ void Figure::selectBand(Point from, Point to, bool adding)
         }
     }
     ++selectionVersion_;
+}
+
+std::vector<PointRef> Figure::pointsIn(double px0, double py0, double px1, double py1)
+{
+    refresh();
+    camera_.area = layout().area;
+    std::vector<PointRef> found;
+    for (const auto& [index, bits] : bandPoints(Point(px0, py0), Point(px1, py1))) {
+        for (std::size_t word = 0; word < bits.size(); ++word) {
+            for (std::uint64_t left = bits[word]; left != 0; left &= left - 1) {
+                found.push_back(
+                    PointRef{index, static_cast<long long>(word) * 64 + std::countr_zero(left)});
+            }
+        }
+    }
+    return found;
 }
 
 Scene Figure::compose(const SceneRequest& request)
@@ -1682,7 +1923,9 @@ Scene Figure::compose(const SceneRequest& request)
         line.opacity = settings_.paper ? 1.0
                                        : seriesOpacity(series, count, settings_.highlighted,
                                                        settings_.bundle, settings_.dark);
-        line.width = seriesWidth(series, settings_.highlighted, s.lineWidth);
+        const LineSettings own = lineSettings(index);
+        line.width =
+            seriesWidth(series, settings_.highlighted, own.width > 0.0 ? own.width : s.lineWidth);
         const LineWindow window = windowOf(k);
         if (window.own) {
             line.ownY = true;
@@ -1713,7 +1956,8 @@ Scene Figure::compose(const SceneRequest& request)
         };
         // Whether bars take any of this line, and which. Done now, because the
         // stroke the values and the triangles are made of depends on it.
-        const bool marks = settings_.markers && !line.summarised && !result.decimated;
+        const bool marks =
+            own.markers.value_or(settings_.markers) && !line.summarised && !result.decimated;
         LineBars bars;
         const bool barred = settings_.drawing != LineDrawing::Stroke && want.bars &&
                             barsOf(index, line, view, !request.picture, bars);
@@ -1734,6 +1978,41 @@ Scene Figure::compose(const SceneRequest& request)
         else if (barred) {
             points.clear();
             runs.clear();
+        }
+        // Dashed where the line says, or where its source does: cut here, in
+        // the upright pane and before anything is made of the stroke, so that
+        // its values, its triangles and its runs are cut alike, and by length
+        // on the pane, so that a dash is a dash at every zoom.
+        const std::vector<Span> stretches = source().dashedStretches(index);
+        if ((own.dash != Dash::Solid || !stretches.empty()) && !points.empty()) {
+            std::vector<unsigned char> cut(points.size(), stretches.empty() ? 1 : 0);
+            if (!stretches.empty()) {
+                std::vector<Span> sorted = stretches;
+                std::sort(sorted.begin(), sorted.end(),
+                          [](const Span& p, const Span& q) { return p.low < q.low; });
+                // The stretch a point's x is in, or none.
+                const auto within = [&](const Point& point) -> std::ptrdiff_t {
+                    const double x = valueOf(point).x();
+                    const auto after =
+                        std::upper_bound(sorted.begin(), sorted.end(), x,
+                                         [](double at, const Span& span) { return at < span.low; });
+                    if (after == sorted.begin() || !(x <= std::prev(after)->high)) {
+                        return -1;
+                    }
+                    return std::distance(sorted.begin(), after) - 1;
+                };
+                for (const PlotRun& run : runs) {
+                    std::ptrdiff_t from = within(points[static_cast<std::size_t>(run.first)]);
+                    for (int i = run.first; i + 1 < run.first + run.count; ++i) {
+                        const std::ptrdiff_t to = within(points[static_cast<std::size_t>(i) + 1]);
+                        cut[static_cast<std::size_t>(i)] = from >= 0 && from == to ? 1 : 0;
+                        from = to;
+                    }
+                }
+            }
+            const bool dotted = own.dash == Dash::Dotted;
+            dashRuns(points, runs, cut, dotted ? std::max(line.width, 1.0) : s.dashLength,
+                     dotted ? s.dotGap : s.dashGap);
         }
         std::vector<Point> values;
         if (want.values) {
@@ -1769,7 +2048,7 @@ Scene Figure::compose(const SceneRequest& request)
         drawnLine.y = Span{view.yMin, view.yMax};
         drawnLine.yLogarithmic = view.yLog;
         drawnLine.own = window.own;
-        drawnLine.numbered = window.own && window.axis;
+        drawnLine.numbered = window.own && window.axis && settings_.frame == FrameKind::Full;
         // Across a column a bar is on device pixels, which needs the pane's own
         // edge to be: at a ratio of one and a half, a gutter of a whole logical
         // pixel may not land on one. A stroke beside bars stands on the same
@@ -1839,6 +2118,33 @@ Scene Figure::compose(const SceneRequest& request)
         scene.legend.push_back(
             LegendEntry{index, LineKind::Line, source().name(index), colour, {}, {}, {}});
     }
+    // The legend's rows: a line without one has none, and the lines of a group
+    // share the first's, named for the group.
+    {
+        std::vector<LegendEntry> rows;
+        rows.reserve(scene.legend.size());
+        std::vector<std::string> groups;
+        for (LegendEntry& entry : scene.legend) {
+            const LineSettings own = lineSettings(entry.line);
+            if (!own.legend) {
+                continue;
+            }
+            if (!own.legendGroup.empty()) {
+                if (std::find(groups.begin(), groups.end(), own.legendGroup) != groups.end()) {
+                    continue;
+                }
+                groups.push_back(own.legendGroup);
+                entry.name = own.legendGroup;
+            }
+            rows.push_back(std::move(entry));
+        }
+        scene.legend = std::move(rows);
+    }
+    // A line the pointer does not find is drawn over the lines it does: a
+    // preview over what it previews. The legend keeps the lines' order.
+    (void)std::stable_partition(scene.lines.begin(), scene.lines.end(), [&](const DrawnLine& line) {
+        return lineSettings(line.line).pickable;
+    });
 
     // --- what is painted, as marks -----------------------------------------------
     // Positions are whole pixels wherever the viewer's frame rounds them
@@ -1986,7 +2292,7 @@ Scene Figure::compose(const SceneRequest& request)
         addText(lay.leftTicks.texts[i], Point(a.x - s.gapS, upY(f)), TextItem::Align::End,
                 TextItem::Align::Middle, TextRole::Tick, chrome.ink);
     }
-    const bool footNumbered = !settings_.flipped || lay.common;
+    const bool footNumbered = lay.footNumbered;
     if (footNumbered) {
         for (std::size_t i = 0; i < lay.footTicks.values.size(); ++i) {
             const double f = footFraction(lay.footTicks.values[i]);
@@ -2016,7 +2322,7 @@ Scene Figure::compose(const SceneRequest& request)
         settings_.flipped ? scene.xAxis.minor : scene.yAxis.minor;
     const std::vector<MinorNumber>& footMinor =
         settings_.flipped ? scene.yAxis.minor : scene.xAxis.minor;
-    if (settings_.flipped || lay.common) {
+    if (lay.leftNumbered) {
         for (const MinorNumber& number : leftMinor) {
             addText(TickLabel{number.text, "", number.text}, Point(a.x - s.gapS, upY(number.at)),
                     TextItem::Align::End, TextItem::Align::Middle, TextRole::TickMinor, chrome.ink);
@@ -2031,12 +2337,8 @@ Scene Figure::compose(const SceneRequest& request)
     }
 
     // The names and the title, each cut to the side it names.
-    const std::string& leftName = settings_.flipped ? settings_.xLabel
-                                  : lay.common      ? settings_.yLabel
-                                                    : std::string();
-    const std::string& footName = !settings_.flipped ? settings_.xLabel
-                                  : lay.common       ? settings_.yLabel
-                                                     : std::string();
+    const std::string& leftName = lay.leftName;
+    const std::string& footName = lay.footName;
     if (!leftName.empty()) {
         addName(leftName,
                 Point(lay.sideWidth + std::ceil(lay.nameHeight) / 2.0, a.y + a.height / 2.0),
@@ -2048,7 +2350,7 @@ Scene Figure::compose(const SceneRequest& request)
                       bottom + (footNumbered ? s.s3 + std::ceil(lay.tickHeight) : 0.0) + s.gapXS),
                 TextItem::Align::Start, a.width, 0.0, chrome.ink);
     }
-    if (!settings_.title.empty()) {
+    if (!settings_.title.empty() && settings_.frame == FrameKind::Full) {
         TextItem title;
         title.text = title.base = elided(settings_.title, a.width, TextRole::Title);
         title.at = Point(a.x + a.width / 2.0, s.gapS);
@@ -2208,6 +2510,9 @@ Scene Figure::compose(const SceneRequest& request)
             // One line at a time, each with its own x axis -- a line may carry
             // a time of its own -- and the nearest of all of them taken.
             for (std::size_t k = 0; k < projected.size(); ++k) {
+                if (!lineSettings(drawn_[k].line).pickable) {
+                    continue;
+                }
                 if (drawn_[k].kind == LineKind::Points) {
                     // The point nearest the pointer of those on screen, or the
                     // one drawn on top where a dot covers it.
@@ -2326,28 +2631,53 @@ Scene Figure::compose(const SceneRequest& request)
     // of what is in it. No wider than half the pane, with a name too long for
     // it cut in the middle, where a path keeps its two ends.
     if (settings_.legend && !scene.legend.empty()) {
-        const auto named = std::min<std::size_t>(
-            scene.legend.size(), static_cast<std::size_t>(std::max(s.legendRows, 0)));
-        const std::size_t unnamed = scene.legend.size() - named;
+        // As many rows as the style names, or as fit when it names none; and
+        // never more than the height it may take holds, the last of those
+        // then the count of the rest.
+        const double row = std::ceil(measure_.height(TextRole::Legend)) + s.gapXS;
+        const double tallest = s.legendHeight > 0.0 ? s.legendHeight * a.height
+                               : s.legendRows <= 0  ? a.height - s.gapM * 2.0
+                                                    : kInfinity;
+        const std::size_t total = scene.legend.size();
+        const std::size_t fit = std::isfinite(tallest)
+                                    ? static_cast<std::size_t>(
+                                          std::max(0.0, std::floor((tallest - s.gapS * 2.0) / row)))
+                                    : total + 1;
+        std::size_t named =
+            s.legendRows > 0 ? std::min(total, static_cast<std::size_t>(s.legendRows)) : total;
+        if (named + (named < total ? 1 : 0) > fit) {
+            named = fit > 0 ? fit - 1 : 0;
+        }
+        const std::size_t unnamed = total - named;
         std::string longest;
         for (std::size_t i = 0; i < named; ++i) {
             if (textLength(scene.legend[i].name) > textLength(longest)) {
                 longest = scene.legend[i].name;
             }
         }
-        const double row = std::ceil(measure_.height(TextRole::Legend)) + s.gapXS;
         const double wanted = s.gapM * 2.0 + s.legendSwatch + s.gapS +
                               std::ceil(measure_.width(longest, TextRole::Legend));
-        const double width = std::min(wanted, std::max(0.0, a.width * 0.5));
+        // Reaching, a share of the figure, as far as from its left edge to the
+        // pane's right: it reaches left, over the numbers, and never over the
+        // pane's right edge.
+        const double across = s.legendReach
+                                  ? std::min(width_ * s.legendWidth, a.x + a.width - s.gapM * 2.0)
+                                  : a.width * s.legendWidth;
+        const double width = std::min(wanted, std::max(0.0, across));
         const double rows = static_cast<double>(named) + (unnamed > 0 ? 1.0 : 0.0);
         const double height = row * rows + s.gapS * 2.0;
         const bool atLeft = settings_.legendCorner == Corner::TopLeft ||
                             settings_.legendCorner == Corner::BottomLeft;
         const bool atTop =
             settings_.legendCorner == Corner::TopLeft || settings_.legendCorner == Corner::TopRight;
+        // In the pane's corner -- or, reaching, as far left over the gutter as
+        // a legend wider than the pane needs, and no further than the figure.
+        double x = atLeft ? a.x + s.gapM : a.x + a.width - width - s.gapM;
+        if (s.legendReach) {
+            x = std::max(s.gapM, std::min(x, a.x + a.width - width - s.gapM));
+        }
         scene.legendRect =
-            PaneRect{atLeft ? a.x + s.gapM : a.x + a.width - width - s.gapM,
-                     atTop ? a.y + s.gapM : a.y + a.height - height - s.gapM, width, height};
+            PaneRect{x, atTop ? a.y + s.gapM : a.y + a.height - height - s.gapM, width, height};
         const PaneRect& box = scene.legendRect;
         scene.over.push_back(
             boxed(box, chrome.veil, chrome.legendEdge, hairline, Mark::Layer::Frame, s.radius));
@@ -2372,12 +2702,34 @@ Scene Figure::compose(const SceneRequest& request)
                 scene.over.push_back(dot);
             }
             else {
-                scene.over.push_back(boxed(
-                    PaneRect{left, middle - s.accentWidth / 2.0, s.legendSwatch, s.accentWidth},
-                    entry.colour, clear, 0.0, Mark::Layer::Frame, s.radius));
+                // As heavy as the line where it is heavier than the accent,
+                // and cut as the line is: into as many dashes, or dots, as fit
+                // the swatch with the line's gap between them, and two at the
+                // least.
+                const LineSettings own = lineSettings(entry.line);
+                const double thick = std::max(s.accentWidth, own.width);
+                const bool dotted = own.dash == Dash::Dotted;
+                const bool dashed =
+                    own.dash != Dash::Solid || !source().dashedStretches(entry.line).empty();
+                const double on = !dashed ? s.legendSwatch : dotted ? thick : s.dashLength;
+                const double gap = dotted ? s.dotGap : s.dashGap;
+                const int pieces =
+                    !dashed ? 1
+                            : std::max(2, static_cast<int>((s.legendSwatch + gap) / (on + gap)));
+                const double length =
+                    (s.legendSwatch - gap * static_cast<double>(pieces - 1)) / pieces;
+                for (int piece = 0; piece < pieces; ++piece) {
+                    scene.over.push_back(
+                        boxed(PaneRect{left + static_cast<double>(piece) * (length + gap),
+                                       middle - thick / 2.0, length, thick},
+                              entry.colour, clear, 0.0, Mark::Layer::Frame,
+                              dashed ? std::min(s.radius, length / 2.0) : s.radius));
+                }
             }
             TextItem name;
-            name.text = name.base = elided(entry.name, room, TextRole::Legend, true);
+            name.text = name.base = s.legendUnits
+                                        ? elidedKeepingUnits(entry.name, room, TextRole::Legend)
+                                        : elided(entry.name, room, TextRole::Legend, true);
             name.at = entry.textAt;
             name.down = TextItem::Align::Middle;
             name.role = TextRole::Legend;
@@ -2751,6 +3103,24 @@ std::string Figure::elided(const std::string& text, double width, TextRole role,
     return keep(low);
 }
 
+std::string Figure::elidedKeepingUnits(const std::string& text, double width, TextRole role) const
+{
+    // A name is what tells two hundred runs apart, and its units are what
+    // tells what it is: `run_0001 [m]` cut in the middle to `run…[m]` keeps
+    // both ends and loses both.
+    const std::size_t open = text.rfind(" [");
+    if (measure_.width(text, role) <= width || text.empty() || text.back() != ']' ||
+        open == std::string::npos || open == 0) {
+        return elided(text, width, role, true);
+    }
+    const std::string units = text.substr(open);
+    const double room = width - measure_.width(units, role);
+    if (measure_.width(units, role) > width / 2.0 || room <= 0.0) {
+        return elided(text, width, role, true);
+    }
+    return elided(text.substr(0, open), room, role, true) + units;
+}
+
 std::vector<std::string> Figure::wrapped(const std::string& text, double width, TextRole role) const
 {
     // Word by word, as a toolkit wraps a paragraph: a word that fits on the
@@ -2803,6 +3173,72 @@ int Figure::lineAt(double px, double py, double reach)
     return picked.has_value() ? picked->line : -1;
 }
 
+std::optional<Point> Figure::dataAt(double px, double py, int line)
+{
+    refresh();
+    camera_.area = layout().area;
+    const PaneRect& a = camera_.area;
+    if (!(a.width > 0.0) || !(a.height > 0.0)) {
+        return std::nullopt;
+    }
+    double low = camera_.viewMinY();
+    double high = camera_.viewMaxY();
+    bool log = settings_.yLog;
+    if (line >= 0) {
+        const int k = positionOf(line);
+        if (k < 0) {
+            return std::nullopt;
+        }
+        const LineWindow window = windowOf(k);
+        if (window.own) {
+            low = window.low;
+            high = window.high;
+            log = window.logarithmic;
+        }
+    }
+    // The fraction along x and up y, before the pane was turned.
+    const double across = (px - a.x) / a.width;
+    const double down = (py - a.y) / a.height;
+    const double alongX = settings_.flipped ? 1.0 - down : across;
+    const double upY = settings_.flipped ? across : 1.0 - down;
+    return Point(valueAlong(camera_.viewMinX(), camera_.viewMaxX(), alongX, settings_.xLog,
+                            settings_.xLogBase),
+                 valueAlong(low, high, upY, log, settings_.yLogBase));
+}
+
+std::optional<Point> Figure::pixelAt(double x, double y, int line)
+{
+    refresh();
+    camera_.area = layout().area;
+    const PaneRect& a = camera_.area;
+    double low = camera_.viewMinY();
+    double high = camera_.viewMaxY();
+    bool log = settings_.yLog;
+    if (line >= 0) {
+        const int k = positionOf(line);
+        if (k < 0) {
+            return std::nullopt;
+        }
+        const LineWindow window = windowOf(k);
+        if (window.own) {
+            low = window.low;
+            high = window.high;
+            log = window.logarithmic;
+        }
+    }
+    if (!std::isfinite(x) || !std::isfinite(y) || (settings_.xLog && !(x > 0.0)) ||
+        (log && !(y > 0.0))) {
+        return std::nullopt;
+    }
+    const double alongX =
+        fractionOn(x, camera_.viewMinX(), camera_.viewMaxX(), settings_.xLog, settings_.xLogBase);
+    const double upY = fractionOn(y, low, high, log, settings_.yLogBase);
+    if (settings_.flipped) {
+        return Point(a.x + upY * a.width, a.y + (1.0 - alongX) * a.height);
+    }
+    return Point(a.x + alongX * a.width, a.y + (1.0 - upY) * a.height);
+}
+
 std::optional<Picked> Figure::pointAt(double px, double py, double reach, bool pointsOnly)
 {
     refresh();
@@ -2822,6 +3258,9 @@ std::optional<Picked> Figure::pointAt(double px, double py, double reach, bool p
     bool covered = false;
     for (std::size_t k = 0; k < drawn_.size(); ++k) {
         const int index = drawn_[k].line;
+        if (!lineSettings(index).pickable) {
+            continue;
+        }
         if (drawn_[k].kind == LineKind::Points) {
             const PointTree* tree = nullptr;
             const std::optional<PointPick> pick =
@@ -2935,6 +3374,9 @@ void Figure::wheel(double px, double py, double angleDelta, Modifiers modifiers)
     if (!reason().empty()) {
         return; // a pane explaining why it cannot draw takes no gestures
     }
+    if (!takesWheel(modifiers)) {
+        return; // the page's, which the host leaves it to
+    }
     const double factor = std::pow(1.25, angleDelta / 120.0);
     if (modifiers.alt && modifiers.control && settings_.lineGestures) {
         const int line = lineAt(px, py);
@@ -2943,13 +3385,43 @@ void Figure::wheel(double px, double py, double angleDelta, Modifiers modifiers)
         }
         return;
     }
+    if (!settings_.viewGestures) {
+        return;
+    }
     // Where the zoom is heading goes to the lines before the window it makes
     // does (PlotSurface.pushZoomFocus), so that whatever is read for it is read
     // towards the pointer.
-    if (const std::optional<GestureFocus> focus =
-            camera_.zoomAt(px, py, factor, zoomAxesFor(modifiers.shift, modifiers.control))) {
+    // Under WheelZoom::Control, Control is what lets the wheel in, and it is
+    // read no further: Control is both axes and Shift with it is x.
+    const ZoomAxes axes = settings_.wheelZoom == WheelZoom::Control
+                              ? (modifiers.shift ? ZoomAxes::X : ZoomAxes::Both)
+                              : zoomAxesFor(modifiers.shift, modifiers.control);
+    if (const std::optional<GestureFocus> focus = camera_.zoomAt(px, py, factor, axes)) {
         source().focus(*focus);
     }
+}
+
+bool Figure::takesWheel(Modifiers modifiers) const
+{
+    // A page of figures that scrolls is a page the wheel cannot scroll while
+    // every figure under the pointer takes it as a zoom (egui_plot's
+    // allow_scroll). So a host asks first, and hands over only what is the
+    // figure's.
+    bool figures = true;
+    switch (settings_.wheelZoom) {
+    case WheelZoom::Never:
+        figures = false;
+        break;
+    case WheelZoom::Control:
+        figures = modifiers.control;
+        break;
+    case WheelZoom::Always:
+        break;
+    }
+    // ...and only what it does something with: a line scaled, or the view
+    // zoomed while the view is the figure's to move.
+    const bool scalesLine = modifiers.alt && modifiers.control && settings_.lineGestures;
+    return figures && (scalesLine || settings_.viewGestures);
 }
 
 void Figure::press(double px, double py, Button button, Modifiers modifiers)
@@ -2967,14 +3439,21 @@ void Figure::press(double px, double py, Button button, Modifiers modifiers)
     // What a double click puts back is what its own first click changed, and
     // nothing older.
     beforeClick_.reset();
-    if (button == Button::Right) {
+    // With Shift, the band is a selection of what it holds rather than a
+    // window to zoom to -- while there is a scatter to select from -- and is
+    // drawn with the button bandButton names.
+    const Button selectsWith =
+        settings_.bandButton == BandButton::Left ? Button::Left : Button::Right;
+    if (button == selectsWith && modifiers.shift && settings_.pointGestures && anySelectable()) {
         drag_ = Drag::Band;
-        // With Shift, the band is a selection of what it holds rather than a
-        // window to zoom to -- while there is a scatter to select from.
-        selecting_ = modifiers.shift && settings_.pointGestures &&
-                     std::any_of(drawn_.begin(), drawn_.end(),
-                                 [](const Drawn& line) { return line.kind == LineKind::Points; });
-        adding_ = selecting_ && modifiers.control;
+        bandWith_ = button;
+        selecting_ = true;
+        adding_ = modifiers.control;
+        return;
+    }
+    if (button == Button::Right) {
+        drag_ = settings_.viewGestures ? Drag::Band : Drag::None;
+        bandWith_ = button;
         return;
     }
     if (settings_.lineGestures &&
@@ -3000,7 +3479,7 @@ void Figure::move(double px, double py, Modifiers)
     banding_ =
         banding_ || (drag_ == Drag::Band && (std::abs(px - pressed_.x()) > style_.dragDistance ||
                                              std::abs(py - pressed_.y()) > style_.dragDistance));
-    if (drag_ == Drag::Pan) {
+    if (drag_ == Drag::Pan && settings_.viewGestures) {
         camera_.panBy(dx, dy);
         // A drag has nowhere it is heading (PlotSurface.panBy).
         source().clearFocus();
@@ -3015,7 +3494,7 @@ void Figure::move(double px, double py, Modifiers)
 void Figure::release(double px, double py, Button button, Modifiers modifiers)
 {
     last_ = Point(px, py);
-    if (drag_ == Drag::Band && button == Button::Right && selecting_) {
+    if (drag_ == Drag::Band && button == bandWith_ && selecting_) {
         drag_ = Drag::None;
         const bool drawn = banding_;
         banding_ = false;
@@ -3024,6 +3503,12 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
             refresh();
             camera_.area = layout().area;
             selectBand(pressed_, last_, adding_);
+        }
+        else if (bandWith_ == Button::Left && settings_.pointClicks) {
+            // A left band begins as Shift and a click, which is what it was:
+            // the point under it added or taken out.
+            refresh();
+            selectClick(px, py, true);
         }
         return;
     }
@@ -3051,7 +3536,8 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
         }
         return;
     }
-    if (drag_ == Drag::Pan && !moved_ && button == Button::Left && settings_.pointGestures) {
+    if (drag_ == Drag::Pan && !moved_ && button == Button::Left && settings_.pointGestures &&
+        settings_.pointClicks) {
         // A click: the point under it, or with Shift that point added or taken
         // out -- and a click on nothing clears what is selected.
         drag_ = Drag::None;
@@ -3064,9 +3550,21 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
     banding_ = false;
 }
 
-void Figure::doubleClick(double, double, Button button)
+void Figure::doubleClick(double px, double py, Button button)
 {
-    if (button == Button::Left) {
+    // On a point, under DoubleClick::Empty, it is the host's -- "open this" --
+    // and both its clicks stand: the view stays, and so does what the first
+    // selected.
+    if (button == Button::Left && settings_.doubleClick == DoubleClick::Empty &&
+        pointAt(px, py, 12.0, true).has_value()) {
+        drag_ = Drag::None;
+        banding_ = false;
+        beforeClick_.reset();
+        return;
+    }
+    // Without view gestures there is no fit to undo the first click for: the
+    // double click is two clicks, and the host's.
+    if (button == Button::Left && settings_.viewGestures) {
         drag_ = Drag::None;
         banding_ = false;
         // Its first click was a click and selected what it fell on; a double
@@ -3092,7 +3590,7 @@ void Figure::leave()
 
 // --- state ------------------------------------------------------------------------
 
-std::string Figure::state() const
+std::string Figure::state(bool withLines) const
 {
     using json::Value;
     Value colours = Value::object();
@@ -3106,6 +3604,9 @@ std::string Figure::state() const
         .set("custom", Value::of(settings_.colours.custom));
     Value lines = Value::array();
     for (const LineSettings& line : lines_) {
+        if (!withLines) {
+            break;
+        }
         Value one = Value::object();
         one.set("visible", Value::of(line.visible))
             .set("colour", line.colour.has_value() ? Value::of(hexOf(*line.colour)) : Value{})
@@ -3113,7 +3614,13 @@ std::string Figure::state() const
             .set("axisFixed", Value::of(line.axisFixed))
             .set("axisLabel", Value::of(line.axisLabel))
             .set("scale", Value::of(line.scale))
-            .set("shift", Value::of(line.shift));
+            .set("shift", Value::of(line.shift))
+            .set("pickable", Value::of(line.pickable))
+            .set("width", Value::of(line.width))
+            .set("dash", Value::of(std::string(dashName(line.dash))))
+            .set("legend", Value::of(line.legend))
+            .set("legendGroup", Value::of(line.legendGroup))
+            .set("markers", line.markers.has_value() ? Value::of(*line.markers) : Value());
         lines.items.push_back(std::move(one));
     }
     Value view = Value::object();
@@ -3139,6 +3646,14 @@ std::string Figure::state() const
         .set("paneMessage", Value::of(settings_.paneMessage))
         .set("lineGestures", Value::of(settings_.lineGestures))
         .set("drawing", Value::of(std::string(drawingName(settings_.drawing))))
+        .set("wheelZoom", Value::of(std::string(wheelZoomName(settings_.wheelZoom))))
+        .set("frame", Value::of(std::string(frameName(settings_.frame))))
+        .set("xAxis", Value::of(settings_.xAxis))
+        .set("yAxis", Value::of(settings_.yAxis))
+        .set("viewGestures", Value::of(settings_.viewGestures))
+        .set("pointClicks", Value::of(settings_.pointClicks))
+        .set("bandButton", Value::of(std::string(bandButtonName(settings_.bandButton))))
+        .set("doubleClick", Value::of(std::string(doubleClickName(settings_.doubleClick))))
         .set("pointDrawing", Value::of(std::string(pointDrawingName(settings_.pointDrawing))))
         .set("pointGestures", Value::of(settings_.pointGestures))
         .set("colourMap", Value::of(settings_.colourMap))
@@ -3147,6 +3662,10 @@ std::string Figure::state() const
         .set("colourLogBase", Value::of(settings_.colourLogBase))
         .set("colourLow", Value::of(settings_.colourLow))
         .set("colourHigh", Value::of(settings_.colourHigh))
+        .set("fitXLow", Value::of(settings_.fitXLow))
+        .set("fitXHigh", Value::of(settings_.fitXHigh))
+        .set("fitYLow", Value::of(settings_.fitYLow))
+        .set("fitYHigh", Value::of(settings_.fitYHigh))
         .set("colourLabel", Value::of(settings_.colourLabel))
         .set("colourBar", Value::of(settings_.colourBar))
         .set("title", Value::of(settings_.title))
@@ -3159,9 +3678,11 @@ std::string Figure::state() const
         .set("bundle", Value::of(settings_.bundle))
         .set("dark", Value::of(settings_.dark))
         .set("paper", Value::of(settings_.paper))
-        .set("stacked", Value::of(settings_.stacked))
-        .set("lines", std::move(lines))
-        .set("view", std::move(view));
+        .set("stacked", Value::of(settings_.stacked));
+    if (withLines) {
+        root.set("lines", std::move(lines));
+    }
+    root.set("view", std::move(view));
     return json::write(root);
 }
 
@@ -3190,6 +3711,15 @@ bool Figure::restore(const std::string& text)
     next.paneMessage = root.boolOr("paneMessage", next.paneMessage);
     next.lineGestures = root.boolOr("lineGestures", next.lineGestures);
     (void)drawingOf(root.textOr("drawing", drawingName(next.drawing)), next.drawing);
+    (void)wheelZoomOf(root.textOr("wheelZoom", wheelZoomName(next.wheelZoom)), next.wheelZoom);
+    (void)frameOf(root.textOr("frame", frameName(next.frame)), next.frame);
+    next.xAxis = root.boolOr("xAxis", next.xAxis);
+    next.yAxis = root.boolOr("yAxis", next.yAxis);
+    next.viewGestures = root.boolOr("viewGestures", next.viewGestures);
+    next.pointClicks = root.boolOr("pointClicks", next.pointClicks);
+    (void)bandButtonOf(root.textOr("bandButton", bandButtonName(next.bandButton)), next.bandButton);
+    (void)doubleClickOf(root.textOr("doubleClick", doubleClickName(next.doubleClick)),
+                        next.doubleClick);
     (void)pointDrawingOf(root.textOr("pointDrawing", pointDrawingName(next.pointDrawing)),
                          next.pointDrawing);
     next.pointGestures = root.boolOr("pointGestures", next.pointGestures);
@@ -3199,6 +3729,18 @@ bool Figure::restore(const std::string& text)
     next.colourLogBase = root.numberOr("colourLogBase", next.colourLogBase);
     next.colourLow = root.numberOr("colourLow", next.colourLow);
     next.colourHigh = root.numberOr("colourHigh", next.colourHigh);
+    // A null is none, which a saved view writes for it; a key not there is
+    // what it was.
+    for (const auto& [key, member] : {std::pair{"fitXLow", &FigureSettings::fitXLow},
+                                      std::pair{"fitXHigh", &FigureSettings::fitXHigh},
+                                      std::pair{"fitYLow", &FigureSettings::fitYLow},
+                                      std::pair{"fitYHigh", &FigureSettings::fitYHigh}}) {
+        if (const json::Value* found = root.find(key)) {
+            next.*member = found->kind == json::Value::Kind::Number
+                               ? found->number
+                               : std::numeric_limits<double>::quiet_NaN();
+        }
+    }
     next.colourLabel = root.textOr("colourLabel", next.colourLabel);
     next.colourBar = root.boolOr("colourBar", next.colourBar);
     next.title = root.textOr("title", next.title);
@@ -3261,6 +3803,16 @@ bool Figure::restore(const std::string& text)
             line.axisLabel = one.textOr("axisLabel", line.axisLabel);
             line.scale = one.numberOr("scale", line.scale);
             line.shift = one.numberOr("shift", line.shift);
+            line.pickable = one.boolOr("pickable", line.pickable);
+            line.width = std::max(0.0, one.numberOr("width", line.width));
+            (void)dashOf(one.textOr("dash", dashName(line.dash)), line.dash);
+            line.legend = one.boolOr("legend", line.legend);
+            line.legendGroup = one.textOr("legendGroup", line.legendGroup);
+            if (const json::Value* marks = one.find("markers"); marks != nullptr) {
+                line.markers = marks->kind == json::Value::Kind::Bool
+                                   ? std::optional<bool>(marks->boolean)
+                                   : std::nullopt;
+            }
             setLineSettings(static_cast<int>(i), line);
         }
     }

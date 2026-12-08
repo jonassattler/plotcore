@@ -403,6 +403,8 @@ PLOTCORE_API plotcore_status plotcore_get_line_name(const plotcore_figure* figur
 PLOTCORE_API int32_t plotcore_line_ready(const plotcore_figure* figure, int32_t line);
 /* 1 when a line is drawn against a time base, its own or the shared one. */
 PLOTCORE_API int32_t plotcore_line_has_time(const plotcore_figure* figure, int32_t line);
+/* 1 when stretches of the line are drawn dashed (plotcore_set_line_dashed). */
+PLOTCORE_API int32_t plotcore_line_has_dashes(const plotcore_figure* figure, int32_t line);
 /* A plotcore_kind, or -1 for no line. */
 PLOTCORE_API int32_t plotcore_line_kind(const plotcore_figure* figure, int32_t line);
 
@@ -445,6 +447,14 @@ PLOTCORE_API int64_t plotcore_selection_count(const plotcore_figure* figure, int
 PLOTCORE_API plotcore_status plotcore_get_selection(const plotcore_figure* figure, int32_t line,
                                                     int64_t* elements, int64_t capacity,
                                                     int64_t* count);
+/* The points of every scatter inside the box between pane pixels (x0, y0) and
+ * (x1, y1), as drawn now: up to `capacity` of them copied out, each a line and
+ * an element, by line in the order drawn and each line's ascending, and how
+ * many there are written to `count`. What a band with Shift would select. */
+PLOTCORE_API plotcore_status plotcore_points_in(plotcore_figure* figure, double x0, double y0,
+                                                double x1, double y1, int32_t* lines,
+                                                int64_t* elements, int64_t capacity,
+                                                int64_t* count);
 PLOTCORE_API plotcore_status plotcore_set_selection(plotcore_figure* figure, int32_t line,
                                                     const int64_t* elements, int64_t count);
 PLOTCORE_API plotcore_status plotcore_clear_selection(plotcore_figure* figure);
@@ -464,6 +474,18 @@ PLOTCORE_API plotcore_status plotcore_set_time(plotcore_figure* figure, const do
 /* A line's own time base, which beats the shared one. */
 PLOTCORE_API plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line,
                                                     const double* values, int64_t count);
+/* A line's own index axis, x = start + i * step, which beats the shared time
+ * base and index axis and costs nothing; a line's own time, or none, puts it
+ * back on the shared axes. A scatter refuses it, as do a step of 0 and
+ * anything not finite. */
+PLOTCORE_API plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t line,
+                                                          double start, double step);
+/* Draw a line dashed where `flags` is nonzero, one flag an element and `count`
+ * as many as the line has -- or count 0, to draw it whole again. A segment of
+ * the stroke is dashed when both its ends are flagged, in the line's `dash`
+ * pattern, dashed unless that says dotted. A scatter refuses it. */
+PLOTCORE_API plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
+                                                      const uint8_t* flags, int64_t count);
 
 /* --- holding ---------------------------------------------------------------------------- */
 
@@ -482,28 +504,40 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           paneMessage lineGestures legend bundle dark paper stacked
  *           colours.reversed colours.custom
  *           pointGestures colourReversed colourLog colourBar
+ *           viewGestures xAxis yAxis pointClicks
  *   number  gridStepX gridStepY xLogBase yLogBase highlighted colours.from
  *           colours.to
  *           colourLogBase colourLow colourHigh
+ *           fitXLow fitXHigh fitYLow fitYHigh (what a fit takes in beside the
+ *           lines; NaN, as each is until set, for none)
  *   text    title xLabel yLabel grid ("none" "loose" "dense" "custom")
  *           legendCorner ("top-left" "top-right" "bottom-left" "bottom-right")
  *           drawing ("stroke" "bars" "adaptive")
+ *           wheelZoom ("always" "control" "never")
+ *           frame ("full" "bare")
+ *           bandButton ("right" "left") doubleClick ("fit" "empty")
  *           colours.mode (a palette, a ramp, "same" or "range")
  *           pointDrawing ("markers" "image" "adaptive")
  *           colourMap (a ramp) colourLabel
  *   colour  colours.single colours.rangeFrom colours.rangeTo
  *
  * One line:
- *   bool    visible ownAxis axisFixed
- *   number  scale shift
- *   text    axisLabel
+ *   bool    visible ownAxis axisFixed pickable legend
+ *   number  scale shift width (0: the style's lineWidth)
+ *   text    axisLabel legendGroup markers ("" the figure's, "on" "off")
+ *           dash ("solid" "dashed" "dotted")
  *   colour  colour (cleared with plotcore_clear_line_colour)
  *
  * The frame's measurements, every one a number: tickPixels tickMinorPixels
  *   titlePixels axisNamePixels legendPixels notePixels gapXS gapS gapM gapL
  *   s3 s9 labelMargin accentWidth ruleWidth tickLength exponentRaise
- *   lineWidth markerSize radius pointerSize legendSwatch legendRows
+ *   lineWidth markerSize dashLength dashGap dotGap radius pointerSize legendSwatch
  *   dragDistance tickTarget denseFactor
+ * and the legend's: legendRows (0: as many as fit), legendWidth (the share of
+ *   the pane's width it may take, 0.5), legendReach (1: of the figure's,
+ *   reaching left over the gutter), legendHeight (the share of the pane's
+ *   height, 0 for as tall as its rows) and legendUnits (1: a name cut to fit
+ *   keeps its trailing " [units]" whole).
  *
  * Four of the plot's settings are a host's to decline: `readout` writes the
  * reading under the pointer in the pane, `bandReadout` writes a band's
@@ -603,6 +637,25 @@ PLOTCORE_API plotcore_status plotcore_set_view(plotcore_figure* figure, double x
                                                double y0, double y1);
 PLOTCORE_API plotcore_status plotcore_view(const plotcore_figure* figure, double* x0, double* x1,
                                            double* y0, double* y1);
+/* A window of x, with y fitted to what the lines on the common axis hold
+ * inside it, as a fit fits y to the whole of them: the view a host keeps when
+ * the data under a zoomed x changes. y is left as it was when nothing lies in
+ * the window. */
+PLOTCORE_API plotcore_status plotcore_set_x_view(plotcore_figure* figure, double x0, double x1);
+/* How far the view is zoomed in on each axis: 1 is not at all. */
+PLOTCORE_API plotcore_status plotcore_zoom(const plotcore_figure* figure, double* x, double* y);
+/* Whether a wheel turned with these modifiers is the figure's: 0 when it is
+ * the page's around it, which a host then leaves it to (`wheelZoom`). */
+PLOTCORE_API int32_t plotcore_takes_wheel(const plotcore_figure* figure, int32_t modifiers);
+/* The value under the pane pixel (px, py), through the axes as they are drawn,
+ * or through line `line`'s own window where it has one (-1 for the common
+ * axes): 1 when found, 0 for a line not drawn or a figure with no pane. */
+PLOTCORE_API int32_t plotcore_data_at(plotcore_figure* figure, double px, double py, int32_t line,
+                                      double* x, double* y);
+/* Where (x, y) is drawn, in pane pixels: the inverse of plotcore_data_at. 0
+ * for a value a logarithmic axis has no place for. */
+PLOTCORE_API int32_t plotcore_pixel_at(plotcore_figure* figure, double x, double y, int32_t line,
+                                       double* px, double* py);
 /* The line drawn nearest (px, py) within `reach` pixels, or -1. */
 PLOTCORE_API int32_t plotcore_line_at(plotcore_figure* figure, double px, double py, double reach);
 
@@ -612,6 +665,12 @@ PLOTCORE_API int32_t plotcore_line_at(plotcore_figure* figure, double px, double
  * plotcore_get_text does. */
 PLOTCORE_API plotcore_status plotcore_state(const plotcore_figure* figure, char* buffer,
                                             int64_t capacity, int64_t* length);
+/* The same without the lines' settings: the settings and the window, which a
+ * host remembers apart from the lines it will make again. plotcore_restore
+ * leaves every line's settings as they are when handed one. */
+PLOTCORE_API plotcore_status plotcore_state_without_lines(const plotcore_figure* figure,
+                                                          char* buffer, int64_t capacity,
+                                                          int64_t* length);
 /* Put back what plotcore_state wrote. A setting this build does not know is
  * passed over; PLOTCORE_ERROR_ARGUMENT when `json` is not a view at all. */
 PLOTCORE_API plotcore_status plotcore_restore(plotcore_figure* figure, const char* json);

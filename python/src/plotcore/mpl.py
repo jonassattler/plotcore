@@ -36,6 +36,7 @@ try:
     from matplotlib.cm import ScalarMappable
     from matplotlib.collections import PolyCollection
     from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
+    from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
     from matplotlib.ticker import MultipleLocator
 except ImportError as error:  # pragma: no cover
@@ -120,6 +121,16 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
     if common:
         _scale(across_scale, y_log, y_base, y0, y1)
     (ax.xaxis if flipped else ax.yaxis).set_visible(common)
+    # An axis the frame leaves out keeps its grid and loses its numbers, its
+    # ticks and its name: a bare frame leaves out both.
+    full = settings["frame"] == "full"
+    show_x, show_y = full and settings["xAxis"], full and settings["yAxis"]
+    for shown, axis in ((show_x, ax.yaxis if flipped else ax.xaxis),
+                        (show_y, ax.xaxis if flipped else ax.yaxis)):
+        if axis is ax.xaxis:
+            axis.set_tick_params(which="both", labelbottom=shown, bottom=shown)
+        else:
+            axis.set_tick_params(which="both", labelleft=shown, left=shown)
 
     grid = settings["grid"]
     ax.grid(False)
@@ -137,7 +148,6 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
 
     handles = []
     slot = 0
-    markers = settings["markers"]
     names = {entry.line: entry.name for entry in scene.legend}
     points = 72.0 / ax.figure.dpi
     area = scene.area
@@ -179,7 +189,9 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
         drawn, = target.plot(
             xs, ys, color=line.colour[:3], alpha=line.colour[3], linewidth=line.width,
             solid_capstyle="butt",
-            marker="o" if markers and len(line.markers) else None,
+            # Marked where the scene marked it: the figure's setting, or the
+            # line's own.
+            marker="o" if len(line.markers) else None,
             markersize=1.5 * line.marker_radius,
         )
         if len(line.bar_values):
@@ -199,16 +211,25 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                 autolim=False,
             )
         if line.line in names:
-            drawn.set_label(names[line.line])
-            handles.append(drawn)
+            handle = drawn
+            # The line is already cut into its dashes, which matplotlib's swatch
+            # would draw whole: the swatch is a stand-in in the line's pattern.
+            own = figure.line(line.line)
+            if own.settings["dash"] != "solid" or own.has_dashes:
+                handle = Line2D([], [], color=line.colour[:3], alpha=line.colour[3],
+                                linewidth=line.width,
+                                linestyle=":" if own.settings["dash"] == "dotted" else "--")
+            handle.set_label(names[line.line])
+            handles.append(handle)
 
-    if settings["title"]:
+    if settings["title"] and full:
         ax.set_title(settings["title"], color=chrome.ink[:3])
     x_label, y_label = settings["xLabel"], settings["yLabel"]
-    (ax.set_ylabel if flipped else ax.set_xlabel)(x_label, color=chrome.ink[:3])
+    (ax.set_ylabel if flipped else ax.set_xlabel)(x_label if show_x else "", color=chrome.ink[:3])
     if common:
-        (ax.set_xlabel if flipped else ax.set_ylabel)(y_label, color=chrome.ink[:3])
-    if scene.colour_axis is not None:
+        (ax.set_xlabel if flipped else ax.set_ylabel)(y_label if show_y else "",
+                                                      color=chrome.ink[:3])
+    if scene.colour_axis is not None and full:
         _colour_bar(figure, scene, ax, extra)
     if handles and settings["legend"]:
         legend = ax.legend(handles=handles, loc=_CORNERS.get(settings["legendCorner"], "best"),
@@ -430,7 +451,7 @@ class View:
 
     def _scroll(self, event) -> None:
         at = self._pane(event)
-        if at is None:
+        if at is None or not self.figure.takes_wheel(self._modifiers(event)):
             return
         self.figure.wheel(at[0], at[1], 120.0 * event.step, self._modifiers(event))
         self.redraw()

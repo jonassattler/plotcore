@@ -15,6 +15,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <numbers>
@@ -4049,4 +4051,1037 @@ TEST_CASE("a pan of a scatter walks only what it uncovers", "[points][figure]")
     REQUIRE(expected.lines.front().image.has_value());
     CHECK(panned.lines.front().image->rgba == expected.lines.front().image->rgba);
     (void)before;
+}
+
+// --- what a host asks of the view ----------------------------------------------
+
+TEST_CASE("a view written without its lines leaves the lines as they were", "[figure][view]")
+{
+    const std::vector<double> a = walk(5000);
+    Figure figure = figureOf({a, a});
+    LineSettings own;
+    own.ownAxis = true;
+    own.axisLabel = "volts";
+    figure.setLineSettings(1, own);
+    FigureSettings settings = figure.settings();
+    settings.title = "remembered";
+    figure.setSettings(settings);
+    const Scene first = figure.scene();
+    figure.wheel(first.area.x + 100.0, first.area.y + 100.0, 240.0, {});
+    const Scene zoomed = figure.scene();
+    const std::string view = figure.state(false);
+    REQUIRE(view.find("\"lines\"") == std::string::npos);
+    REQUIRE(figure.state().find("\"lines\"") != std::string::npos);
+
+    Figure other = figureOf({a, a});
+    LineSettings coloured;
+    coloured.colour = Rgba::of(1.0, 0.0, 0.0);
+    other.setLineSettings(1, coloured);
+    REQUIRE(other.restore(view));
+    REQUIRE(other.settings().title == "remembered");
+    REQUIRE(other.lineSettings(1).colour.has_value());
+    REQUIRE_FALSE(other.lineSettings(1).ownAxis);
+    const Scene restored = other.scene();
+    REQUIRE(restored.x.low == zoomed.x.low);
+    REQUIRE(restored.x.high == zoomed.x.high);
+}
+
+TEST_CASE("the zoom of each axis is what the gestures made it", "[figure][view]")
+{
+    Figure figure = figureOf({walk(5000)});
+    const Scene first = figure.scene();
+    REQUIRE(figure.zoom().x == 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+    figure.wheel(first.area.x + 100.0, first.area.y + 100.0, 240.0, Modifiers{true, false, false});
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+    figure.resetView();
+    REQUIRE(figure.zoom().x == 1.0);
+}
+
+TEST_CASE("a window of x is set with y fitted to what the lines hold inside it", "[figure][view]")
+{
+    // y = x, so the y inside [100, 200] is [100, 200], padded as a fit pads.
+    Figure figure = figureOf({ramp(1000, 0.0, 1.0)});
+    // A line of its own axis is no part of the common y.
+    figure.plot().addLine(ramp(1000, 1e6, 1.0).data(), 1000, "own");
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(1, own);
+    (void)figure.scene();
+    figure.setXView(100.0, 200.0);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.x.low == Approx(100.0));
+    REQUIRE(scene.x.high == Approx(200.0));
+    const Span expected = padded(100.0, 200.0, false, 10.0);
+    REQUIRE(scene.y.low == Approx(expected.low));
+    REQUIRE(scene.y.high == Approx(expected.high));
+    REQUIRE(figure.zoom().y > 1.0);
+
+    SECTION("a scatter answers by what lies in the window, and nothing there keeps y")
+    {
+        Figure points;
+        points.setSize(800.0, 500.0);
+        std::vector<double> x;
+        std::vector<double> y;
+        for (int i = 0; i <= 100; ++i) {
+            if (i > 10 && i < 90) {
+                continue;
+            }
+            x.push_back(i);
+            y.push_back(2.0 * i);
+        }
+        points.plot().addPoints(x.data(), y.data(), static_cast<long long>(x.size()), "points");
+        (void)points.scene();
+        points.setXView(0.0, 10.0);
+        Scene fitted = points.scene();
+        const Span twice = padded(0.0, 20.0, false, 10.0);
+        REQUIRE(fitted.y.low == Approx(twice.low));
+        REQUIRE(fitted.y.high == Approx(twice.high));
+        points.setXView(40.0, 60.0);
+        const Scene empty = points.scene();
+        REQUIRE(empty.x.low == Approx(40.0));
+        REQUIRE(empty.y.low == fitted.y.low);
+        REQUIRE(empty.y.high == fitted.y.high);
+    }
+}
+
+TEST_CASE("the value under a pixel and the pixel of a value undo each other", "[figure][view]")
+{
+    Figure figure = figureOf({ramp(1000, 1.0, 1.0), ramp(1000, 5000.0, 3.0)});
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(1, own);
+    for (const bool log : {false, true}) {
+        for (const bool flipped : {false, true}) {
+            FigureSettings settings = figure.settings();
+            settings.xLog = log;
+            settings.yLog = log;
+            settings.flipped = flipped;
+            figure.setSettings(settings);
+            const Scene scene = figure.scene();
+            const PaneRect& a = scene.area;
+            for (const Point pixel : {Point(a.x + 10.0, a.y + 20.0),
+                                      Point(a.x + a.width * 0.7, a.y + a.height * 0.4)}) {
+                INFO("log " << log << " flipped " << flipped);
+                const std::optional<Point> value = figure.dataAt(pixel.x(), pixel.y());
+                REQUIRE(value.has_value());
+                const std::optional<Point> back = figure.pixelAt(value->x(), value->y());
+                REQUIRE(back.has_value());
+                REQUIRE(back->x() == Approx(pixel.x()));
+                REQUIRE(back->y() == Approx(pixel.y()));
+                // The own axis reads y in its own window, and x as every line does.
+                const std::optional<Point> owned = figure.dataAt(pixel.x(), pixel.y(), 1);
+                REQUIRE(owned.has_value());
+                REQUIRE(owned->x() == Approx(value->x()));
+                REQUIRE(owned->y() > 4000.0);
+            }
+            // The pane's top-left corner is the window's low x and high y, upright.
+            if (!flipped) {
+                const std::optional<Point> corner = figure.dataAt(a.x, a.y);
+                REQUIRE(corner->x() == Approx(scene.x.low));
+                REQUIRE(corner->y() == Approx(scene.y.high));
+            }
+        }
+    }
+    REQUIRE_FALSE(figure.dataAt(10.0, 10.0, 7).has_value());
+    REQUIRE_FALSE(figure.pixelAt(-1.0, 5.0).has_value()); // a log x has no place for it
+}
+
+TEST_CASE("a wheel the figure does not take is left to the page", "[figure][view]")
+{
+    Figure figure = figureOf({walk(5000)});
+    const Scene first = figure.scene();
+    const double px = first.area.x + 200.0;
+    const double py = first.area.y + 100.0;
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    const Modifiers control{false, true, false};
+    const Modifiers controlShift{true, true, false};
+    REQUIRE(figure.takesWheel(none));
+
+    FigureSettings settings = figure.settings();
+    settings.wheelZoom = WheelZoom::Never;
+    figure.setSettings(settings);
+    REQUIRE_FALSE(figure.takesWheel(none));
+    REQUIRE_FALSE(figure.takesWheel(control));
+    figure.wheel(px, py, 240.0, control);
+    REQUIRE(figure.zoom().x == 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+
+    settings.wheelZoom = WheelZoom::Control;
+    figure.setSettings(settings);
+    REQUIRE_FALSE(figure.takesWheel(none));
+    REQUIRE_FALSE(figure.takesWheel(shift));
+    REQUIRE(figure.takesWheel(control));
+    figure.wheel(px, py, 240.0, none);
+    REQUIRE(figure.zoom().x == 1.0);
+    // Control lets the wheel in and is read no further: both axes, and x with
+    // Shift.
+    figure.wheel(px, py, 240.0, control);
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.zoom().y > 1.0);
+    figure.resetView();
+    figure.wheel(px, py, 240.0, controlShift);
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.zoom().y == 1.0);
+
+    Figure again = figureOf({walk(5000)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.settings().wheelZoom == WheelZoom::Control);
+}
+
+TEST_CASE("a bare frame is the pane and its border, as large as the figure", "[figure][frame]")
+{
+    Figure figure = figureOf({walk(5000), ramp(5000, 1e6, 1.0)}, 300.0, 200.0);
+    FigureSettings settings = figure.settings();
+    settings.title = "a title";
+    settings.xLabel = "x";
+    settings.yLabel = "y";
+    figure.setSettings(settings);
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(1, own);
+    const Scene full = figure.scene();
+    REQUIRE(full.area.x > 20.0);
+    REQUIRE(!full.sideAxes.empty());
+    REQUIRE(!full.texts().empty());
+
+    settings.frame = FrameKind::Bare;
+    figure.setSettings(settings);
+    const Scene bare = figure.scene();
+    const double rule = figure.style().ruleWidth;
+    REQUIRE(bare.area.x == 0.0);
+    REQUIRE(bare.area.y == 0.0);
+    REQUIRE(bare.area.width == 300.0 - rule);
+    REQUIRE(bare.area.height == 200.0 - rule);
+    REQUIRE(bare.texts().empty());  // no title, numbers or names, and no legend asked for
+    REQUIRE(bare.sideAxes.empty()); // the line's own axis is outside the pane
+    REQUIRE(bare.lines.size() == 2);
+    // The grid is in the pane, and keeps its setting.
+    long long rules = 0;
+    for (const Mark& mark : bare.under) {
+        rules += mark.layer == Mark::Layer::Grid ? 1 : 0;
+    }
+    REQUIRE(rules > 0);
+
+    Figure again = figureOf({walk(5000)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.settings().frame == FrameKind::Bare);
+}
+
+TEST_CASE("an axis left out takes its numbers, its name and its gutter with it", "[figure][frame]")
+{
+    for (const bool flipped : {false, true}) {
+        INFO("flipped " << flipped);
+        Figure figure = figureOf({walk(5000)});
+        FigureSettings settings = figure.settings();
+        settings.xLabel = "the x";
+        settings.yLabel = "the y";
+        settings.flipped = flipped;
+        figure.setSettings(settings);
+        const Scene both = figure.scene();
+        const auto named = [](const Scene& scene, const std::string& name) {
+            const std::vector<TextItem> texts = scene.texts();
+            return std::any_of(texts.begin(), texts.end(),
+                               [&](const TextItem& text) { return text.text == name; });
+        };
+        REQUIRE(named(both, "the x"));
+        REQUIRE(named(both, "the y"));
+
+        settings.xAxis = false;
+        figure.setSettings(settings);
+        const Scene noX = figure.scene();
+        REQUIRE_FALSE(named(noX, "the x"));
+        REQUIRE(named(noX, "the y"));
+        // x is the foot upright and the left side flipped: that gutter is gone.
+        if (flipped) {
+            REQUIRE(noX.area.x < both.area.x);
+        }
+        else {
+            REQUIRE(noX.area.height > both.area.height);
+        }
+        REQUIRE(noX.xAxis.ticks.values == both.xAxis.ticks.values); // still ruled at them
+
+        settings.xAxis = true;
+        settings.yAxis = false;
+        figure.setSettings(settings);
+        const Scene noY = figure.scene();
+        REQUIRE(named(noY, "the x"));
+        REQUIRE_FALSE(named(noY, "the y"));
+        if (flipped) {
+            REQUIRE(noY.area.height > both.area.height);
+        }
+        else {
+            REQUIRE(noY.area.x < both.area.x);
+        }
+        // Every text left is x's: its numbers and its name.
+        REQUIRE(noY.texts().size() < both.texts().size());
+    }
+}
+
+TEST_CASE("without view gestures the pointer reads, selects and moves lines, and the view stays",
+          "[figure][frame]")
+{
+    // Scatters, which read, are selected, and are moved and scaled as a line
+    // is -- two, because a lone line's axis is the common one.
+    Figure figure = figureOf({});
+    addCloud(figure, cloud(2000, 5, 0.0, 0.0));
+    addCloud(figure, cloud(2000, 6, 0.0, 0.0));
+    FigureSettings settings = figure.settings();
+    settings.viewGestures = false;
+    figure.setSettings(settings);
+    const Scene first = figure.scene();
+    const PaneRect a = first.area;
+    const std::array<double, 4> view = {first.x.low, first.x.high, first.y.low, first.y.high};
+    const auto still = [&] {
+        const Scene now = figure.scene();
+        return now.x.low == view[0] && now.x.high == view[1] && now.y.low == view[2] &&
+               now.y.high == view[3];
+    };
+    const double cx = a.x + a.width / 2.0;
+    const double cy = a.y + a.height / 2.0;
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    const Modifiers altControl{false, true, true};
+
+    REQUIRE_FALSE(figure.takesWheel(none));
+    figure.wheel(cx, cy, 360.0, none);
+    figure.press(cx, cy, Button::Left, none);
+    figure.move(cx + 80.0, cy + 30.0, none);
+    figure.release(cx + 80.0, cy + 30.0, Button::Left, none);
+    figure.press(cx - 100.0, cy - 60.0, Button::Right, none);
+    figure.move(cx + 100.0, cy + 60.0, none);
+    REQUIRE_FALSE(figure.scene().band.has_value());
+    figure.release(cx + 100.0, cy + 60.0, Button::Right, none);
+    figure.doubleClick(cx, cy, Button::Left);
+    REQUIRE(still());
+
+    // What is not the view's is the figure's still.
+    figure.hover(cx, cy);
+    REQUIRE(figure.scene().reading.valid);
+    figure.press(cx - 100.0, cy - 60.0, Button::Right, shift);
+    figure.move(cx + 100.0, cy + 60.0, shift);
+    REQUIRE(figure.scene().band.has_value());
+    figure.release(cx + 100.0, cy + 60.0, Button::Right, shift);
+    REQUIRE(figure.selectionCount(0) + figure.selectionCount(1) > 0);
+    REQUIRE(figure.takesWheel(altControl));
+    const int under = figure.lineAt(cx, cy, 1e6);
+    REQUIRE(under >= 0);
+    figure.wheel(cx, cy, 240.0, altControl);
+    REQUIRE(figure.lineSettings(under).scale != 1.0);
+    REQUIRE(still());
+}
+
+TEST_CASE("the points a box holds are what a band with Shift selects, and none is selected",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    addCloud(figure, cloud(3000, 7));
+    addCloud(figure, cloud(3000, 8));
+    const Scene first = figure.scene();
+    const PaneRect a = first.area;
+    const Point from(a.x + a.width * 0.3, a.y + a.height * 0.35);
+    const Point to(a.x + a.width * 0.6, a.y + a.height * 0.7);
+
+    const std::vector<PointRef> held = figure.pointsIn(from.x(), from.y(), to.x(), to.y());
+    REQUIRE(held.size() > 100);
+    REQUIRE(figure.selectionCount(0) + figure.selectionCount(1) == 0);
+    REQUIRE(std::is_sorted(held.begin(), held.end(), [](const PointRef& p, const PointRef& q) {
+        return p.line < q.line || (p.line == q.line && p.element < q.element);
+    }));
+    // The same box the other way round holds the same points.
+    REQUIRE(figure.pointsIn(to.x(), to.y(), from.x(), from.y()) == held);
+
+    const Modifiers shift{true, false, false};
+    figure.press(from.x(), from.y(), Button::Right, shift);
+    figure.move(to.x(), to.y(), shift);
+    figure.release(to.x(), to.y(), Button::Right, shift);
+    std::vector<PointRef> selected;
+    for (const int line : {0, 1}) {
+        for (const long long element : figure.selection(line)) {
+            selected.push_back(PointRef{line, element});
+        }
+    }
+    REQUIRE(selected == held);
+}
+
+TEST_CASE("a band drawn with Shift and the left button selects, and the right one zooms",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(3000, 9);
+    addCloud(figure, c);
+    FigureSettings settings = figure.settings();
+    settings.bandButton = BandButton::Left;
+    figure.setSettings(settings);
+    const PaneRect a = figure.scene().area;
+    const Point from(a.x + a.width * 0.3, a.y + a.height * 0.3);
+    const Point to(a.x + a.width * 0.7, a.y + a.height * 0.7);
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    const Modifiers shiftControl{true, true, false};
+
+    figure.press(from.x(), from.y(), Button::Left, shift);
+    figure.move(to.x(), to.y(), shift);
+    REQUIRE(figure.scene().band.has_value());
+    figure.release(to.x(), to.y(), Button::Left, shift);
+    const long long banded = figure.selectionCount(0);
+    REQUIRE(banded > 100);
+    REQUIRE(figure.zoom().x == 1.0);
+
+    // Shift and a left click, which a band begins as, adds or takes out the
+    // point under it.
+    const std::optional<Point> dot = figure.pixelAt(c.x[11], c.y[11]);
+    REQUIRE(dot.has_value());
+    const bool inside =
+        dot->x() > from.x() && dot->x() < to.x() && dot->y() > from.y() && dot->y() < to.y();
+    figure.press(dot->x(), dot->y(), Button::Left, shift);
+    figure.release(dot->x(), dot->y(), Button::Left, shift);
+    REQUIRE(figure.selectionCount(0) == banded + (inside ? -1 : 1));
+
+    // With Control too, a band adds to what is selected.
+    figure.clearSelection();
+    figure.press(a.x + 2.0, a.y + 2.0, Button::Left, shiftControl);
+    figure.move(a.x + a.width / 2.0, a.y + a.height - 2.0, shiftControl);
+    figure.release(a.x + a.width / 2.0, a.y + a.height - 2.0, Button::Left, shiftControl);
+    const long long left = figure.selectionCount(0);
+    figure.press(a.x + a.width / 2.0, a.y + 2.0, Button::Left, shiftControl);
+    figure.move(a.x + a.width - 2.0, a.y + a.height - 2.0, shiftControl);
+    figure.release(a.x + a.width - 2.0, a.y + a.height - 2.0, Button::Left, shiftControl);
+    REQUIRE(figure.selectionCount(0) > left);
+
+    // The right button's band zooms, Shift or not, and a plain left drag pans.
+    const long long kept = figure.selectionCount(0);
+    figure.press(from.x(), from.y(), Button::Right, shift);
+    figure.move(to.x(), to.y(), shift);
+    figure.release(to.x(), to.y(), Button::Right, shift);
+    REQUIRE(figure.zoom().x > 1.0);
+    REQUIRE(figure.selectionCount(0) == kept);
+    const double before = figure.scene().x.low;
+    figure.press(from.x(), from.y(), Button::Left, none);
+    figure.move(to.x(), from.y(), none);
+    figure.release(to.x(), from.y(), Button::Left, none);
+    REQUIRE(figure.scene().x.low < before);
+}
+
+TEST_CASE("with point clicks off a click is the host's and the band still selects",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(3000, 10);
+    addCloud(figure, c);
+    FigureSettings settings = figure.settings();
+    settings.pointClicks = false;
+    figure.setSettings(settings);
+    const PaneRect a = figure.scene().area;
+    const std::optional<Point> dot = figure.pixelAt(c.x[5], c.y[5]);
+    REQUIRE(dot.has_value());
+    const Modifiers none{};
+    const Modifiers shift{true, false, false};
+    figure.press(dot->x(), dot->y(), Button::Left, none);
+    figure.release(dot->x(), dot->y(), Button::Left, none);
+    REQUIRE(figure.selectionCount(0) == 0);
+    REQUIRE(figure.pointAt(dot->x(), dot->y(), 12.0, true).has_value()); // the host's to ask
+    figure.press(a.x + 10.0, a.y + 10.0, Button::Right, shift);
+    figure.move(a.x + a.width - 10.0, a.y + a.height - 10.0, shift);
+    figure.release(a.x + a.width - 10.0, a.y + a.height - 10.0, Button::Right, shift);
+    REQUIRE(figure.selectionCount(0) > 1000);
+}
+
+TEST_CASE("a double click on a point is the host's, and on nothing fits the view",
+          "[figure][points][gestures]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(400, 12);
+    addCloud(figure, c);
+    FigureSettings settings = figure.settings();
+    settings.doubleClick = DoubleClick::Empty;
+    figure.setSettings(settings);
+    (void)figure.scene();
+    figure.setViewRange(0.3, 0.7, 0.3, 0.7);
+    const PaneRect a = figure.scene().area;
+    long long inside = -1;
+    for (std::size_t i = 0; i < c.x.size() && inside < 0; ++i) {
+        inside = c.x[i] > 0.4 && c.x[i] < 0.6 && c.y[i] > 0.4 && c.y[i] < 0.6
+                     ? static_cast<long long>(i)
+                     : -1;
+    }
+    REQUIRE(inside >= 0);
+    const std::optional<Point> dot = figure.pixelAt(c.x[static_cast<std::size_t>(inside)],
+                                                    c.y[static_cast<std::size_t>(inside)]);
+    const Modifiers none{};
+    figure.press(dot->x(), dot->y(), Button::Left, none);
+    figure.release(dot->x(), dot->y(), Button::Left, none);
+    REQUIRE(figure.selectionCount(0) == 1);
+    figure.doubleClick(dot->x(), dot->y(), Button::Left);
+    REQUIRE(figure.zoom().x > 1.0);         // the view stays
+    REQUIRE(figure.selectionCount(0) == 1); // ...and so does what the first click chose
+
+    // On nothing it fits, and puts back what its first click changed.
+    const std::optional<Picked> empty = [&]() -> std::optional<Picked> {
+        for (double x = a.x + 3.0; x < a.x + a.width; x += 7.0) {
+            if (!figure.pointAt(x, a.y + 3.0, 12.0, true).has_value()) {
+                return Picked{-1, -1, x, a.y + 3.0};
+            }
+        }
+        return std::nullopt;
+    }();
+    REQUIRE(empty.has_value());
+    figure.press(empty->x, empty->y, Button::Left, none);
+    figure.release(empty->x, empty->y, Button::Left, none);
+    REQUIRE(figure.selectionCount(0) == 0);
+    figure.doubleClick(empty->x, empty->y, Button::Left);
+    REQUIRE(figure.zoom().x == 1.0);
+    REQUIRE(figure.selectionCount(0) == 1);
+}
+
+TEST_CASE("a line that is not pickable is drawn last and found by nothing", "[figure][points]")
+{
+    Figure figure = figureOf({});
+    const Cloud c = cloud(2000, 21);
+    addCloud(figure, c, "cloud");
+    addCloud(figure, cloud(50, 22), "preview");
+    LineSettings preview;
+    preview.pickable = false;
+    figure.setLineSettings(1, preview);
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene first = figure.scene();
+    REQUIRE(first.lines.size() == 2);
+    REQUIRE(first.lines.back().line == 1); // drawn over the cloud...
+    REQUIRE(first.legend.size() == 2);
+    REQUIRE(first.legend.front().line == 0); // ...and named in the lines' order
+
+    const PaneRect a = first.area;
+    for (double x = a.x + 5.0; x < a.x + a.width; x += 23.0) {
+        for (double y = a.y + 5.0; y < a.y + a.height; y += 23.0) {
+            const std::optional<Picked> picked = figure.pointAt(x, y, 1e6);
+            REQUIRE((picked.has_value() && picked->line == 0));
+        }
+    }
+    for (const PointRef& held : figure.pointsIn(a.x, a.y, a.x + a.width, a.y + a.height)) {
+        REQUIRE(held.line == 0);
+    }
+    const Modifiers shift{true, false, false};
+    figure.press(a.x + 1.0, a.y + 1.0, Button::Right, shift);
+    figure.move(a.x + a.width - 1.0, a.y + a.height - 1.0, shift);
+    figure.release(a.x + a.width - 1.0, a.y + a.height - 1.0, Button::Right, shift);
+    REQUIRE(figure.selectionCount(0) > 1000);
+    REQUIRE(figure.selectionCount(1) == 0);
+    figure.hover(a.x + a.width / 2.0, a.y + a.height / 2.0);
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    REQUIRE(read.reading.line == 0);
+
+    // Alone, it is still not found: a band with Shift is a zoom then.
+    LineSettings hidden;
+    hidden.visible = false;
+    figure.setLineSettings(0, hidden);
+    figure.clearSelection();
+    REQUIRE_FALSE(figure.pointAt(a.x + a.width / 2.0, a.y + a.height / 2.0, 1e6).has_value());
+    figure.press(a.x + 100.0, a.y + 100.0, Button::Right, shift);
+    figure.move(a.x + 300.0, a.y + 300.0, shift);
+    figure.release(a.x + 300.0, a.y + 300.0, Button::Right, shift);
+    REQUIRE(figure.zoom().x > 1.0);
+
+    Figure again = figureOf({});
+    addCloud(again, c);
+    addCloud(again, cloud(50, 22));
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE_FALSE(again.lineSettings(1).pickable);
+}
+
+TEST_CASE("a line's own markers say more than the figure's", "[figure]")
+{
+    Figure figure = figureOf({ramp(40, 0.0, 1.0), ramp(2, 10.0, 0.0)});
+    const auto marked = [&] {
+        const Scene scene = figure.scene();
+        return std::pair{!drawnOf(scene, 0).markers.empty(), !drawnOf(scene, 1).markers.empty()};
+    };
+    REQUIRE(marked() == std::pair{false, false});
+    LineSettings bound;
+    bound.markers = true;
+    figure.setLineSettings(1, bound);
+    REQUIRE(marked() == std::pair{false, true});
+
+    FigureSettings settings = figure.settings();
+    settings.markers = true;
+    figure.setSettings(settings);
+    bound.markers = false;
+    figure.setLineSettings(1, bound);
+    REQUIRE(marked() == std::pair{true, false});
+    bound.markers.reset();
+    figure.setLineSettings(1, bound);
+    REQUIRE(marked() == std::pair{true, true});
+
+    bound.markers = false;
+    figure.setLineSettings(1, bound);
+    Figure again = figureOf({ramp(40, 0.0, 1.0), ramp(2, 10.0, 0.0)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.lineSettings(1).markers == std::optional<bool>(false));
+    REQUIRE_FALSE(again.lineSettings(0).markers.has_value());
+}
+
+namespace {
+
+double runLength(const std::vector<Point>& run)
+{
+    double length = 0.0;
+    for (std::size_t i = 1; i < run.size(); ++i) {
+        length += std::hypot(run[i].x() - run[i - 1].x(), run[i].y() - run[i - 1].y());
+    }
+    return length;
+}
+
+} // namespace
+
+TEST_CASE("a line is as wide as it says, and dashed or dotted by length on the pane",
+          "[figure][dash]")
+{
+    Figure figure = figureOf({ramp(50, 0.0, 1.0), ramp(50, 10.0, 1.0)});
+    LineSettings heavy;
+    heavy.width = 3.0;
+    heavy.dash = Dash::Dashed;
+    figure.setLineSettings(1, heavy);
+    const FigureStyle& s = figure.style();
+    const Scene scene = figure.scene();
+    const DrawnLine& solid = drawnOf(scene, 0);
+    const DrawnLine& dashed = drawnOf(scene, 1);
+    REQUIRE(solid.width == s.lineWidth);
+    REQUIRE(solid.runs.size() == 1);
+    REQUIRE(dashed.width == 3.0);
+    REQUIRE(dashed.runs.size() > 10);
+    REQUIRE(dashed.values.size() == dashed.runs.size()); // cut alike
+    double drawn = 0.0;
+    for (std::size_t i = 0; i < dashed.runs.size(); ++i) {
+        REQUIRE(dashed.values[i].size() == dashed.runs[i].size());
+        const double length = runLength(dashed.runs[i]);
+        REQUIRE(length <= s.dashLength + 1e-6);
+        drawn += length;
+    }
+    const double whole = runLength(solid.runs.front());
+    REQUIRE(drawn ==
+            Approx(whole * s.dashLength / (s.dashLength + s.dashGap)).margin(s.dashLength));
+
+    // Dotted: dots as long as the line is wide.
+    heavy.dash = Dash::Dotted;
+    figure.setLineSettings(1, heavy);
+    const Scene dots = figure.scene();
+    for (const std::vector<Point>& run : drawnOf(dots, 1).runs) {
+        REQUIRE(runLength(run) <= 3.0 + 1e-6);
+    }
+    REQUIRE(drawnOf(dots, 1).runs.size() > drawnOf(scene, 1).runs.size());
+
+    // Highlighted, it is doubled as a line of the style's width is.
+    FigureSettings settings = figure.settings();
+    settings.highlighted = 1;
+    figure.setSettings(settings);
+    REQUIRE(drawnOf(figure.scene(), 1).width == 6.0);
+
+    Figure again = figureOf({ramp(50, 0.0, 1.0), ramp(50, 10.0, 1.0)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.lineSettings(1).width == 3.0);
+    REQUIRE(again.lineSettings(1).dash == Dash::Dotted);
+}
+
+TEST_CASE("a line dashed in stretches is one line, solid where it is not, and reads as one",
+          "[figure][dash]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 1.0)});
+    std::vector<std::uint8_t> flags(100, 0);
+    for (std::size_t i = 60; i < 100; ++i) {
+        flags[i] = 1; // what the model extrapolates
+    }
+    figure.plot().setLineDashed(0, flags.data(), 100);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.lines.size() == 1);
+    const DrawnLine& line = scene.lines.front();
+    REQUIRE(line.runs.size() > 3);
+    // The first run is the solid stretch, to element 60 and its first dash.
+    const std::optional<Point> at60 = figure.pixelAt(60.0, 60.0);
+    REQUIRE(at60.has_value());
+    const std::vector<Point>& first = line.runs.front();
+    REQUIRE(first.front().x() == Approx(scene.area.x).margin(1.0));
+    // ...measured along the line, which climbs.
+    const double toSixty = std::hypot(at60->x() - first.front().x(), at60->y() - first.front().y());
+    REQUIRE(runLength(first) == Approx(toSixty + figure.style().dashLength).margin(1e-6));
+    // Everything after it is dashes.
+    for (std::size_t i = 1; i < line.runs.size(); ++i) {
+        REQUIRE(runLength(line.runs[i]) <= figure.style().dashLength + 1e-6);
+        REQUIRE(line.runs[i].front().x() > at60->x());
+    }
+    // One line, with one reading, in its dashes as in its solid stretch.
+    figure.hover(at60->x() + 100.0, scene.area.y + 10.0);
+    REQUIRE(figure.scene().reading.line == 0);
+
+    // A dashed stretch on a line dotted says dotted; none puts it back whole.
+    LineSettings dotted;
+    dotted.dash = Dash::Dotted;
+    figure.setLineSettings(0, dotted);
+    const Scene dots = figure.scene();
+    REQUIRE(runLength(dots.lines.front().runs.back()) <= figure.style().lineWidth + 1e-6);
+    figure.setLineSettings(0, LineSettings{});
+    figure.plot().setLineDashed(0, nullptr, 0);
+    REQUIRE(figure.scene().lines.front().runs.size() == 1);
+    REQUIRE_THROWS(figure.plot().setLineDashed(0, flags.data(), 99));
+}
+
+TEST_CASE("a dashed line's swatch is dashes, and a wide line's is as wide", "[figure][dash]")
+{
+    Figure figure = figureOf({ramp(50, 0.0, 1.0), ramp(50, 10.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const auto swatches = [&] {
+        long long boxes = 0;
+        double tallest = 0.0;
+        const Scene scene = figure.scene();
+        for (const Mark& mark : scene.over) {
+            if (mark.kind == Mark::Kind::Box && mark.from.y() > scene.legendRect.y &&
+                mark.to.y() < scene.legendRect.y + scene.legendRect.height &&
+                mark.from.x() > scene.legendRect.x) {
+                ++boxes;
+                tallest = std::max(tallest, mark.to.y() - mark.from.y());
+            }
+        }
+        return std::pair{boxes, tallest};
+    };
+    const auto [plain, plainHeight] = swatches();
+    REQUIRE(plain == 2);
+    REQUIRE(plainHeight == figure.style().accentWidth);
+    LineSettings heavy;
+    heavy.width = 5.0;
+    heavy.dash = Dash::Dashed;
+    figure.setLineSettings(1, heavy);
+    const auto [cut, cutHeight] = swatches();
+    REQUIRE(cut == 3);
+    REQUIRE(cutHeight == 5.0);
+}
+
+TEST_CASE("a line can have no legend row, and the lines of a group share one", "[figure][legend]")
+{
+    Figure figure =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 5.0, 1.0), ramp(50, 9.0, 1.0), ramp(50, 2.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    REQUIRE(figure.scene().legend.size() == 4);
+    LineSettings piece;
+    piece.legendGroup = "model";
+    figure.setLineSettings(1, piece);
+    figure.setLineSettings(3, piece);
+    LineSettings part;
+    part.legend = false;
+    figure.setLineSettings(2, part);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.legend.size() == 2);
+    REQUIRE(scene.legend[0].line == 0);
+    REQUIRE(scene.legend[0].name == "line 0");
+    REQUIRE(scene.legend[1].line == 1);
+    REQUIRE(scene.legend[1].name == "model");
+    REQUIRE(scene.lines.size() == 4); // drawn all the same
+    const std::vector<TextItem> texts = scene.texts();
+    REQUIRE(std::count_if(texts.begin(), texts.end(),
+                          [](const TextItem& t) { return t.text == "model"; }) == 1);
+
+    Figure again =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 5.0, 1.0), ramp(50, 9.0, 1.0), ramp(50, 2.0, 1.0)});
+    REQUIRE(again.restore(figure.state()));
+    REQUIRE(again.lineSettings(3).legendGroup == "model");
+    REQUIRE_FALSE(again.lineSettings(2).legend);
+}
+
+namespace {
+
+std::size_t laidOut(const Scene& scene)
+{
+    return static_cast<std::size_t>(
+        std::count_if(scene.legend.begin(), scene.legend.end(),
+                      [](const LegendEntry& entry) { return entry.textAt.x() > 0.0; }));
+}
+
+bool says(const Scene& scene, const std::string& text)
+{
+    const std::vector<TextItem> texts = scene.texts();
+    return std::any_of(texts.begin(), texts.end(),
+                       [&](const TextItem& item) { return item.text == text; });
+}
+
+} // namespace
+
+TEST_CASE("a legend takes as many rows as fit, or a share of the pane's height, and counts the "
+          "rest",
+          "[figure][legend]")
+{
+    std::vector<std::vector<double>> lines;
+    for (int i = 0; i < 60; ++i) {
+        lines.push_back(ramp(20, i, 1.0));
+    }
+    Figure figure = figureOf(lines);
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene twelve = figure.scene();
+    REQUIRE(laidOut(twelve) == 12);
+    REQUIRE(says(twelve, "+48 more"));
+
+    FigureStyle style = figure.style();
+    style.legendRows = 0;
+    figure.setStyle(style);
+    const Scene all = figure.scene();
+    const std::size_t fit = laidOut(all);
+    REQUIRE(fit > 12);
+    REQUIRE(fit < 60);
+    REQUIRE(says(all, "+" + std::to_string(60 - fit) + " more"));
+    REQUIRE(all.legendRect.height <= all.area.height - 2.0 * style.gapM);
+
+    style.legendHeight = 0.25;
+    figure.setStyle(style);
+    const Scene quarter = figure.scene();
+    REQUIRE(laidOut(quarter) > 0);
+    REQUIRE(laidOut(quarter) < fit);
+    REQUIRE(quarter.legendRect.height <= quarter.area.height * 0.25);
+    REQUIRE(says(quarter, "+" + std::to_string(60 - laidOut(quarter)) + " more"));
+
+    // Lines enough for the room are all named, and nothing is counted.
+    Figure few = figureOf({ramp(20, 0, 1), ramp(20, 1, 1), ramp(20, 2, 1)});
+    few.setSettings(settings);
+    style.legendHeight = 0.0;
+    few.setStyle(style);
+    REQUIRE(laidOut(few.scene()) == 3);
+}
+
+TEST_CASE("a legend may take more of the width, reach over the gutter, and keep a name's units",
+          "[figure][legend]")
+{
+    Figure figure;
+    const std::vector<double> values = ramp(20, 0.0, 1.0);
+    const std::string name = "run_0001 of the long campaign of the early morning [m]";
+    (void)figure.plot().addLine(values.data(), 20, name);
+    (void)figure.plot().addLine(values.data(), 20, "run_0002 [m]");
+    figure.setSize(400.0, 300.0);
+    const Scene plain = figure.scene();
+    REQUIRE(plain.legendRect.width <= plain.area.width * 0.5);
+    REQUIRE_FALSE(says(plain, name));
+
+    FigureStyle style = figure.style();
+    style.legendWidth = 0.75;
+    figure.setStyle(style);
+    const Scene wider = figure.scene();
+    REQUIRE(wider.legendRect.width > plain.legendRect.width);
+    REQUIRE(wider.legendRect.width <= wider.area.width * 0.75);
+
+    // Reaching, it takes a share of the figure and moves left over the
+    // numbers, and no further than the figure's edge.
+    style.legendWidth = 1.0;
+    style.legendReach = true;
+    figure.setStyle(style);
+    const Scene reach = figure.scene();
+    REQUIRE(reach.legendRect.width > reach.area.width);
+    REQUIRE(reach.legendRect.x < reach.area.x);
+    REQUIRE(reach.legendRect.x >= style.gapM);
+    REQUIRE(reach.legendRect.x + reach.legendRect.width <=
+            reach.area.x + reach.area.width - style.gapM + 1e-9);
+
+    // Cut in the middle, a name keeps its last half, and with it units
+    // shorter than that; the units are kept whole up to half the room only
+    // when asked. A measure of ten pixels a code point makes the two differ
+    // exactly: with a room of 2n code points the middle keeps n - 1 of the
+    // end, and units of n are half the room.
+    Figure fixed;
+    fixed.setMeasure(TextMeasure{
+        [](const std::string& text, TextRole) {
+            return 10.0 * static_cast<double>(std::count_if(text.begin(), text.end(), [](char c) {
+                       return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+                   }));
+        },
+        [](TextRole) { return 12.0; }});
+    fixed.setSize(400.0, 300.0);
+    FigureStyle units = fixed.style();
+    const std::string probe(80, 'b');
+    (void)fixed.plot().addLine(values.data(), 20, probe);
+    const auto roomOf = [&] {
+        const Scene scene = fixed.scene();
+        return scene.legendRect.width - units.gapM * 2.0 - units.legendSwatch - units.gapS;
+    };
+    if (static_cast<long long>(std::floor(roomOf() / 10.0)) % 2 != 0) {
+        units.legendSwatch += 10.0;
+        fixed.setStyle(units);
+    }
+    const auto half = static_cast<std::size_t>(std::floor(roomOf() / 10.0)) / 2;
+    const std::string tail = " [" + std::string(half - 3, 'u') + "]";
+    fixed.plot().clear();
+    (void)fixed.plot().addLine(values.data(), 20, std::string(80, 'b') + tail);
+    const auto row = [&] {
+        for (const TextItem& item : fixed.scene().texts()) {
+            if (item.text.rfind("bbb", 0) == 0) {
+                return item.text;
+            }
+        }
+        return std::string();
+    };
+    const std::string middle = row();
+    REQUIRE(middle.find("\xE2\x80\xA6") != std::string::npos);
+    REQUIRE(middle.find(tail) == std::string::npos);
+    units.legendUnits = true;
+    fixed.setStyle(units);
+    const std::string kept = row();
+    REQUIRE(kept.find("\xE2\x80\xA6") != std::string::npos);
+    REQUIRE(kept.size() > tail.size());
+    REQUIRE(kept.substr(kept.size() - tail.size()) == tail);
+    REQUIRE(says(figure.scene(), "run_0002 [m]"));
+    // Units that would take more than half the room are cut with the rest.
+    Figure longer;
+    (void)longer.plot().addLine(values.data(), 20,
+                                "a name [in units of measure far longer than the name itself]");
+    longer.setSize(400.0, 300.0);
+    longer.setStyle(units);
+    const std::vector<TextItem> texts = longer.scene().texts();
+    REQUIRE(std::any_of(texts.begin(), texts.end(), [](const TextItem& item) {
+        return item.text.rfind("a name", 0) == 0 &&
+               item.text.find("\xE2\x80\xA6") != std::string::npos &&
+               item.text.find(" [in units") == std::string::npos;
+    }));
+}
+
+TEST_CASE("a fit takes in what the host asks beside the lines, on every way to it", "[figure][fit]")
+{
+    Figure figure = figureOf({ramp(101, 0.0, 0.01)}); // 0 to 1 over 0 to 100
+    const Scene data = figure.scene();
+    REQUIRE(data.x.low == Approx(0.0));
+    REQUIRE(data.x.high == Approx(100.0));
+    REQUIRE(data.y.high < 1.2);
+
+    FigureSettings settings = figure.settings();
+    settings.fitYLow = -1.0;
+    settings.fitYHigh = 2.0;
+    settings.fitXHigh = 200.0;
+    figure.setSettings(settings);
+    const Scene bounds = figure.scene();
+    REQUIRE(bounds.x.low == Approx(0.0));
+    REQUIRE(bounds.x.high >= 200.0);
+    REQUIRE(bounds.y.low <= -1.0);
+    REQUIRE(bounds.y.high >= 2.0);
+
+    // A zoom, and a double click back to the fit; and resetView alike.
+    figure.wheel(bounds.area.x + 100.0, bounds.area.y + 100.0, 480.0, Modifiers{});
+    REQUIRE(figure.scene().x.high < bounds.x.high);
+    figure.doubleClick(bounds.area.x + 100.0, bounds.area.y + 100.0, Button::Left);
+    REQUIRE(figure.scene().x.high == Approx(bounds.x.high));
+    REQUIRE(figure.scene().y.low == Approx(bounds.y.low));
+
+    // Saved as null where none, and read back so.
+    const std::string state = figure.state();
+    REQUIRE(state.find("\"fitXLow\":null") != std::string::npos);
+    Figure again = figureOf({ramp(101, 0.0, 0.01)});
+    REQUIRE(again.restore(state));
+    REQUIRE(std::isnan(again.settings().fitXLow));
+    REQUIRE(again.settings().fitXHigh == 200.0);
+    REQUIRE(again.scene().y.low == Approx(bounds.y.low));
+
+    // On a logarithmic y, a value it has no place for is none.
+    settings.yLog = true;
+    figure.setSettings(settings);
+    const Scene log = figure.scene();
+    REQUIRE(log.y.low > 0.0);
+    REQUIRE(log.y.high >= 2.0);
+
+    // None puts the data's fit back.
+    settings = FigureSettings{};
+    settings.legend = false;
+    figure.setSettings(settings);
+    REQUIRE(figure.scene().x.high == Approx(100.0));
+}
+
+TEST_CASE("a fit of y gives a figure with no line on the common axis an axis of its own",
+          "[figure][fit]")
+{
+    Figure figure = figureOf({ramp(10, 0.0, 1.0)});
+    LineSettings own;
+    own.ownAxis = true;
+    figure.setLineSettings(0, own);
+    FigureSettings settings = figure.settings();
+    settings.fitYLow = 10.0;
+    settings.fitYHigh = 20.0;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.y.low <= 10.0);
+    REQUIRE(scene.y.high >= 20.0);
+    REQUIRE(scene.y.high < 25.0);
+}
+
+TEST_CASE("a line on an index axis of its own is drawn there, whatever the shared axes say",
+          "[figure][index]")
+{
+    // Two runs of a study, each evenly spaced with its own start and step,
+    // and of different lengths.
+    Figure figure = figureOf({ramp(100, 0.0, 1.0), ramp(50, 0.0, 1.0)});
+    Plot& plot = figure.plot();
+    plot.setLineIndexAxis(0, 0.0, 0.5);  // 0 to 49.5
+    plot.setLineIndexAxis(1, 10.0, 2.0); // 10 to 108
+    REQUIRE(plot.xExtent(0).high == 49.5);
+    REQUIRE(plot.xExtent(1).low == 10.0);
+    REQUIRE(plot.xExtent(1).high == 108.0);
+    REQUIRE(plot.drawAxis(1).start == 10.0);
+    REQUIRE(plot.drawAxis(1).step == 2.0);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.x.low == Approx(0.0));
+    REQUIRE(scene.x.high == Approx(108.0));
+
+    // The sample under x = 50 on the second run is its twentieth.
+    const std::optional<Point> at = figure.pixelAt(50.0, 20.0, 1);
+    REQUIRE(at.has_value());
+    figure.hover(at->x(), at->y());
+    const Reading reading = figure.scene().reading;
+    REQUIRE(reading.line == 1);
+    REQUIRE(reading.element == 20);
+    REQUIRE(reading.x == 50.0);
+
+    // A shared time base is the other lines', not these.
+    std::vector<double> time(100);
+    for (std::size_t i = 0; i < time.size(); ++i) {
+        time[i] = 1000.0 + static_cast<double>(i);
+    }
+    plot.setTime(time.data(), 100);
+    REQUIRE_FALSE(plot.hasTime(1));
+    REQUIRE(plot.xExtent(1).high == 108.0);
+    // ...until the line is put back on the shared axes.
+    plot.setLineTime(1, nullptr, 0);
+    REQUIRE(plot.hasTime(1));
+    REQUIRE(plot.xExtent(1).low == 1000.0);
+    plot.setTime(nullptr, 0);
+    REQUIRE(plot.xExtent(1).high == 49.0);
+
+    // On a logarithmic x, its own step says where the first positive is.
+    plot.setLineIndexAxis(1, -1.0, 0.25);
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    figure.setSettings(settings);
+    REQUIRE(plot.xPositiveMinimum(1) == 0.25);
+    REQUIRE_FALSE(figure.scene().lines.empty());
+
+    REQUIRE_THROWS(plot.setLineIndexAxis(1, 0.0, 0.0));
+    REQUIRE_THROWS(plot.setLineIndexAxis(1, std::nan(""), 1.0));
+}
+
+TEST_CASE("a dense line on an index axis of its own is drawn in bars on its own grid",
+          "[figure][index]")
+{
+    std::vector<double> values(200000);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = std::sin(static_cast<double>(i) * 0.37) + static_cast<double>(i % 7);
+    }
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()));
+    figure.plot().setLineIndexAxis(0, 5.0, 0.001);
+    FigureSettings settings = figure.settings();
+    settings.drawing = LineDrawing::Bars;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.x.low == Approx(5.0));
+    REQUIRE(scene.x.high == Approx(5.0 + 199999 * 0.001));
+    REQUIRE_FALSE(scene.lines.front().bars.empty());
 }

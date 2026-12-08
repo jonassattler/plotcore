@@ -214,6 +214,10 @@ const Field<bool FigureSettings::*> kBools[] = {
     {"paneMessage", &FigureSettings::paneMessage},
     {"lineGestures", &FigureSettings::lineGestures},
     {"pointGestures", &FigureSettings::pointGestures},
+    {"viewGestures", &FigureSettings::viewGestures},
+    {"pointClicks", &FigureSettings::pointClicks},
+    {"xAxis", &FigureSettings::xAxis},
+    {"yAxis", &FigureSettings::yAxis},
     {"colourReversed", &FigureSettings::colourReversed},
     {"colourLog", &FigureSettings::colourLog},
     {"colourBar", &FigureSettings::colourBar},
@@ -223,7 +227,9 @@ const Field<double FigureSettings::*> kNumbers[] = {
     {"gridStepX", &FigureSettings::gridStepX},         {"gridStepY", &FigureSettings::gridStepY},
     {"xLogBase", &FigureSettings::xLogBase},           {"yLogBase", &FigureSettings::yLogBase},
     {"colourLogBase", &FigureSettings::colourLogBase}, {"colourLow", &FigureSettings::colourLow},
-    {"colourHigh", &FigureSettings::colourHigh},
+    {"colourHigh", &FigureSettings::colourHigh},       {"fitXLow", &FigureSettings::fitXLow},
+    {"fitXHigh", &FigureSettings::fitXHigh},           {"fitYLow", &FigureSettings::fitYLow},
+    {"fitYHigh", &FigureSettings::fitYHigh},
 };
 
 const Field<std::string FigureSettings::*> kTexts[] = {
@@ -231,6 +237,24 @@ const Field<std::string FigureSettings::*> kTexts[] = {
     {"xLabel", &FigureSettings::xLabel},
     {"yLabel", &FigureSettings::yLabel},
     {"colourLabel", &FigureSettings::colourLabel},
+};
+
+// One line's settings, by the names a saved view writes for each line.
+const Field<bool LineSettings::*> kLineBools[] = {
+    {"visible", &LineSettings::visible},     {"ownAxis", &LineSettings::ownAxis},
+    {"axisFixed", &LineSettings::axisFixed}, {"pickable", &LineSettings::pickable},
+    {"legend", &LineSettings::legend},
+};
+
+const Field<double LineSettings::*> kLineNumbers[] = {
+    {"scale", &LineSettings::scale},
+    {"shift", &LineSettings::shift},
+    {"width", &LineSettings::width},
+};
+
+const Field<std::string LineSettings::*> kLineTexts[] = {
+    {"axisLabel", &LineSettings::axisLabel},
+    {"legendGroup", &LineSettings::legendGroup},
 };
 
 const Field<Rgba LineColours::*> kColours[] = {
@@ -259,6 +283,11 @@ const Field<double FigureStyle::*> kStyle[] = {
     {"exponentRaise", &FigureStyle::exponentRaise},
     {"lineWidth", &FigureStyle::lineWidth},
     {"markerSize", &FigureStyle::markerSize},
+    {"dashLength", &FigureStyle::dashLength},
+    {"dashGap", &FigureStyle::dashGap},
+    {"dotGap", &FigureStyle::dotGap},
+    {"legendWidth", &FigureStyle::legendWidth},
+    {"legendHeight", &FigureStyle::legendHeight},
     {"radius", &FigureStyle::radius},
     {"pointerSize", &FigureStyle::pointerSize},
     {"legendSwatch", &FigureStyle::legendSwatch},
@@ -617,6 +646,19 @@ int32_t plotcore_line_has_time(const plotcore_figure* figure, int32_t line)
                                                                                              : 0;
 }
 
+int32_t plotcore_line_has_dashes(const plotcore_figure* figure, int32_t line)
+{
+    if (figure == nullptr || !hasLine(figure, line)) {
+        return 0;
+    }
+    try {
+        return figure->figure.plot().dashedStretches(line).empty() ? 0 : 1;
+    }
+    catch (...) {
+        return 0;
+    }
+}
+
 int32_t plotcore_line_kind(const plotcore_figure* figure, int32_t line)
 {
     if (figure == nullptr || !hasLine(figure, line)) {
@@ -757,6 +799,30 @@ plotcore_status plotcore_get_selection(const plotcore_figure* figure, int32_t li
     });
 }
 
+plotcore_status plotcore_points_in(plotcore_figure* figure, double x0, double y0, double x1,
+                                   double y1, int32_t* lines, int64_t* elements, int64_t capacity,
+                                   int64_t* count)
+{
+    if (figure == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no figure");
+    }
+    return guarded([&] {
+        const std::vector<PointRef> found = figure->figure.pointsIn(x0, y0, x1, y1);
+        if (count != nullptr) {
+            *count = static_cast<int64_t>(found.size());
+        }
+        for (std::size_t i = 0; static_cast<int64_t>(i) < capacity && i < found.size(); ++i) {
+            if (lines != nullptr) {
+                lines[i] = found[i].line;
+            }
+            if (elements != nullptr) {
+                elements[i] = found[i].element;
+            }
+        }
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_set_selection(plotcore_figure* figure, int32_t line,
                                        const int64_t* elements, int64_t count)
 {
@@ -824,6 +890,41 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     }
     return guarded([&] {
         figure->figure.plot().setLineTime(line, values, count);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t line, double start,
+                                             double step)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "an index axis is a finite start and step");
+    }
+    if (isPoints(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's x is its own");
+    }
+    return guarded([&] {
+        figure->figure.plot().setLineIndexAxis(line, start, step);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
+                                         const uint8_t* flags, int64_t count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (count < 0 || (flags == nullptr && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no flags");
+    }
+    if (isPoints(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's points join nothing to dash");
+    }
+    if (count != 0 && count != figure->figure.plot().length(line)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a flag an element, as many as the line has");
+    }
+    return guarded([&] {
+        figure->figure.plot().setLineDashed(line, flags, count);
         return PLOTCORE_OK;
     });
 }
@@ -898,12 +999,14 @@ plotcore_status plotcore_set_bool(plotcore_figure* figure, const char* name, int
 plotcore_status plotcore_set_number(plotcore_figure* figure, const char* name, double value)
 {
     PLOTCORE_NEED(figure)
-    if (!std::isfinite(value)) {
+    const std::string_view key = name != nullptr ? name : "";
+    // What a fit takes in is none as NaN; every other number is a number.
+    const bool none = key.starts_with("fit") && std::isnan(value);
+    if (!std::isfinite(value) && !none) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a setting is a finite number");
     }
     return guarded([&] {
         FigureSettings settings = figure->figure.settings();
-        const std::string_view key = name != nullptr ? name : "";
         if (const auto* field = find(kNumbers, name)) {
             if ((key == "xLogBase" || key == "yLogBase" || key == "colourLogBase") &&
                 !usableBase(value)) {
@@ -956,6 +1059,26 @@ plotcore_status plotcore_set_text(plotcore_figure* figure, const char* name, con
         else if (key == "drawing") {
             if (!drawingOf(value, settings.drawing)) {
                 return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such drawing: ") + value);
+            }
+        }
+        else if (key == "wheelZoom") {
+            if (!wheelZoomOf(value, settings.wheelZoom)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such wheel: ") + value);
+            }
+        }
+        else if (key == "frame") {
+            if (!frameOf(value, settings.frame)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such frame: ") + value);
+            }
+        }
+        else if (key == "bandButton") {
+            if (!bandButtonOf(value, settings.bandButton)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such button: ") + value);
+            }
+        }
+        else if (key == "doubleClick") {
+            if (!doubleClickOf(value, settings.doubleClick)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such double click: ") + value);
             }
         }
         else if (key == "pointDrawing") {
@@ -1056,6 +1179,12 @@ plotcore_status plotcore_get_number(const plotcore_figure* figure, const char* n
     else if (key == "legendRows") {
         answer = figure->figure.style().legendRows;
     }
+    else if (key == "legendReach") {
+        answer = figure->figure.style().legendReach ? 1.0 : 0.0;
+    }
+    else if (key == "legendUnits") {
+        answer = figure->figure.style().legendUnits ? 1.0 : 0.0;
+    }
     else {
         return noSetting(name);
     }
@@ -1083,6 +1212,18 @@ plotcore_status plotcore_get_text(const plotcore_figure* figure, const char* nam
         }
         if (key == "drawing") {
             return copyText(drawingName(settings.drawing), buffer, capacity, length);
+        }
+        if (key == "wheelZoom") {
+            return copyText(wheelZoomName(settings.wheelZoom), buffer, capacity, length);
+        }
+        if (key == "frame") {
+            return copyText(frameName(settings.frame), buffer, capacity, length);
+        }
+        if (key == "bandButton") {
+            return copyText(bandButtonName(settings.bandButton), buffer, capacity, length);
+        }
+        if (key == "doubleClick") {
+            return copyText(doubleClickName(settings.doubleClick), buffer, capacity, length);
         }
         if (key == "pointDrawing") {
             return copyText(pointDrawingName(settings.pointDrawing), buffer, capacity, length);
@@ -1117,21 +1258,13 @@ plotcore_status plotcore_set_line_bool(plotcore_figure* figure, int32_t line, co
                                        int32_t value)
 {
     PLOTCORE_NEED_LINE(figure, line)
+    const auto* field = find(kLineBools, name);
+    if (field == nullptr) {
+        return noSetting(name);
+    }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
-        const std::string_view key = name != nullptr ? name : "";
-        if (key == "visible") {
-            settings.visible = value != 0;
-        }
-        else if (key == "ownAxis") {
-            settings.ownAxis = value != 0;
-        }
-        else if (key == "axisFixed") {
-            settings.axisFixed = value != 0;
-        }
-        else {
-            return noSetting(name);
-        }
+        settings.*(field->member) = value != 0;
         figure->figure.setLineSettings(line, settings);
         return PLOTCORE_OK;
     });
@@ -1144,21 +1277,19 @@ plotcore_status plotcore_set_line_number(plotcore_figure* figure, int32_t line, 
     if (!std::isfinite(value)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a setting is a finite number");
     }
+    const auto* field = find(kLineNumbers, name);
+    if (field == nullptr) {
+        return noSetting(name);
+    }
+    if (field->member == &LineSettings::scale && !(value > 0.0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a scale is above zero");
+    }
+    if (field->member == &LineSettings::width && value < 0.0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a width is nought, for the style's, or more");
+    }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
-        const std::string_view key = name != nullptr ? name : "";
-        if (key == "scale") {
-            if (!(value > 0.0)) {
-                return fail(PLOTCORE_ERROR_ARGUMENT, "a scale is above zero");
-            }
-            settings.scale = value;
-        }
-        else if (key == "shift") {
-            settings.shift = value;
-        }
-        else {
-            return noSetting(name);
-        }
+        settings.*(field->member) = value;
         figure->figure.setLineSettings(line, settings);
         return PLOTCORE_OK;
     });
@@ -1171,12 +1302,38 @@ plotcore_status plotcore_set_line_text(plotcore_figure* figure, int32_t line, co
     if (value == nullptr) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
     }
-    if (name == nullptr || std::string_view(name) != "axisLabel") {
+    const std::string_view key = name != nullptr ? name : "";
+    if (key == "dash") {
+        Dash dash = Dash::Solid;
+        if (!dashOf(value, dash)) {
+            return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such dash: ") + value);
+        }
+        return guarded([&] {
+            LineSettings settings = figure->figure.lineSettings(line);
+            settings.dash = dash;
+            figure->figure.setLineSettings(line, settings);
+            return PLOTCORE_OK;
+        });
+    }
+    if (key == "markers") {
+        const std::string_view text = value;
+        if (text != "" && text != "on" && text != "off") {
+            return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such markers: ") + value);
+        }
+        return guarded([&] {
+            LineSettings settings = figure->figure.lineSettings(line);
+            settings.markers = text.empty() ? std::nullopt : std::optional<bool>(text == "on");
+            figure->figure.setLineSettings(line, settings);
+            return PLOTCORE_OK;
+        });
+    }
+    const auto* field = find(kLineTexts, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
-        settings.axisLabel = value;
+        settings.*(field->member) = value;
         figure->figure.setLineSettings(line, settings);
         return PLOTCORE_OK;
     });
@@ -1208,23 +1365,12 @@ plotcore_status plotcore_get_line_bool(const plotcore_figure* figure, int32_t li
                                        const char* name, int32_t* value)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    const LineSettings settings = figure->figure.lineSettings(line);
-    const std::string_view key = name != nullptr ? name : "";
-    bool answer = false;
-    if (key == "visible") {
-        answer = settings.visible;
-    }
-    else if (key == "ownAxis") {
-        answer = settings.ownAxis;
-    }
-    else if (key == "axisFixed") {
-        answer = settings.axisFixed;
-    }
-    else {
+    const auto* field = find(kLineBools, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     if (value != nullptr) {
-        *value = answer ? 1 : 0;
+        *value = figure->figure.lineSettings(line).*(field->member) ? 1 : 0;
     }
     return PLOTCORE_OK;
 }
@@ -1233,20 +1379,12 @@ plotcore_status plotcore_get_line_number(const plotcore_figure* figure, int32_t 
                                          const char* name, double* value)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    const LineSettings settings = figure->figure.lineSettings(line);
-    const std::string_view key = name != nullptr ? name : "";
-    double answer = 0.0;
-    if (key == "scale") {
-        answer = settings.scale;
-    }
-    else if (key == "shift") {
-        answer = settings.shift;
-    }
-    else {
+    const auto* field = find(kLineNumbers, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     if (value != nullptr) {
-        *value = answer;
+        *value = figure->figure.lineSettings(line).*(field->member);
     }
     return PLOTCORE_OK;
 }
@@ -1256,11 +1394,28 @@ plotcore_status plotcore_get_line_text(const plotcore_figure* figure, int32_t li
                                        int64_t* length)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (name == nullptr || std::string_view(name) != "axisLabel") {
+    if (name != nullptr && std::string_view(name) == "dash") {
+        return guarded([&] {
+            return copyText(dashName(figure->figure.lineSettings(line).dash), buffer, capacity,
+                            length);
+        });
+    }
+    if (name != nullptr && std::string_view(name) == "markers") {
+        const std::optional<bool> markers = figure->figure.lineSettings(line).markers;
+        return guarded([&] {
+            return copyText(!markers.has_value() ? ""
+                            : *markers           ? "on"
+                                                 : "off",
+                            buffer, capacity, length);
+        });
+    }
+    const auto* field = find(kLineTexts, name);
+    if (field == nullptr) {
         return noSetting(name);
     }
     return guarded([&] {
-        return copyText(figure->figure.lineSettings(line).axisLabel, buffer, capacity, length);
+        return copyText(figure->figure.lineSettings(line).*(field->member), buffer, capacity,
+                        length);
     });
 }
 
@@ -1297,7 +1452,13 @@ plotcore_status plotcore_set_style(plotcore_figure* figure, const char* name, do
             style.denseFactor = std::max(1, static_cast<int>(value));
         }
         else if (key == "legendRows") {
-            style.legendRows = std::max(1, static_cast<int>(value));
+            style.legendRows = static_cast<int>(std::min(value, 1e6));
+        }
+        else if (key == "legendReach") {
+            style.legendReach = value != 0.0;
+        }
+        else if (key == "legendUnits") {
+            style.legendUnits = value != 0.0;
         }
         else {
             return noSetting(name);
@@ -1426,6 +1587,31 @@ plotcore_status plotcore_set_view(plotcore_figure* figure, double x0, double x1,
     });
 }
 
+plotcore_status plotcore_set_x_view(plotcore_figure* figure, double x0, double x1)
+{
+    PLOTCORE_NEED(figure)
+    if (!std::isfinite(x0) || !std::isfinite(x1)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a window is finite");
+    }
+    return guarded([&] {
+        figure->figure.setXView(x0, x1);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_zoom(const plotcore_figure* figure, double* x, double* y)
+{
+    PLOTCORE_NEED(figure)
+    const ViewZoom zoom = figure->figure.zoom();
+    if (x != nullptr) {
+        *x = zoom.x;
+    }
+    if (y != nullptr) {
+        *y = zoom.y;
+    }
+    return PLOTCORE_OK;
+}
+
 plotcore_status plotcore_view(const plotcore_figure* figure, double* x0, double* x1, double* y0,
                               double* y1)
 {
@@ -1444,6 +1630,59 @@ plotcore_status plotcore_view(const plotcore_figure* figure, double* x0, double*
         *y1 = camera.viewMaxY();
     }
     return PLOTCORE_OK;
+}
+
+int32_t plotcore_takes_wheel(const plotcore_figure* figure, int32_t modifiers)
+{
+    return figure != nullptr && figure->figure.takesWheel(modifiersOf(modifiers)) ? 1 : 0;
+}
+
+int32_t plotcore_data_at(plotcore_figure* figure, double px, double py, int32_t line, double* x,
+                         double* y)
+{
+    if (figure == nullptr) {
+        return 0;
+    }
+    try {
+        const std::optional<Point> at = figure->figure.dataAt(px, py, line);
+        if (!at.has_value()) {
+            return 0;
+        }
+        if (x != nullptr) {
+            *x = at->x();
+        }
+        if (y != nullptr) {
+            *y = at->y();
+        }
+        return 1;
+    }
+    catch (...) {
+        return 0;
+    }
+}
+
+int32_t plotcore_pixel_at(plotcore_figure* figure, double x, double y, int32_t line, double* px,
+                          double* py)
+{
+    if (figure == nullptr) {
+        return 0;
+    }
+    try {
+        const std::optional<Point> at = figure->figure.pixelAt(x, y, line);
+        if (!at.has_value()) {
+            return 0;
+        }
+        if (px != nullptr) {
+            *px = at->x();
+        }
+        if (py != nullptr) {
+            *py = at->y();
+        }
+        return 1;
+    }
+    catch (...) {
+        return 0;
+    }
 }
 
 int32_t plotcore_line_at(plotcore_figure* figure, double px, double py, double reach)
@@ -1467,6 +1706,13 @@ plotcore_status plotcore_state(const plotcore_figure* figure, char* buffer, int6
 {
     PLOTCORE_NEED(figure)
     return guarded([&] { return copyText(figure->figure.state(), buffer, capacity, length); });
+}
+
+plotcore_status plotcore_state_without_lines(const plotcore_figure* figure, char* buffer,
+                                             int64_t capacity, int64_t* length)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] { return copyText(figure->figure.state(false), buffer, capacity, length); });
 }
 
 plotcore_status plotcore_restore(plotcore_figure* figure, const char* json)

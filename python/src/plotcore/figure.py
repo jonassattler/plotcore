@@ -233,6 +233,11 @@ class Line:
         return _lib.plotcore_line_has_time(self._figure._handle, self.index) == 1
 
     @property
+    def has_dashes(self) -> bool:
+        """Whether stretches of it are drawn dashed (Figure.set_line_dashed)."""
+        return _lib.plotcore_line_has_dashes(self._figure._handle, self.index) == 1
+
+    @property
     def kind(self) -> LineKind:
         """A line, or a scatter's points."""
         return LineKind(_lib.plotcore_line_kind(self._figure._handle, self.index))
@@ -388,6 +393,21 @@ class Figure:
                 count.value, None))
         return out
 
+    def points_in(self, x0: float, y0: float, x1: float, y1: float) -> np.ndarray:
+        """The points of every scatter in the box between two pane pixels, as
+        drawn now: an (n, 2) array of line and element, by line and each
+        line's ascending. What a band with Shift would select."""
+        count = ctypes.c_int64()
+        box = (float(x0), float(y0), float(x1), float(y1))
+        _check(_lib.plotcore_points_in(self._handle, *box, None, None, 0, ctypes.byref(count)))
+        lines = np.zeros(count.value, dtype=np.int32)
+        elements = np.zeros(count.value, dtype=np.int64)
+        if count.value:
+            _check(_lib.plotcore_points_in(
+                self._handle, *box, lines.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+                elements.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)), count.value, None))
+        return np.column_stack([lines.astype(np.int64), elements])
+
     def set_selection(self, line: int, elements) -> None:
         chosen = np.ascontiguousarray(np.asarray(elements, dtype=np.int64).ravel())
         _check(_lib.plotcore_set_selection(
@@ -485,6 +505,23 @@ class Figure:
             return
         array = _array(times)
         _check(_lib.plotcore_set_line_time(self._handle, line, _pointer(array), array.size))
+
+    def set_line_index_axis(self, line: int, start: float, step: float) -> None:
+        """A line's own index axis, x = start + i * step, which beats the
+        shared time base and index axis and costs nothing. A line's own time,
+        or set_line_time(line, None), puts it back on the shared axes."""
+        _check(_lib.plotcore_set_line_index_axis(self._handle, line, float(start), float(step)))
+
+    def set_line_dashed(self, line: int, flags) -> None:
+        """Draw a line dashed where `flags` is true, one an element and as
+        many as the line has -- or None, to draw it whole again. A segment
+        is dashed when both its ends are flagged, in the line's `dash`."""
+        if flags is None:
+            _check(_lib.plotcore_set_line_dashed(self._handle, line, None, 0))
+            return
+        array = np.ascontiguousarray(np.asarray(flags, dtype=bool).ravel(), dtype=np.uint8)
+        _check(_lib.plotcore_set_line_dashed(
+            self._handle, line, array.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), array.size))
 
     # --- holding --------------------------------------------------------------
 
@@ -585,15 +622,55 @@ class Figure:
         _check(_lib.plotcore_view(self._handle, *(ctypes.byref(v) for v in values)))
         return tuple(v.value for v in values)  # type: ignore[return-value]
 
+    def set_x_view(self, x0: float, x1: float) -> None:
+        """A window of x, with y fitted to what the lines on the common axis
+        hold inside it; y is left as it was when nothing lies there."""
+        _check(_lib.plotcore_set_x_view(self._handle, float(x0), float(x1)))
+
+    @property
+    def zoom(self) -> Tuple[float, float]:
+        """How far the view is zoomed in on x and on y: 1 is not at all."""
+        values = [ctypes.c_double() for _ in range(2)]
+        _check(_lib.plotcore_zoom(self._handle, *(ctypes.byref(v) for v in values)))
+        return (values[0].value, values[1].value)
+
+    def takes_wheel(self, modifiers: Modifiers = Modifiers.NONE) -> bool:
+        """Whether a wheel turned with these keys held is the figure's, or the
+        page's around it (the setting `wheelZoom`)."""
+        return bool(_lib.plotcore_takes_wheel(self._handle, int(modifiers)))
+
+    def data_at(self, x: float, y: float,
+                line: Optional[int] = None) -> Optional[Tuple[float, float]]:
+        """The value under the pane pixel (x, y), through the axes as drawn or
+        through `line`'s own window; None for a line not drawn."""
+        values = [ctypes.c_double() for _ in range(2)]
+        found = _lib.plotcore_data_at(self._handle, float(x), float(y),
+                                      -1 if line is None else int(line),
+                                      *(ctypes.byref(v) for v in values))
+        return (values[0].value, values[1].value) if found else None
+
+    def pixel_at(self, x: float, y: float,
+                 line: Optional[int] = None) -> Optional[Tuple[float, float]]:
+        """Where the value (x, y) is drawn, in pane pixels; None where a
+        logarithmic axis has no place for it."""
+        values = [ctypes.c_double() for _ in range(2)]
+        found = _lib.plotcore_pixel_at(self._handle, float(x), float(y),
+                                       -1 if line is None else int(line),
+                                       *(ctypes.byref(v) for v in values))
+        return (values[0].value, values[1].value) if found else None
+
     def line_at(self, x: float, y: float, reach: float = 12.0) -> Optional[int]:
         found = _lib.plotcore_line_at(self._handle, float(x), float(y), float(reach))
         return None if found < 0 else int(found)
 
     # --- a view, written down ------------------------------------------------------
 
-    def state(self) -> str:
-        """The settings, every line's settings and the window, as JSON."""
-        return _copied(lambda b, c, n: _lib.plotcore_state(self._handle, b, c, n))
+    def state(self, lines: bool = True) -> str:
+        """The settings, every line's settings and the window, as JSON; without
+        `lines`, the settings and the window alone, which restore() then puts
+        back leaving every line's settings as they are."""
+        call = _lib.plotcore_state if lines else _lib.plotcore_state_without_lines
+        return _copied(lambda b, c, n: call(self._handle, b, c, n))
 
     def restore(self, state: str) -> None:
         """Put back what state() wrote. A setting this build does not know is

@@ -108,6 +108,29 @@ def test_the_widget_hands_the_figure_its_wheel_and_its_drag(qapp):
     widget.close()
 
 
+def test_a_wheel_the_figure_leaves_goes_on_to_the_page(qapp):
+    widget = PlotWidget()
+    widget.figure.add_line(np.arange(10_000.0), "ramp")
+    widget.figure.settings["wheelZoom"] = "control"
+    widget.resize(640, 400)
+    widget.show()
+    widget.repaint()
+    QApplication.processEvents()
+    middle = QPointF(320, 200)
+
+    def turned(keys):
+        wheel = QWheelEvent(middle, widget.mapToGlobal(middle), QPoint(), QPoint(0, 240),
+                            Qt.MouseButton.NoButton, keys, Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(widget, wheel)
+        return wheel.isAccepted()
+
+    assert not turned(Qt.KeyboardModifier.NoModifier)
+    assert widget.figure.zoom == (1.0, 1.0)
+    assert turned(Qt.KeyboardModifier.ControlModifier)
+    assert widget.figure.zoom[0] > 1 and widget.figure.zoom[1] > 1
+    widget.close()
+
+
 def test_the_example_walks_every_feature(qapp, tmp_path):
     pytest.importorskip("matplotlib")
     spec = importlib.util.spec_from_file_location("plotcore_pyqt6_demo", EXAMPLE)

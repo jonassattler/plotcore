@@ -31,8 +31,11 @@ title, a mode) is the rest of the line.
 | `budget BYTES` | `set_budget_bytes(BYTES)` |
 | `set_bool K V`, `set_number K V`, `set_text K TEXT` | the named setting |
 | `set_colour K R G B A` | the named colour |
+| `style K V` | the named measurement of the style |
 | `line_bool I K V`, `line_number I K V`, `line_text I K TEXT` | line `I`'s setting |
 | `line_colour I R G B A` | line `I`'s own colour |
+| `line_index I START STEP` | line `I`'s own index axis |
+| `line_dashed I COUNT FROM TO` | line `I` dashed from element `FROM` up to `TO`, of `COUNT` flags; a `COUNT` of 0 draws it whole |
 | `wheel X Y DELTA MODS` | `wheel(X, Y, DELTA, MODS)` |
 | `press X Y BUTTON MODS`, `move X Y MODS`, `release X Y BUTTON MODS` | the pointer |
 | `double X Y BUTTON`, `hover X Y`, `leave`, `reset` | the same names |
@@ -47,8 +50,14 @@ title, a mode) is the rest of the line.
 | `point_colours I SEED` | scatter `I`'s own colours: the walk's stream a byte at a time for red, green and blue, and 255 for alpha |
 | `select I E...` / `clear_selection` | `set_selection(I, [E...])` / `clear_selection()` |
 | `click_point I K MODS` | press and release the left button on marker `K` of scatter `I`, as the last scene drew it |
+| `points_in X0 Y0 X1 Y1` | `points_in`, written as `points_in COUNT SUM`, where `SUM` adds `line * 1000003 + element * (i % 7 + 1)` over the `i`th pair |
 | `pick X Y` | `point_at(X, Y, 12)`, written as `pick FOUND LINE ELEMENT X Y` |
 | `state` | write the state down, and keep it |
+| `view_state` | write the state down without the lines' settings, and keep it |
+| `x_view X0 X1` | `set_x_view`: a window of x, y fitted to what lies in it |
+| `zoom` | write down the zoom of each axis |
+| `data_at PX PY LINE` / `pixel_at X Y LINE` | write down the value under a pixel, or the pixel of a value, through line `LINE`'s window (`-1` for the common axes) |
+| `takes_wheel MODS` | write down whether the figure takes a wheel with these keys |
 | `restore` | restore the state that was kept |
 | `scene` | digest a scene |
 
@@ -105,7 +114,9 @@ relative 1e-9, everything after a `|` character for character.
     band PRESENT X Y W H
     selection LINE COUNT SUM_ELEMENTS
 
-A `state` command writes `state |JSON`.
+A `state` command writes `state |JSON`, and `view_state` writes
+`view_state |JSON`. `zoom` writes `zoom X Y`, `data_at` and `pixel_at` write
+their name, `FOUND A B`, and `takes_wheel` writes `takes_wheel TAKEN`.
 
 `WHERE` is `under`, for the marks painted under the lines, and then `over`,
 for those painted over them. The segments of each layer that has any are one

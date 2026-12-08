@@ -3,10 +3,10 @@
 
 #include "plotcore/Ticks.hpp"
 
+#include "Numbers.hpp"
 #include "plotcore/Format.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -28,8 +28,8 @@ constexpr double kInfinity = std::numeric_limits<double>::infinity();
 double numberOf(const std::string& text)
 {
     double value = std::numeric_limits<double>::quiet_NaN();
-    const char* first = text.data();
-    std::from_chars(first, first + text.size(), value);
+    std::size_t used = 0;
+    (void)numbers::parseDouble(text, value, used);
     return value;
 }
 

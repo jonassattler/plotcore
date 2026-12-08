@@ -332,6 +332,12 @@ void PlotWidget::wheelEvent(QWheelEvent* event)
     // Qt reports a vertical wheel with Alt held as a horizontal one.
     const QPoint delta = event->angleDelta();
     const double angle = delta.y() != 0 ? delta.y() : delta.x();
+    // A wheel the figure leaves to the page goes on to the widget it sits in:
+    // a QScrollArea scrolls by it (the setting wheelZoom).
+    if (!figure_.takesWheel(modifiersOf(event->modifiers()))) {
+        event->ignore();
+        return;
+    }
     figure_.wheel(at.x(), at.y(), angle, modifiersOf(event->modifiers()));
     event->accept();
     update();

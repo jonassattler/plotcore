@@ -2168,3 +2168,66 @@ TEST_CASE("a line reaches the last time of its time base", "[plot][positions]")
     longer.positionStart = 5.0;
     CHECK(std::isnan(plotcore::xOf(longer, axis, 999)));
 }
+
+namespace {
+
+double lengthOf(const std::vector<plotcore::Point>& points, const plotcore::PlotRun& run)
+{
+    double length = 0.0;
+    for (int i = run.first; i + 1 < run.first + run.count; ++i) {
+        const plotcore::Point& p = points[static_cast<std::size_t>(i)];
+        const plotcore::Point& q = points[static_cast<std::size_t>(i) + 1];
+        length += std::hypot(q.x() - p.x(), q.y() - p.y());
+    }
+    return length;
+}
+
+} // namespace
+
+TEST_CASE("a dashed run is cut by length along it, a dash first", "[plot][dash]")
+{
+    using plotcore::PlotRun;
+    using plotcore::Point;
+    // Two segments at a right angle, 60 and 40 pixels: the pattern, 7 drawn
+    // and 4 left, runs on round the corner, and the dash from 55 to 62
+    // turns it.
+    std::vector<Point> points = {Point(0, 0), Point(60, 0), Point(60, 40)};
+    std::vector<PlotRun> runs = {PlotRun{0, 3}};
+    const std::vector<unsigned char> dashed = {1, 1, 0};
+    plotcore::dashRuns(points, runs, dashed, 7.0, 4.0);
+    REQUIRE(runs.size() == 10);
+    double drawn = 0.0;
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        REQUIRE(lengthOf(points, runs[i]) == Approx(i + 1 < runs.size() ? 7.0 : 1.0));
+        drawn += lengthOf(points, runs[i]);
+    }
+    REQUIRE(drawn == Approx(64.0));
+    REQUIRE(runs[5].count == 3);
+    REQUIRE(points[static_cast<std::size_t>(runs[5].first) + 1].x() == Approx(60.0));
+    REQUIRE(points[static_cast<std::size_t>(runs[5].first) + 1].y() == Approx(0.0));
+}
+
+TEST_CASE("a solid stretch runs into its dashes without a gap, and a sample alone stays",
+          "[plot][dash]")
+{
+    using plotcore::PlotRun;
+    using plotcore::Point;
+    std::vector<Point> points = {Point(0, 0),  Point(10, 0), Point(30, 0),
+                                 Point(50, 0), Point(70, 0), Point(5, 5)};
+    std::vector<PlotRun> runs = {PlotRun{0, 5}, PlotRun{5, 1}};
+    // Solid, dashed, dashed, solid: the second solid stretch begins where the
+    // last dash or gap left off, and a dashed stretch begins with a dash.
+    const std::vector<unsigned char> dashed = {0, 1, 1, 0, 0, 0};
+    plotcore::dashRuns(points, runs, dashed, 6.0, 4.0);
+    // 0..16 (the solid stretch and the first dash), 20..26, 30..36, 40..46,
+    // then 50..70 solid, and the sample alone.
+    REQUIRE(runs.size() == 6);
+    REQUIRE(points[static_cast<std::size_t>(runs[0].first)].x() == Approx(0.0));
+    REQUIRE(lengthOf(points, runs[0]) == Approx(16.0));
+    REQUIRE(points[static_cast<std::size_t>(runs[1].first)].x() == Approx(20.0));
+    REQUIRE(points[static_cast<std::size_t>(runs[3].first)].x() == Approx(40.0));
+    REQUIRE(points[static_cast<std::size_t>(runs[4].first)].x() == Approx(50.0));
+    REQUIRE(lengthOf(points, runs[4]) == Approx(20.0));
+    REQUIRE(runs[5].count == 1);
+    REQUIRE(points[static_cast<std::size_t>(runs[5].first)].y() == Approx(5.0));
+}

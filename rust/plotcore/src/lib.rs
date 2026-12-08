@@ -1081,6 +1081,35 @@ impl Figure {
         Ok(out)
     }
 
+    /// The points of every scatter in the box between two pane pixels, as
+    /// drawn now: (line, element), by line and each line's ascending. What a
+    /// band with Shift would select.
+    pub fn points_in(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<Vec<(i32, i64)>> {
+        let mut count = 0i64;
+        let none = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: asked its length first, then into two buffers that long.
+        check(unsafe {
+            sys::plotcore_points_in(self.raw(), x0, y0, x1, y1, none.0, none.1, 0, &mut count)
+        })?;
+        let n = count.max(0) as usize;
+        let mut lines = vec![0i32; n];
+        let mut elements = vec![0i64; n];
+        check(unsafe {
+            sys::plotcore_points_in(
+                self.raw(),
+                x0,
+                y0,
+                x1,
+                y1,
+                lines.as_mut_ptr(),
+                elements.as_mut_ptr(),
+                n as i64,
+                std::ptr::null_mut(),
+            )
+        })?;
+        Ok(lines.into_iter().zip(elements).collect())
+    }
+
     pub fn set_selection(&mut self, line: i32, elements: &[i64]) -> Result<()> {
         // SAFETY: `elements` is as long as the count, copied in the call.
         check(unsafe {
@@ -1144,6 +1173,12 @@ impl Figure {
         unsafe { sys::plotcore_line_has_time(self.raw(), line) == 1 }
     }
 
+    /// Whether stretches of the line are drawn dashed (`set_line_dashed`).
+    pub fn line_has_dashes(&self, line: i32) -> bool {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_line_has_dashes(self.raw(), line) == 1 }
+    }
+
     /// The smallest and largest finite value of a line.
     pub fn line_extent(&self, line: i32) -> Result<(f64, f64)> {
         let (mut low, mut high) = (0.0, 0.0);
@@ -1180,6 +1215,27 @@ impl Figure {
             times.map_or((std::ptr::null(), 0), |t| (t.as_ptr(), t.len() as i64));
         // SAFETY: copied.
         check(unsafe { sys::plotcore_set_line_time(self.raw(), line, pointer, count) })
+    }
+
+    /// A line's own index axis, x = start + i * step, which beats the shared
+    /// time base and index axis and costs nothing. A line's own time, or
+    /// `set_line_time(line, None)`, puts it back on the shared axes.
+    pub fn set_line_index_axis(&mut self, line: i32, start: f64, step: f64) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_line_index_axis(self.raw(), line, start, step) })
+    }
+
+    /// Draw a line dashed where `flags` is true, one an element and as many
+    /// as the line has -- or none, to draw it whole again. A segment is
+    /// dashed when both its ends are flagged, in the line's `dash`.
+    pub fn set_line_dashed(&mut self, line: i32, flags: Option<&[bool]>) -> Result<()> {
+        let bytes: Vec<u8> =
+            flags.map_or_else(Vec::new, |f| f.iter().map(|&d| u8::from(d)).collect());
+        let pointer = if flags.is_some() { bytes.as_ptr() } else { std::ptr::null() };
+        // SAFETY: copied.
+        check(unsafe {
+            sys::plotcore_set_line_dashed(self.raw(), line, pointer, bytes.len() as i64)
+        })
     }
 
     // --- holding
@@ -1440,6 +1496,49 @@ impl Figure {
         v
     }
 
+    /// A window of x, with y fitted to what the lines on the common axis hold
+    /// inside it; y is left as it was when nothing lies there.
+    pub fn set_x_view(&mut self, x0: f64, x1: f64) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_x_view(self.raw(), x0, x1) })
+    }
+
+    /// How far the view is zoomed in on x and on y: 1 is not at all.
+    pub fn zoom(&self) -> [f64; 2] {
+        let mut v = [1.0; 2];
+        let [x, y] = &mut v;
+        // SAFETY: two out-parameters.
+        unsafe { sys::plotcore_zoom(self.raw(), x, y) };
+        v
+    }
+
+    /// Whether a wheel turned with these keys held is the figure's, or the
+    /// page's around it (the setting `wheelZoom`), which a host leaves it to.
+    pub fn takes_wheel(&self, modifiers: Modifiers) -> bool {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_takes_wheel(self.raw(), modifiers.0) != 0 }
+    }
+
+    /// The value under the pane pixel (x, y), through the axes as drawn or
+    /// through `line`'s own window; nothing for a line not drawn.
+    pub fn data_at(&mut self, x: f64, y: f64, line: Option<i32>) -> Option<[f64; 2]> {
+        let mut v = [0.0; 2];
+        let [vx, vy] = &mut v;
+        // SAFETY: plain arguments and two out-parameters.
+        let found = unsafe { sys::plotcore_data_at(self.raw(), x, y, line.unwrap_or(-1), vx, vy) };
+        (found != 0).then_some(v)
+    }
+
+    /// Where the value (x, y) is drawn, in pane pixels: the inverse of
+    /// `data_at`. Nothing where a logarithmic axis has no place for it.
+    pub fn pixel_at(&mut self, x: f64, y: f64, line: Option<i32>) -> Option<[f64; 2]> {
+        let mut v = [0.0; 2];
+        let [px, py] = &mut v;
+        // SAFETY: plain arguments and two out-parameters.
+        let found = unsafe { sys::plotcore_pixel_at(self.raw(), x, y, line.unwrap_or(-1), px, py) };
+        (found != 0).then_some(v)
+    }
+
     /// The line drawn nearest (x, y) within `reach` pixels.
     pub fn line_at(&mut self, x: f64, y: f64, reach: f64) -> Option<i32> {
         // SAFETY: plain arguments.
@@ -1454,6 +1553,16 @@ impl Figure {
         // SAFETY: the buffer is the length copied asks for.
         copied(|buffer, capacity, length| unsafe {
             sys::plotcore_state(self.raw(), buffer, capacity, length)
+        })
+    }
+
+    /// The settings and the window without the lines' settings: the view a
+    /// host remembers apart from the lines it will make again, which restore()
+    /// puts back leaving every line's settings as they are.
+    pub fn state_without_lines(&self) -> Result<String> {
+        // SAFETY: the buffer is the length copied asks for.
+        copied(|buffer, capacity, length| unsafe {
+            sys::plotcore_state_without_lines(self.raw(), buffer, capacity, length)
         })
     }
 
@@ -1644,6 +1753,82 @@ mod tests {
     }
 
     #[test]
+    fn a_view_without_its_lines_a_zoom_and_a_window_of_x_with_y_fitted() {
+        let mut figure = figure_of(&[ramp(1000, 0.0, 1.0), ramp(1000, 1e6, 1.0)]);
+        figure.set_line_bool(1, "ownAxis", true).unwrap();
+        assert_eq!(figure.zoom(), [1.0, 1.0]);
+        figure.set_x_view(100.0, 200.0).unwrap();
+        let [x0, x1, y0, y1] = figure.view();
+        assert!((x0 - 100.0).abs() < 1e-9 && (x1 - 200.0).abs() < 1e-9);
+        assert!(90.0 < y0 && y0 < 100.0 && 200.0 < y1 && y1 < 210.0);
+        assert!(figure.zoom()[0] > 1.0 && figure.zoom()[1] > 1.0);
+        let view = figure.state_without_lines().unwrap();
+        assert!(!view.contains("\"lines\"") && figure.state().unwrap().contains("\"lines\""));
+        figure.reset_view().unwrap();
+        figure.set_line_bool(1, "ownAxis", false).unwrap();
+        figure.restore(&view).unwrap();
+        assert!((figure.view()[0] - 100.0).abs() < 1e-9);
+        assert!(!figure.line_bool(1, "ownAxis").unwrap());
+    }
+
+    #[test]
+    fn a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page() {
+        let mut figure = figure_of(&[ramp(1000, 0.0, 1.0), ramp(1000, 1e6, 1.0)]);
+        figure.set_line_bool(1, "ownAxis", true).unwrap();
+        let area = figure.scene().unwrap().area;
+        let [x, y] = figure.data_at(area.x, area.y + area.height, None).unwrap();
+        let view = figure.view();
+        assert!((x - view[0]).abs() < 1e-9 && (y - view[2]).abs() < 1e-9);
+        let [px, py] = figure.pixel_at(x, y, None).unwrap();
+        assert!((px - area.x).abs() < 1e-6 && (py - area.y - area.height).abs() < 1e-6);
+        assert!(figure.data_at(area.x, area.y + area.height, Some(1)).unwrap()[1] > 1e6 - 100.0);
+        assert!(figure.data_at(0.0, 0.0, Some(5)).is_none());
+        assert!(figure.takes_wheel(Modifiers::NONE));
+        figure.set_text("wheelZoom", "control").unwrap();
+        assert!(!figure.takes_wheel(Modifiers::NONE) && figure.takes_wheel(Modifiers::CONTROL));
+        assert!(figure.set_text("wheelZoom", "sometimes").is_err());
+    }
+
+    #[test]
+    fn a_line_on_an_index_axis_of_its_own() {
+        let mut figure = figure_of(&[ramp(100, 0.0, 1.0), ramp(50, 0.0, 1.0)]);
+        figure.set_line_index_axis(1, 10.0, 2.0).unwrap();
+        figure.scene().unwrap();
+        assert!((figure.view()[1] - 108.0).abs() < 1e-9);
+        assert!(figure.set_line_index_axis(1, 0.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn a_fit_takes_in_what_it_is_asked_and_nan_is_nothing() {
+        let mut figure = figure_of(&[ramp(101, 0.0, 0.01)]);
+        assert!(figure.get_number("fitYHigh").unwrap().is_nan());
+        figure.set_number("fitYHigh", 5.0).unwrap();
+        figure.scene().unwrap();
+        assert!(figure.view()[3] >= 5.0);
+        figure.set_number("fitYHigh", f64::NAN).unwrap();
+        figure.scene().unwrap();
+        assert!(figure.view()[3] < 1.2);
+        assert!(figure.set_number("gridStepX", f64::NAN).is_err());
+    }
+
+    #[test]
+    fn a_line_s_width_and_dash_and_stretches_of_it_dashed() {
+        let mut figure = figure_of(&[ramp(100, 0.0, 1.0)]);
+        figure.set_line_number(0, "width", 2.5).unwrap();
+        figure.set_line_text(0, "dash", "dashed").unwrap();
+        let drawn = &figure.scene().unwrap().lines[0];
+        assert!(drawn.width == 2.5 && drawn.runs.len() > 10);
+        figure.set_line_text(0, "dash", "solid").unwrap();
+        assert_eq!(figure.scene().unwrap().lines[0].runs.len(), 1);
+        let flags: Vec<bool> = (0..100).map(|i| i >= 60).collect();
+        figure.set_line_dashed(0, Some(&flags)).unwrap();
+        assert!(figure.line_has_dashes(0) && figure.scene().unwrap().lines[0].runs.len() > 3);
+        figure.set_line_dashed(0, None).unwrap();
+        assert!(!figure.line_has_dashes(0));
+        assert!(figure.set_line_dashed(0, Some(&flags[..50])).is_err());
+    }
+
+    #[test]
     fn a_scaled_line_keeps_its_sample_under_the_pointer() {
         let sine: Vec<f64> = (0..400).map(|i| 1000.0 * (i as f64 / 30.0).sin() + 5000.0).collect();
         let mut figure = figure_of(&[ramp(400, 0.0, 1.0), sine]);
@@ -1692,6 +1877,16 @@ mod tests {
         assert_eq!(figure.selection(0).unwrap(), vec![4, 5]);
         figure.clear_selection().unwrap();
         assert!(figure.selection(0).unwrap().is_empty());
+        // The points a box holds, which selects nothing.
+        let held = figure.points_in(px - 40.0, py - 40.0, px + 40.0, py + 40.0).unwrap();
+        assert!(!held.is_empty() && held.iter().all(|&(line, _)| line == 0));
+        assert!(held.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        assert!(figure.selection(0).unwrap().is_empty());
+        figure.set_bool("pointClicks", false).unwrap();
+        figure.press(px, py, Button::Left, Modifiers::NONE).unwrap();
+        figure.release(px, py, Button::Left, Modifiers::NONE).unwrap();
+        assert!(figure.selection(0).unwrap().is_empty());
+        figure.set_bool("pointClicks", true).unwrap();
         // As an image, the points are pixels; a host without images gets dots.
         figure.set_text("pointDrawing", "image").unwrap();
         let image = figure.scene().unwrap().lines[0].image.clone().expect("an image");

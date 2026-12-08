@@ -289,3 +289,206 @@ select 2 5 50 500 5000 39999
 scene
 set_bool legend 1
 scene
+
+# --- what a host asks of the view ----------------------------------------------
+clear
+set_bool legend 0
+line walk 50000 777 walk
+line_bool 0 ownAxis 0
+scene
+zoom
+x_view 10000 20000
+zoom
+scene
+view_state
+reset
+restore
+scene
+data_at 300 200 -1
+pixel_at 15000 100 -1
+pixel_at 15000 100 3
+reset
+set_text wheelZoom control
+takes_wheel none
+takes_wheel control
+wheel 300 250 240 none
+zoom
+wheel 300 250 240 control
+zoom
+wheel 300 250 240 shift|control
+zoom
+scene
+set_text wheelZoom always
+
+# --- a bare cell, an axis left out, and a view the host keeps ------------------
+reset
+set_text title a cell
+set_text xLabel the x
+set_text yLabel the y
+set_bool xAxis 0
+scene
+set_bool xAxis 1
+set_bool yAxis 0
+scene
+set_bool yAxis 1
+set_text frame bare
+scene
+set_bool viewGestures 0
+takes_wheel none
+wheel 300 250 360 none
+press 300 250 left none
+move 380 280 none
+release 380 280 left none
+double 300 250 left
+zoom
+set_bool viewGestures 1
+set_text frame full
+
+# --- points a box holds, a band with the left button, clicks the host's -------
+clear
+points cloud 3000 7 one
+points cloud 3000 8 two
+scene
+points_in 250 150 500 350
+points_in 500 350 250 150
+set_text bandButton left
+press 250 150 left shift
+move 500 350 shift
+release 500 350 left shift
+scene
+press 300 200 right shift
+move 450 300 shift
+release 450 300 right shift
+zoom
+reset
+clear_selection
+set_bool pointClicks 0
+click_point 0 5 none
+scene
+set_bool pointClicks 1
+set_text bandButton right
+line_bool 1 pickable 0
+scene
+pick 400 250
+points_in 250 150 500 350
+hover 400 250
+scene
+leave
+line_bool 1 pickable 1
+
+# --- markers a line of its own ------------------------------------------------
+clear
+line ramp 60 0 1 marked
+line ramp 2 30 0 bound
+set_bool markers 1
+line_text 1 markers off
+scene
+set_bool markers 0
+line_text 0 markers on
+line_text 1 markers
+scene
+line_text 0 markers
+
+# --- a line's width and dash, and a line dashed in stretches ------------------
+clear
+set_bool legend 1
+line ramp 200 0 1 model
+line walk 200 99 runs
+line_number 1 width 3
+line_text 1 dash dotted
+line_dashed 0 200 120 200
+scene
+line_text 0 dash dashed
+style dashLength 9
+style dashGap 3
+set_bool flipped 1
+scene
+set_bool flipped 0
+style dashLength 6
+style dashGap 4
+line_dashed 0 0 0 0
+line_text 0 dash solid
+line_text 1 dash solid
+line_number 1 width 0
+
+# --- legend rows: none, and one a group ---------------------------------------
+clear
+set_bool legend 1
+line ramp 50 0 1 data
+line ramp 50 5 1 piece a
+line ramp 50 9 1 contour
+line ramp 50 2 1 piece b
+line_text 1 legendGroup model
+line_text 3 legendGroup model
+line_bool 2 legend 0
+scene
+
+# --- a legend that uses its room: rows, height, width, reach, units -----------
+clear
+set_bool legend 1
+line ramp 30 0 1 run_0001 of the long campaign [m]
+line ramp 30 1 1 run_0002 of the long campaign [m]
+line ramp 30 2 1 run_0003 of the long campaign [m]
+line ramp 30 3 1 run_0004 of the long campaign [m]
+line ramp 30 4 1 run_0005 of the long campaign [m]
+line ramp 30 5 1 run_0006 of the long campaign [m]
+line ramp 30 6 1 run_0007 of the long campaign [m]
+line ramp 30 7 1 run_0008 of the long campaign [m]
+line ramp 30 8 1 run_0009 of the long campaign [m]
+line ramp 30 9 1 run_0010 of the long campaign [m]
+line ramp 30 10 1 run_0011 of the long campaign [m]
+line ramp 30 11 1 run_0012 of the long campaign [m]
+line ramp 30 12 1 run_0013 of the long campaign [m]
+line ramp 30 13 1 run_0014 of the long campaign [m]
+line ramp 30 14 1 run_0015 of the long campaign [m]
+line ramp 30 15 1 run_0016 of the long campaign [m]
+scene
+style legendRows 0
+style legendHeight 0.3
+style legendWidth 0.75
+style legendUnits 1
+scene
+size 360 300 1
+style legendWidth 0.5
+scene
+style legendReach 1
+style legendWidth 1
+scene
+size 800 500 1
+style legendRows 12
+style legendHeight 0
+style legendWidth 0.5
+style legendUnits 0
+style legendReach 0
+
+# --- what a fit takes in beside the lines -----------------------------------
+clear
+line ramp 101 0 0.01 data
+set_number fitYLow -1
+set_number fitYHigh 2
+set_number fitXHigh 200
+scene
+wheel 300 200 480 none
+scene
+double 300 200 left
+scene
+set_bool yLog 1
+scene
+set_bool yLog 0
+set_number fitYLow nan
+set_number fitYHigh nan
+set_number fitXHigh nan
+scene
+
+# --- an index axis per line ---------------------------------------------------
+clear
+line ramp 100 0 1 run a
+line ramp 50 0 1 run b
+line_index 0 0 0.5
+line_index 1 10 2
+scene
+set_bool xLog 1
+scene
+set_bool xLog 0
+line_time 1 ramp 50 1000 1
+scene

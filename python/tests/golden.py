@@ -258,6 +258,11 @@ def run(script: Path) -> List[str]:
             pointer = list(marker(int(w[1]), int(w[2])))
             figure.press(pointer[0], pointer[1], Button.LEFT, _modifiers(w[3]))
             figure.release(pointer[0], pointer[1], Button.LEFT, _modifiers(w[3]))
+        elif command == "points_in":
+            held = figure.points_in(*(float(v) for v in w[1:5]))
+            weights = np.arange(len(held)) % 7 + 1
+            total = int(np.sum(held[:, 0] * 1000003 + held[:, 1] * weights)) if len(held) else 0
+            out.append(f"points_in {len(held)} {total}")
         elif command == "pick":
             found = figure.point_at(float(w[1]), float(w[2]), 12.0)
             if found is None:
@@ -270,12 +275,21 @@ def run(script: Path) -> List[str]:
             figure.clear()
         elif command == "time":
             figure.set_time(None if w[1] == "none" else generate(w[1:])[0])
+        elif command == "line_index":
+            figure.set_line_index_axis(int(w[1]), float(w[2]), float(w[3]))
+        elif command == "line_dashed":
+            count, first, last = int(w[2]), int(w[3]), int(w[4])
+            flags = np.zeros(count, dtype=bool)
+            flags[first:last] = True
+            figure.set_line_dashed(int(w[1]), flags if count > 0 else None)
         elif command == "line_time":
             figure.set_line_time(int(w[1]), generate(w[2:])[0])
         elif command == "budget":
             figure.budget_bytes = int(w[1])
         elif command == "set_bool":
             figure.settings[w[1]] = w[2] != "0"
+        elif command == "style":
+            figure.style[w[1]] = float(w[2])
         elif command == "set_number":
             figure.settings[w[1]] = float(w[2])
         elif command == "set_text":
@@ -313,6 +327,18 @@ def run(script: Path) -> List[str]:
             figure.reset_view()
         elif command == "view":
             figure.set_view(*(float(v) for v in w[1:5]))
+        elif command == "x_view":
+            figure.set_x_view(float(w[1]), float(w[2]))
+        elif command in ("data_at", "pixel_at"):
+            call = figure.data_at if command == "data_at" else figure.pixel_at
+            found = call(float(w[1]), float(w[2]), None if w[3] == "-1" else int(w[3]))
+            first, second = found if found is not None else (0.0, 0.0)
+            out.append(f"{command} {int(found is not None)} {_g(first)} {_g(second)}")
+        elif command == "takes_wheel":
+            out.append(f"takes_wheel {int(figure.takes_wheel(_modifiers(w[1])))}")
+        elif command == "zoom":
+            x, y = figure.zoom
+            out.append(f"zoom {_g(x)} {_g(y)}")
         elif command in ("press_line", "wheel_line", "click_line"):
             pointer = list(sample(int(w[1]), int(w[2])))
             if command == "press_line":
@@ -327,9 +353,9 @@ def run(script: Path) -> List[str]:
             figure.move(pointer[0], pointer[1], _modifiers(w[3]))
         elif command == "release_here":
             figure.release(pointer[0], pointer[1], _button(w[1]), _modifiers(w[2]))
-        elif command == "state":
-            kept = figure.state()
-            out.append(f"state |{kept}")
+        elif command in ("state", "view_state"):
+            kept = figure.state(lines=command == "state")
+            out.append(f"{command} |{kept}")
         elif command == "restore":
             figure.restore(kept or "")
         elif command == "scene":

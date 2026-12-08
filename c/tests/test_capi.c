@@ -113,6 +113,37 @@ static void contract(void)
     CHECK(plotcore_set_line_text(figure, 0, "axisLabel", "volts") == PLOTCORE_OK);
     CHECK(plotcore_get_line_text(figure, 0, "axisLabel", name, sizeof name, NULL) == PLOTCORE_OK);
     CHECK(strcmp(name, "volts") == 0);
+    int32_t pickable = 0;
+    CHECK(plotcore_get_line_bool(figure, 0, "pickable", &pickable) == PLOTCORE_OK && pickable == 1);
+    CHECK(plotcore_set_line_bool(figure, 0, "pickable", 0) == PLOTCORE_OK);
+    CHECK(plotcore_get_line_bool(figure, 0, "pickable", &pickable) == PLOTCORE_OK && pickable == 0);
+    CHECK(plotcore_set_line_bool(figure, 0, "pickable", 1) == PLOTCORE_OK);
+    CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);
+    /* A width and a dash of its own, and stretches of it dashed. */
+    CHECK(plotcore_set_line_number(figure, 0, "width", -1.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_text(figure, 0, "dash", "wavy") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_text(figure, 0, "dash", "dotted") == PLOTCORE_OK);
+    CHECK(plotcore_get_line_text(figure, 0, "dash", name, sizeof name, NULL) == PLOTCORE_OK &&
+          strcmp(name, "dotted") == 0);
+    CHECK(plotcore_set_line_text(figure, 0, "dash", "solid") == PLOTCORE_OK);
+    uint8_t flags[1000];
+    memset(flags, 0, sizeof flags);
+    flags[500] = flags[501] = 1;
+    CHECK(plotcore_set_line_dashed(figure, 0, flags, 999) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_line_has_dashes(figure, 0) == 0);
+    CHECK(plotcore_set_line_dashed(figure, 0, flags, 1000) == PLOTCORE_OK);
+    CHECK(plotcore_line_has_dashes(figure, 0) == 1);
+    CHECK(plotcore_set_line_dashed(figure, 0, NULL, 0) == PLOTCORE_OK);
+    CHECK(plotcore_line_has_dashes(figure, 0) == 0);
+    /* An index axis of its own, refused without a step. */
+    CHECK(plotcore_set_line_index_axis(figure, 0, 0.0, 0.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_index_axis(figure, 0, NAN, 1.0) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_index_axis(figure, 9, 0.0, 1.0) == PLOTCORE_ERROR_RANGE);
+    CHECK(plotcore_set_line_index_axis(figure, 0, 3.0, 0.5) == PLOTCORE_OK);
+    CHECK(plotcore_line_has_time(figure, 0) == 0);
+    CHECK(plotcore_set_line_time(figure, 0, NULL, 0) == PLOTCORE_OK);
 
     /* A line that does not exist is a range, a setting that does not exist an
      * argument, and a call out of order a state. */
@@ -121,6 +152,17 @@ static void contract(void)
     CHECK(plotcore_set_text(figure, "grid", "tartan") == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_number(figure, "xLogBase", 1.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_append_line(figure, 0, &minimum, 1) == PLOTCORE_ERROR_STATE);
+    /* What a fit takes in is none as NaN, which no other number may be. */
+    {
+        double fit = 0.0;
+        CHECK(plotcore_get_number(figure, "fitYLow", &fit) == PLOTCORE_OK && isnan(fit));
+        CHECK(plotcore_set_number(figure, "fitYLow", -3.0) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "fitYLow", &fit) == PLOTCORE_OK && fit == -3.0);
+        CHECK(plotcore_set_number(figure, "fitYLow", NAN) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "fitYLow", &fit) == PLOTCORE_OK && isnan(fit));
+        CHECK(plotcore_set_number(figure, "fitYLow", INFINITY) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_number(figure, "gridStepX", NAN) == PLOTCORE_ERROR_ARGUMENT);
+    }
 
     /* Settings read back as they were written. */
     CHECK(plotcore_set_bool(figure, "xLog", 1) == PLOTCORE_OK);
@@ -285,6 +327,37 @@ static void contract(void)
     CHECK(plotcore_restore(figure, "{]") == PLOTCORE_ERROR_ARGUMENT);
     free(state);
 
+    /* The view without the lines' settings, the zoom of each axis, and a
+     * window of x with y fitted to what lies in it. */
+    CHECK(plotcore_state_without_lines(figure, NULL, 0, &length) == PLOTCORE_OK && length > 0);
+    state = malloc((size_t)length + 1);
+    CHECK(plotcore_state_without_lines(figure, state, length + 1, NULL) == PLOTCORE_OK);
+    CHECK(strstr(state, "\"lines\"") == NULL && strstr(state, "\"view\"") != NULL);
+    free(state);
+    double zoomX = 0;
+    double zoomY = 0;
+    CHECK(plotcore_zoom(figure, &zoomX, &zoomY) == PLOTCORE_OK && zoomX > 1.0 && zoomY == 1.0);
+    CHECK(plotcore_set_x_view(figure, 100, 200) == PLOTCORE_OK);
+    CHECK(plotcore_view(figure, &x0, &x1, &y0, &again) == PLOTCORE_OK);
+    CHECK(fabs(x0 - 100) < 1e-6 && fabs(x1 - 200) < 1e-6 && y0 < 0.0 && again > 99.0);
+    CHECK(plotcore_set_x_view(figure, 0, NAN) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_reset_view(figure) == PLOTCORE_OK);
+
+    /* A pixel's value and a value's pixel, and the wheel left to the page. */
+    double atX = 0;
+    double atY = 0;
+    double backX = 0;
+    double backY = 0;
+    CHECK(plotcore_data_at(figure, 300, 150, -1, &atX, &atY) == 1);
+    CHECK(plotcore_pixel_at(figure, atX, atY, -1, &backX, &backY) == 1);
+    CHECK(fabs(backX - 300) < 1e-6 && fabs(backY - 150) < 1e-6);
+    CHECK(plotcore_data_at(figure, 300, 150, 9, &atX, &atY) == 0);
+    CHECK(plotcore_takes_wheel(figure, 0) == 1);
+    CHECK(plotcore_set_text(figure, "wheelZoom", "control") == PLOTCORE_OK);
+    CHECK(plotcore_takes_wheel(figure, 0) == 0 && plotcore_takes_wheel(figure, PLOTCORE_CONTROL));
+    CHECK(plotcore_set_text(figure, "wheelZoom", "sometimes") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_text(figure, "wheelZoom", "always") == PLOTCORE_OK);
+
     plotcore_figure_free(figure);
 
     /* A scatter: points in, values and colours on them, markers or an image
@@ -373,6 +446,25 @@ static void contract(void)
     CHECK(plotcore_selection_count(figure, 0) == 3 && plotcore_selection_version(figure) > version);
     CHECK(plotcore_clear_selection(figure) == PLOTCORE_OK &&
           plotcore_selection_count(figure, 0) == 0);
+    /* The points a box holds, copied out by the same two calls; and a click
+     * left to the host, which selects nothing. */
+    int64_t held = 0;
+    CHECK(plotcore_points_in(figure, cx - 30, cy - 30, cx + 30, cy + 30, NULL, NULL, 0, &held) ==
+              PLOTCORE_OK &&
+          held > 0);
+    int32_t heldLines[1] = {-1};
+    int64_t heldElements[1] = {-1};
+    CHECK(plotcore_points_in(figure, cx - 30, cy - 30, cx + 30, cy + 30, heldLines, heldElements, 1,
+                             NULL) == PLOTCORE_OK);
+    CHECK(heldLines[0] == 0 && heldElements[0] >= 0 && plotcore_selection_count(figure, 0) == 0);
+    CHECK(plotcore_set_bool(figure, "pointClicks", 0) == PLOTCORE_OK);
+    CHECK(plotcore_press(figure, cx, cy, PLOTCORE_BUTTON_LEFT, 0) == PLOTCORE_OK);
+    CHECK(plotcore_release(figure, cx, cy, PLOTCORE_BUTTON_LEFT, 0) == PLOTCORE_OK);
+    CHECK(plotcore_selection_count(figure, 0) == 0);
+    CHECK(plotcore_set_bool(figure, "pointClicks", 1) == PLOTCORE_OK);
+    CHECK(plotcore_set_text(figure, "bandButton", "middle") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_text(figure, "doubleClick", "empty") == PLOTCORE_OK);
+    CHECK(plotcore_set_text(figure, "doubleClick", "fit") == PLOTCORE_OK);
     /* The crosshair reads a point's element and its value. */
     CHECK(plotcore_hover(figure, cx, cy) == PLOTCORE_OK);
     scene = plotcore_scene_new(figure);
@@ -931,6 +1023,24 @@ static int runScript(const char* path, Out* out)
                 }
             }
         }
+        else if (strcmp(command, "points_in") == 0) {
+            int64_t count = 0;
+            status = plotcore_points_in(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                        atof(words[4]), NULL, NULL, 0, &count);
+            int32_t* lines = (int32_t*)calloc((size_t)count + 1, sizeof(int32_t));
+            int64_t* elements = (int64_t*)calloc((size_t)count + 1, sizeof(int64_t));
+            if (status == PLOTCORE_OK) {
+                status = plotcore_points_in(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                            atof(words[4]), lines, elements, count, NULL);
+            }
+            long long sum = 0;
+            for (int64_t i = 0; i < count; ++i) {
+                sum += (long long)lines[i] * 1000003LL + (long long)elements[i] * (i % 7 + 1);
+            }
+            put(out, "points_in %lld %lld\n", (long long)count, sum);
+            free(lines);
+            free(elements);
+        }
         else if (strcmp(command, "pick") == 0) {
             plotcore_picked picked = {-1, -1, 0, 0};
             const int found =
@@ -943,6 +1053,21 @@ static int runScript(const char* path, Out* out)
         }
         else if (strcmp(command, "clear") == 0) {
             status = plotcore_clear(figure);
+        }
+        else if (strcmp(command, "line_index") == 0) {
+            status = plotcore_set_line_index_axis(figure, atoi(words[1]), atof(words[2]),
+                                                  atof(words[3]));
+        }
+        else if (strcmp(command, "line_dashed") == 0) {
+            /* line_dashed I COUNT FROM TO: elements FROM up to TO of COUNT. */
+            const int64_t count = atoll(words[2]);
+            uint8_t* flags = (uint8_t*)calloc((size_t)count + 1, 1);
+            for (int64_t i = atoll(words[3]); i < atoll(words[4]) && i < count; ++i) {
+                flags[i] = 1;
+            }
+            status =
+                plotcore_set_line_dashed(figure, atoi(words[1]), count > 0 ? flags : NULL, count);
+            free(flags);
         }
         else if (strcmp(command, "time") == 0 || strcmp(command, "line_time") == 0) {
             const int own = strcmp(command, "line_time") == 0;
@@ -964,6 +1089,9 @@ static int runScript(const char* path, Out* out)
         }
         else if (strcmp(command, "set_bool") == 0) {
             status = plotcore_set_bool(figure, words[1], atoi(words[2]));
+        }
+        else if (strcmp(command, "style") == 0) {
+            status = plotcore_set_style(figure, words[1], atof(words[2]));
         }
         else if (strcmp(command, "set_number") == 0) {
             status = plotcore_set_number(figure, words[1], atof(words[2]));
@@ -1032,6 +1160,28 @@ static int runScript(const char* path, Out* out)
             status = plotcore_set_view(figure, atof(words[1]), atof(words[2]), atof(words[3]),
                                        atof(words[4]));
         }
+        else if (strcmp(command, "x_view") == 0) {
+            status = plotcore_set_x_view(figure, atof(words[1]), atof(words[2]));
+        }
+        else if (strcmp(command, "data_at") == 0 || strcmp(command, "pixel_at") == 0) {
+            double first = 0;
+            double second = 0;
+            const int found = command[0] == 'd'
+                                  ? plotcore_data_at(figure, atof(words[1]), atof(words[2]),
+                                                     atoi(words[3]), &first, &second)
+                                  : plotcore_pixel_at(figure, atof(words[1]), atof(words[2]),
+                                                      atoi(words[3]), &first, &second);
+            put(out, "%s %d " G " " G "\n", command, found, first, second);
+        }
+        else if (strcmp(command, "takes_wheel") == 0) {
+            put(out, "takes_wheel %d\n", plotcore_takes_wheel(figure, modifiersOf(words[1])));
+        }
+        else if (strcmp(command, "zoom") == 0) {
+            double zoomX = 0;
+            double zoomY = 0;
+            status = plotcore_zoom(figure, &zoomX, &zoomY);
+            put(out, "zoom " G " " G "\n", zoomX, zoomY);
+        }
         else if (strcmp(command, "press_line") == 0 || strcmp(command, "wheel_line") == 0 ||
                  strcmp(command, "click_line") == 0) {
             if (!sampleAt(last, atoi(words[1]), atoll(words[2]), &pointerX, &pointerY)) {
@@ -1063,15 +1213,17 @@ static int runScript(const char* path, Out* out)
             status = plotcore_release(figure, pointerX, pointerY, buttonOf(words[1]),
                                       modifiersOf(words[2]));
         }
-        else if (strcmp(command, "state") == 0) {
+        else if (strcmp(command, "state") == 0 || strcmp(command, "view_state") == 0) {
+            plotcore_status (*const written)(const plotcore_figure*, char*, int64_t, int64_t*) =
+                command[0] == 's' ? plotcore_state : plotcore_state_without_lines;
             int64_t length = 0;
-            status = plotcore_state(figure, NULL, 0, &length);
+            status = written(figure, NULL, 0, &length);
             free(kept);
             kept = malloc((size_t)length + 1);
             if (status == PLOTCORE_OK) {
-                status = plotcore_state(figure, kept, length + 1, NULL);
+                status = written(figure, kept, length + 1, NULL);
             }
-            put(out, "state |%s\n", kept);
+            put(out, "%s |%s\n", command, kept);
         }
         else if (strcmp(command, "restore") == 0) {
             status = kept != NULL ? plotcore_restore(figure, kept) : PLOTCORE_ERROR_STATE;

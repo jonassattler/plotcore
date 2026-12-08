@@ -294,6 +294,11 @@ class PlotWidget(QWidget):
         delta = event.angleDelta()
         # Qt reports a vertical wheel with Alt held as a horizontal one.
         angle = delta.y() if delta.y() != 0 else delta.x()
+        # A wheel the figure leaves to the page goes on to the widget it sits
+        # in: a QScrollArea scrolls by it (the setting wheelZoom).
+        if not self.figure.takes_wheel(_modifiers(event.modifiers())):
+            event.ignore()
+            return
         self.figure.wheel(at.x(), at.y(), angle, _modifiers(event.modifiers()))
         event.accept()
         self.update()

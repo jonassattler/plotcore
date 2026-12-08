@@ -326,6 +326,7 @@ unsafe extern "C" {
     ) -> plotcore_status;
     pub fn plotcore_line_ready(figure: *const plotcore_figure, line: i32) -> i32;
     pub fn plotcore_line_has_time(figure: *const plotcore_figure, line: i32) -> i32;
+    pub fn plotcore_line_has_dashes(figure: *const plotcore_figure, line: i32) -> i32;
     pub fn plotcore_line_kind(figure: *const plotcore_figure, line: i32) -> i32;
 
     // --- points
@@ -378,6 +379,17 @@ unsafe extern "C" {
         capacity: i64,
         count: *mut i64,
     ) -> plotcore_status;
+    pub fn plotcore_points_in(
+        figure: *mut plotcore_figure,
+        x0: c_double,
+        y0: c_double,
+        x1: c_double,
+        y1: c_double,
+        lines: *mut i32,
+        elements: *mut i64,
+        capacity: i64,
+        count: *mut i64,
+    ) -> plotcore_status;
     pub fn plotcore_set_selection(
         figure: *mut plotcore_figure,
         line: i32,
@@ -402,6 +414,18 @@ unsafe extern "C" {
         figure: *mut plotcore_figure,
         line: i32,
         values: *const c_double,
+        count: i64,
+    ) -> plotcore_status;
+    pub fn plotcore_set_line_index_axis(
+        figure: *mut plotcore_figure,
+        line: i32,
+        start: c_double,
+        step: c_double,
+    ) -> plotcore_status;
+    pub fn plotcore_set_line_dashed(
+        figure: *mut plotcore_figure,
+        line: i32,
+        flags: *const u8,
         count: i64,
     ) -> plotcore_status;
 
@@ -580,6 +604,33 @@ unsafe extern "C" {
         y0: *mut c_double,
         y1: *mut c_double,
     ) -> plotcore_status;
+    pub fn plotcore_set_x_view(
+        figure: *mut plotcore_figure,
+        x0: c_double,
+        x1: c_double,
+    ) -> plotcore_status;
+    pub fn plotcore_zoom(
+        figure: *const plotcore_figure,
+        x: *mut c_double,
+        y: *mut c_double,
+    ) -> plotcore_status;
+    pub fn plotcore_takes_wheel(figure: *const plotcore_figure, modifiers: i32) -> i32;
+    pub fn plotcore_data_at(
+        figure: *mut plotcore_figure,
+        px: c_double,
+        py: c_double,
+        line: i32,
+        x: *mut c_double,
+        y: *mut c_double,
+    ) -> i32;
+    pub fn plotcore_pixel_at(
+        figure: *mut plotcore_figure,
+        x: c_double,
+        y: c_double,
+        line: i32,
+        px: *mut c_double,
+        py: *mut c_double,
+    ) -> i32;
     pub fn plotcore_line_at(
         figure: *mut plotcore_figure,
         px: c_double,
@@ -589,6 +640,12 @@ unsafe extern "C" {
 
     // --- a view, written down
     pub fn plotcore_state(
+        figure: *const plotcore_figure,
+        buffer: *mut c_char,
+        capacity: i64,
+        length: *mut i64,
+    ) -> plotcore_status;
+    pub fn plotcore_state_without_lines(
         figure: *const plotcore_figure,
         buffer: *mut c_char,
         capacity: i64,

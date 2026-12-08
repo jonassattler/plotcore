@@ -3,6 +3,7 @@
 
 #include "Json.hpp"
 
+#include "Numbers.hpp"
 #include "plotcore/Format.hpp"
 
 #include <charconv>
@@ -77,9 +78,9 @@ void writeInto(const Value& value, std::string& out)
             if (i > 0) {
                 out.push_back(',');
             }
-            escape(value.members[i].first, out);
+            escape(value.members[i].key, out);
             out.push_back(':');
-            writeInto(value.members[i].second, out);
+            writeInto(value.members[i].value, out);
         }
         out.push_back('}');
         return;
@@ -277,12 +278,11 @@ private:
             return Value{};
         }
         double number = 0.0;
-        const auto parsed =
-            std::from_chars(text_.data() + at_, text_.data() + text_.size(), number);
-        if (parsed.ec != std::errc{} || parsed.ptr == text_.data() + at_) {
+        std::size_t used = 0;
+        if (numbers::parseDouble(text_.substr(at_), number, used) != numbers::Read::Number) {
             return std::nullopt;
         }
-        at_ = static_cast<std::size_t>(parsed.ptr - text_.data());
+        at_ += used;
         return Value::of(number);
     }
 
@@ -333,20 +333,20 @@ Value Value::object()
 Value& Value::set(std::string key, Value value)
 {
     for (auto& member : members) {
-        if (member.first == key) {
-            member.second = std::move(value);
+        if (member.key == key) {
+            member.value = std::move(value);
             return *this;
         }
     }
-    members.emplace_back(std::move(key), std::move(value));
+    members.push_back(Member{std::move(key), std::move(value)});
     return *this;
 }
 
 const Value* Value::find(std::string_view key) const
 {
     for (const auto& member : members) {
-        if (member.first == key) {
-            return &member.second;
+        if (member.key == key) {
+            return &member.value;
         }
     }
     return nullptr;

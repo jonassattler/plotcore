@@ -448,6 +448,17 @@ fn run(script: &str) -> Vec<String> {
                     figure.release(pointer[0], pointer[1], Button::Left, modifiers(w[3]))
                 })
             }
+            "points_in" => {
+                let held = figure.points_in(number(w[1]), number(w[2]), number(w[3]), number(w[4]));
+                held.map(|held| {
+                    let sum: i64 = held
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &(l, e))| i64::from(l) * 1000003 + e * (i as i64 % 7 + 1))
+                        .sum();
+                    out.push(format!("points_in {} {sum}", held.len()));
+                })
+            }
             "pick" => {
                 match figure.point_at(number(w[1]), number(w[2]), 12.0, false) {
                     Some(p) => {
@@ -466,8 +477,16 @@ fn run(script: &str) -> Vec<String> {
             "time" if w[1] == "none" => figure.set_time(None),
             "time" => figure.set_time(Some(&generate(&w[1..]).0)),
             "line_time" => figure.set_line_time(index(w[1]), Some(&generate(&w[2..]).0)),
+            "line_index" => figure.set_line_index_axis(index(w[1]), number(w[2]), number(w[3])),
+            "line_dashed" => {
+                let count: usize = w[2].parse().unwrap();
+                let (first, last): (usize, usize) = (w[3].parse().unwrap(), w[4].parse().unwrap());
+                let flags: Vec<bool> = (0..count).map(|i| i >= first && i < last).collect();
+                figure.set_line_dashed(index(w[1]), (count > 0).then_some(&flags[..]))
+            }
             "budget" => figure.set_budget_bytes(w[1].parse().unwrap()),
             "set_bool" => figure.set_bool(w[1], w[2] != "0"),
+            "style" => figure.set_style(w[1], number(w[2])),
             "set_number" => figure.set_number(w[1], number(w[2])),
             "set_text" => figure.set_text(w[1], rest(line, 2)),
             "set_colour" => figure.set_colour(
@@ -505,6 +524,29 @@ fn run(script: &str) -> Vec<String> {
             "leave" => figure.leave(),
             "reset" => figure.reset_view(),
             "view" => figure.set_view(number(w[1]), number(w[2]), number(w[3]), number(w[4])),
+            "x_view" => figure.set_x_view(number(w[1]), number(w[2])),
+            "data_at" | "pixel_at" => {
+                let line = w[3].parse::<i32>().unwrap();
+                let line = (line >= 0).then_some(line);
+                let found = if w[0] == "data_at" {
+                    figure.data_at(number(w[1]), number(w[2]), line)
+                } else {
+                    figure.pixel_at(number(w[1]), number(w[2]), line)
+                };
+                let [a, b] = found.unwrap_or([0.0, 0.0]);
+                out.push(format!("{} {} {} {}", w[0], i32::from(found.is_some()), g(a), g(b)));
+                Ok(())
+            }
+            "takes_wheel" => {
+                let taken = figure.takes_wheel(modifiers(w[1]));
+                out.push(format!("takes_wheel {}", i32::from(taken)));
+                Ok(())
+            }
+            "zoom" => {
+                let [x, y] = figure.zoom();
+                out.push(format!("zoom {} {}", g(x), g(y)));
+                Ok(())
+            }
             "press_line" => {
                 pointer = sample(&last, index(w[1]), w[2].parse().unwrap());
                 figure.press(pointer[0], pointer[1], Button::Left, modifiers(w[3]))
@@ -524,9 +566,13 @@ fn run(script: &str) -> Vec<String> {
                 figure.move_to(pointer[0], pointer[1], modifiers(w[3]))
             }
             "release_here" => figure.release(pointer[0], pointer[1], button(w[1]), modifiers(w[2])),
-            "state" => {
-                let state = figure.state().unwrap();
-                out.push(format!("state |{state}"));
+            "state" | "view_state" => {
+                let state = if w[0] == "state" {
+                    figure.state().unwrap()
+                } else {
+                    figure.state_without_lines().unwrap()
+                };
+                out.push(format!("{} |{state}", w[0]));
                 kept = Some(state);
                 Ok(())
             }

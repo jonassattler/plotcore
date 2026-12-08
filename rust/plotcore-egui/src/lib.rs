@@ -81,6 +81,7 @@ pub struct PlotView {
     changed: bool,
     pictures: Pictures,
     selection: u64,
+    label: Option<String>,
 }
 
 /// What a wheel notch is in egui's units, as Qt counts it: 120 eighths of a
@@ -134,7 +135,26 @@ impl PlotView {
             changed: false,
             pictures: Pictures::default(),
             selection: 0,
+            label: None,
         }
+    }
+
+    /// The name the plot is found by -- by a screen reader, and by a test
+    /// that finds widgets by AccessKit role and name. It is an image to
+    /// AccessKit, the role a chart has, named this; with none it is a widget
+    /// of no name, as any egui widget that gives none.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn set_label(&mut self, label: Option<String>) {
+        self.label = label;
+    }
+
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
     }
 
     /// Whether a click or a band changed what is selected of a scatter since
@@ -242,7 +262,7 @@ impl PlotView {
                 }
                 Event::MouseWheel { unit, delta, modifiers: keys, .. } => {
                     let Some(pos) = ui.input(|i| i.pointer.latest_pos()) else { continue };
-                    if !rect.contains(pos) {
+                    if !rect.contains(pos) || !self.figure.takes_wheel(modifiers(keys)) {
                         continue;
                     }
                     // Shift turns a vertical wheel horizontal on some platforms.
@@ -258,6 +278,14 @@ impl PlotView {
                 }
                 _ => {}
             }
+        }
+        // egui scrolls a ScrollArea by the wheel's smoothed delta, frames after
+        // the event, wherever the pointer is over it. While the figure takes
+        // the wheel that is the figure's, and the page under it stays where it
+        // is; a wheel the figure leaves (wheelZoom) scrolls the page.
+        let over = ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| rect.contains(p));
+        if over && self.figure.takes_wheel(modifiers(ui.input(|i| i.modifiers))) {
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
         }
         if response.double_clicked_by(PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
@@ -279,6 +307,10 @@ impl PlotView {
                 &mut self.pictures,
             );
             self.last = Some(scene);
+        }
+        if let Some(label) = &self.label {
+            let enabled = ui.is_enabled();
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, enabled, label));
         }
         response
     }
@@ -750,6 +782,86 @@ mod tests {
         frame(&ctx, &mut view, vec![Event::PointerMoved(moved)]);
         frame(&ctx, &mut view, vec![press(false, moved)]);
         assert!(view.figure.view()[0] < zoomed[0], "a drag to the right shows what is to the left");
+    }
+
+    #[test]
+    fn a_plot_given_a_name_is_an_image_of_that_name_to_accesskit() {
+        let named = |view: &mut PlotView| -> Vec<(egui::Role, String)> {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut output = ctx.run_ui(input(vec![]), |ui| {
+                view.show(ui);
+            });
+            output.textures_delta.clear();
+            output
+                .platform_output
+                .accesskit_update
+                .map(|update| {
+                    update
+                        .nodes
+                        .iter()
+                        .filter_map(|(_, node)| {
+                            node.label().map(|label| (node.role(), label.to_owned()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut view = view_of(&[vec![0.0, 1.0, 4.0]]);
+        assert!(view.label().is_none());
+        assert!(!named(&mut view).iter().any(|(_, label)| label == "pressure"));
+        let mut view = view.with_label("pressure");
+        assert_eq!(view.label(), Some("pressure"));
+        assert!(named(&mut view).contains(&(egui::Role::Image, "pressure".to_owned())));
+    }
+
+    #[test]
+    fn a_wheel_the_figure_leaves_scrolls_the_page_and_one_it_takes_does_not() {
+        for (setting, page_moves) in [("never", true), ("control", true), ("always", false)] {
+            let ctx = egui::Context::default();
+            let mut view = view_of(&[(0..1000).map(f64::from).collect()]);
+            view.figure.set_text("wheelZoom", setting).unwrap();
+            // A page taller than the window, the figure at its top; time runs
+            // on, so that egui's smoothed scroll arrives.
+            let mut time = 0.0;
+            let mut page = |view: &mut PlotView, events: Vec<Event>| -> f32 {
+                time += 1.0 / 60.0;
+                let mut offset = 0.0;
+                let output = ctx.run_ui(RawInput { time: Some(time), ..input(events) }, |ui| {
+                    let shown = egui::ScrollArea::vertical().id_salt("page").show(ui, |ui| {
+                        ui.allocate_ui(Vec2::new(600.0, 300.0), |ui| {
+                            ui.set_min_size(Vec2::new(600.0, 300.0));
+                            view.show(ui);
+                        });
+                        ui.allocate_space(Vec2::new(600.0, 2000.0));
+                    });
+                    offset = shown.state.clamped_offset().y;
+                });
+                output.drop_without_applying_deltas();
+                offset
+            };
+            page(&mut view, vec![Event::PointerMoved(Pos2::new(200.0, 150.0))]);
+            // Zoomed in first: a wheel turned down, which scrolls a page down,
+            // zooms a figure out, and the whole line is as far as that goes.
+            view.figure.set_x_view(100.0, 200.0).unwrap();
+            let before = view.figure.view();
+            page(
+                &mut view,
+                vec![Event::MouseWheel {
+                    unit: MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, -3.0),
+                    phase: TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            let mut offset = 0.0;
+            for _ in 0..60 {
+                offset = page(&mut view, vec![]);
+            }
+            assert_eq!(offset > 0.0, page_moves, "{setting}: the page scrolled");
+            assert_eq!(view.figure.view() == before, page_moves, "{setting}: the figure zoomed");
+        }
     }
 
     #[test]

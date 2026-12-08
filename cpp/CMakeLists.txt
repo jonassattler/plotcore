@@ -12,6 +12,7 @@ add_library(plotcore_core
   src/Format.cpp
   src/Json.cpp
   src/Levels.cpp
+  src/Numbers.cpp
   src/Palettes.cpp
   src/Parallel.cpp
   src/Plot.cpp

@@ -15,6 +15,7 @@ after a gesture, so what is on the panel is what is drawn.
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -64,8 +65,12 @@ from signals import (  # noqa: E402
 GRIDS = ["none", "loose", "dense", "custom"]
 CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"]
 BASES = ["10", "2", "e", "custom"]
-COLUMNS = ["Show", "Name", "Colour", "Own y", "Fixed", "y label", "Scale", "Shift", "Own time", ""]
-SHOW, NAME, COLOUR, OWN, FIXED, LABEL, SCALE, SHIFT, TIME, BACK = range(len(COLUMNS))
+COLUMNS = ["Show", "Name", "Colour", "Own y", "Fixed", "y label", "Scale", "Shift", "Own time",
+           "Pickable", "Markers", "Width", "Dash", "In legend", "Group", ""]
+(SHOW, NAME, COLOUR, OWN, FIXED, LABEL, SCALE, SHIFT, TIME, PICKABLE, MARKERS, WIDTH, DASH,
+ IN_LEGEND, GROUP, BACK) = range(len(COLUMNS))
+DASHES = ["solid", "dashed", "dotted", "last third dashed"]
+MARKS = ["figure's", "on", "off"]
 
 
 def qcolor(colour) -> QColor:
@@ -93,6 +98,8 @@ class DemoWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("plotcore — PyQt6")
         self.plot = PlotWidget()
+        # The name a screen reader says, and the one the self-test finds it by.
+        self.plot.setAccessibleName("plot")
         self.figure = self.plot.figure
         self.setCentralWidget(self.plot)
         self.refreshing = True
@@ -101,6 +108,7 @@ class DemoWindow(QMainWindow):
         tabs.addTab(self._axes_panel(), "Axes")
         tabs.addTab(self._lines_panel(), "Lines")
         tabs.addTab(self._points_panel(), "Points")
+        tabs.addTab(self._gestures_panel(), "Gestures")
         tabs.addTab(self._view_panel(), "View")
         scroll = QScrollArea()
         scroll.setWidget(tabs)
@@ -229,6 +237,20 @@ class DemoWindow(QMainWindow):
                            (self.y_label, "y label")):
             edit.textChanged.connect(changed)
             form.addRow(name, edit)
+        self.frame = QComboBox()
+        self.frame.addItems(["full", "bare"])
+        self.frame.setToolTip("bare: the pane and its border, no title, numbers or names -- a "
+                              "cell of a grid of figures")
+        self.x_numbered = QCheckBox("x numbered")
+        self.y_numbered = QCheckBox("y numbered")
+        frame = QHBoxLayout()
+        frame.addWidget(self.frame)
+        self.frame.currentIndexChanged.connect(changed)
+        for box in (self.x_numbered, self.y_numbered):
+            box.setChecked(True)
+            box.toggled.connect(changed)
+            frame.addWidget(box)
+        form.addRow("Frame", frame)
         return panel
 
     def _lines_panel(self) -> QWidget:
@@ -305,6 +327,25 @@ class DemoWindow(QMainWindow):
         legend.addWidget(self.legend)
         legend.addWidget(self.legend_corner, 1)
         form.addRow("Legend", legend)
+        self.legend_rows = spin(0, 200, 12, 0)
+        self.legend_rows.setToolTip("0: as many as fit")
+        self.legend_width = spin(0.1, 1.0, 0.5, 2)
+        self.legend_height = spin(0.0, 1.0, 0.0, 2)
+        self.legend_height.setToolTip("The share of the pane's height; 0: as tall as its rows")
+        room = QHBoxLayout()
+        for label, box in (("rows", self.legend_rows), ("width", self.legend_width),
+                           ("height", self.legend_height)):
+            box.valueChanged.connect(self._apply_style)
+            room.addWidget(QLabel(label))
+            room.addWidget(box)
+        form.addRow("Its room", room)
+        self.legend_reach = QCheckBox("reach over the gutter")
+        self.legend_units = QCheckBox("keep [units] whole")
+        reach = QHBoxLayout()
+        for box in (self.legend_reach, self.legend_units):
+            box.toggled.connect(self._apply_style)
+            reach.addWidget(box)
+        form.addRow("", reach)
 
         self.highlighted = QComboBox()
         self.highlighted.currentIndexChanged.connect(changed)
@@ -379,6 +420,50 @@ class DemoWindow(QMainWindow):
         form.addRow("", clear)
         return panel
 
+    def _gestures_panel(self) -> QWidget:
+        panel = QWidget()
+        form = QFormLayout(panel)
+        changed = self._apply_settings
+        self.view_gestures = QCheckBox("The pointer pans, zooms and fits")
+        self.view_gestures.setChecked(True)
+        self.view_gestures.setToolTip("Off: the view is the host's; the pointer still reads, "
+                                      "selects and moves lines")
+        self.view_gestures.toggled.connect(changed)
+        form.addRow("View", self.view_gestures)
+        self.wheel_zoom = QComboBox()
+        self.wheel_zoom.addItems(["always", "control", "never"])
+        self.wheel_zoom.setToolTip("A wheel the figure does not take scrolls the page")
+        self.wheel_zoom.currentIndexChanged.connect(changed)
+        form.addRow("The wheel zooms", self.wheel_zoom)
+        self.point_clicks = QCheckBox("A click selects the point under it")
+        self.point_clicks.setChecked(True)
+        self.point_clicks.toggled.connect(changed)
+        form.addRow("Clicks", self.point_clicks)
+        self.band_button = QComboBox()
+        self.band_button.addItems(["right", "left"])
+        self.band_button.currentIndexChanged.connect(changed)
+        form.addRow("Shift-band button", self.band_button)
+        self.double_click = QComboBox()
+        self.double_click.addItems(["fit", "empty"])
+        self.double_click.setToolTip("empty: fit only where no point is under the pointer")
+        self.double_click.currentIndexChanged.connect(changed)
+        form.addRow("A double click", self.double_click)
+        self.in_view = QLabel()
+        count = QPushButton("Count the points in view")
+        count.clicked.connect(self.count_points_in_view)
+        row = QHBoxLayout()
+        row.addWidget(count)
+        row.addWidget(self.in_view, 1)
+        form.addRow("Points in a box", row)
+        return panel
+
+    def count_points_in_view(self) -> None:
+        """How many points the pane holds, as a host asks for a band of its own."""
+        area = self.plot.last_scene.area
+        held = self.figure.points_in(area.x, area.y, area.x + area.width,
+                                     area.y + area.height)
+        self.in_view.setText(f"{len(held)} points")
+
     def _refresh_selection(self) -> None:
         said = [f"{line.name}: {len(line.selection)} selected" for line in self.figure.lines()
                 if line.kind == plotcore.LineKind.POINTS and len(line.selection)]
@@ -398,16 +483,34 @@ class DemoWindow(QMainWindow):
         reset = QPushButton("The whole of it")
         reset.clicked.connect(lambda: (self.figure.reset_view(), self.plot.update(),
                                        self._refresh_view_boxes()))
+        fitted = QPushButton("This x, y fitted")
+        fitted.clicked.connect(lambda: (self.figure.set_x_view(self.view_boxes[0].value(),
+                                                               self.view_boxes[1].value()),
+                                        self.plot.update(), self._refresh_view_boxes()))
         row = QHBoxLayout()
         row.addWidget(apply)
+        row.addWidget(fitted)
         row.addWidget(reset)
         form.addRow("", row)
+        # What a fit takes in beside the lines: a parameter's bounds, say.
+        self.fits = []
+        fit = QHBoxLayout()
+        for name in ("x from", "x to", "y from", "y to"):
+            edit = QLineEdit()
+            edit.setPlaceholderText(name)
+            edit.editingFinished.connect(self._apply_settings)
+            self.fits.append(edit)
+            fit.addWidget(edit)
+        form.addRow("A fit takes in", fit)
+        self.save_lines = QCheckBox("with the lines' settings")
+        self.save_lines.setChecked(True)
         save = QPushButton("Save view…")
         load_view = QPushButton("Load view…")
         save.clicked.connect(self.save_view)
         load_view.clicked.connect(self.load_view)
         views = QHBoxLayout()
         views.addWidget(save)
+        views.addWidget(self.save_lines)
         views.addWidget(load_view)
         form.addRow("Views", views)
         self.export_width = spin(64, 16384, 1600, 0)
@@ -564,6 +667,19 @@ class DemoWindow(QMainWindow):
         s["colourBar"] = self.colour_bar.isChecked()
         s["colourLabel"] = self.colour_label.text()
         s["pointGestures"] = self.point_gestures.isChecked()
+        s["frame"] = self.frame.currentText()
+        s["xAxis"] = self.x_numbered.isChecked()
+        s["yAxis"] = self.y_numbered.isChecked()
+        s["viewGestures"] = self.view_gestures.isChecked()
+        s["wheelZoom"] = self.wheel_zoom.currentText()
+        s["pointClicks"] = self.point_clicks.isChecked()
+        s["bandButton"] = self.band_button.currentText()
+        s["doubleClick"] = self.double_click.currentText()
+        for name, edit in zip(("fitXLow", "fitXHigh", "fitYLow", "fitYHigh"), self.fits):
+            try:
+                s[name] = float(edit.text())
+            except ValueError:
+                s[name] = math.nan
         self.plot.update()
         self._refresh_view_boxes()
 
@@ -596,7 +712,13 @@ class DemoWindow(QMainWindow):
             paint_swatch(button, self.figure.settings[name])
 
     def _apply_style(self) -> None:
-        self.figure.style["lineWidth"] = self.line_width.value()
+        style = self.figure.style
+        style["lineWidth"] = self.line_width.value()
+        style["legendRows"] = self.legend_rows.value()
+        style["legendWidth"] = self.legend_width.value()
+        style["legendHeight"] = self.legend_height.value()
+        style["legendReach"] = float(self.legend_reach.isChecked())
+        style["legendUnits"] = float(self.legend_units.isChecked())
         self.plot.update()
 
     def refresh_lines(self) -> None:
@@ -630,6 +752,17 @@ class DemoWindow(QMainWindow):
                 text(LABEL, settings["axisLabel"])
                 text(SCALE, f"{settings['scale']:.4g}")
                 text(SHIFT, f"{settings['shift']:.4g}")
+                check(PICKABLE, settings["pickable"])
+                text(WIDTH, f"{settings['width']:.4g}")
+                check(IN_LEGEND, settings["legend"])
+                text(GROUP, settings["legendGroup"])
+                # The figure's markers, or the line's own.
+                marks = QComboBox()
+                marks.addItems(MARKS)
+                marks.setCurrentIndex({"": 0, "on": 1, "off": 2}[settings["markers"]])
+                marks.currentIndexChanged.connect(
+                    lambda mode, index=i: self._line_markers(index, mode))
+                self.lines.setCellWidget(i, MARKERS, marks)
                 colour = QPushButton("cycle")
                 if line.colour is not None:
                     paint_swatch(colour, line.colour)
@@ -640,10 +773,19 @@ class DemoWindow(QMainWindow):
                     self.lines.setCellWidget(i, TIME, QLabel("its own x"))
                 else:
                     time = QComboBox()
-                    time.addItems(["shared", "own, steady", "own, wandering"])
+                    time.addItems(["shared", "own, steady", "own, wandering", "own index axis"])
                     time.currentIndexChanged.connect(
                         lambda mode, index=i: self._line_time(index, mode))
                     self.lines.setCellWidget(i, TIME, time)
+                    # Dashed all along, or solid with its last third dashed --
+                    # what a model extrapolates, say.
+                    dash = QComboBox()
+                    dash.addItems(DASHES)
+                    dash.setCurrentIndex(3 if line.has_dashes
+                                         else DASHES.index(settings["dash"]))
+                    dash.currentIndexChanged.connect(
+                        lambda mode, index=i: self._line_dash(index, mode))
+                    self.lines.setCellWidget(i, DASH, dash)
                 back = QPushButton("put back")
                 back.clicked.connect(lambda _=False, index=i: self._put_back(index))
                 self.lines.setCellWidget(i, BACK, back)
@@ -662,10 +804,28 @@ class DemoWindow(QMainWindow):
         self.refresh_lines()
         self.plot.update()
 
+    def _line_markers(self, index: int, mode: int) -> None:
+        self.figure.line(index).settings["markers"] = ["", "on", "off"][mode]
+        self.plot.update()
+
+    def _line_dash(self, index: int, mode: int) -> None:
+        line = self.figure.line(index)
+        line.settings["dash"] = "solid" if mode == 3 else DASHES[mode]
+        flags = None
+        if mode == 3:
+            flags = np.zeros(line.length, dtype=bool)
+            flags[line.length * 2 // 3:] = True
+        self.figure.set_line_dashed(index, flags)
+        self.plot.update()
+
     def _line_time(self, index: int, mode: int) -> None:
         line = self.figure.line(index)
         if mode == 0:
             line.set_time(None)
+        elif mode == 3:
+            # An even axis of its own, which holds nothing: a run of a study
+            # with a step of its own.
+            self.figure.set_line_index_axis(index, 0.0, 0.0005 * (index + 1))
         else:
             line.set_time(regular_time(line.length, 0.0005) if mode == 1
                           else irregular_time(line.length, 11 + index))
@@ -702,6 +862,17 @@ class DemoWindow(QMainWindow):
                 line.settings["scale" if column == SCALE else "shift"] = float(item.text())
             except (ValueError, plotcore.Error):
                 pass
+        elif column == PICKABLE:
+            line.settings["pickable"] = checked
+        elif column == WIDTH:
+            try:
+                line.settings["width"] = max(0.0, float(item.text()))
+            except ValueError:
+                pass
+        elif column == IN_LEGEND:
+            line.settings["legend"] = checked
+        elif column == GROUP:
+            line.settings["legendGroup"] = item.text()
         self.plot.update()
 
     def _after_gesture(self) -> None:
@@ -714,8 +885,10 @@ class DemoWindow(QMainWindow):
         if scene is None:
             return
         x0, x1, y0, y1 = scene.view
-        text = f"x {x0:.6g} … {x1:.6g}   y {y0:.6g} … {y1:.6g}"
-        if scene.reading.valid:
+        zx, zy = self.figure.zoom
+        text = f"x {x0:.6g} … {x1:.6g}   y {y0:.6g} … {y1:.6g}   zoom ×{zx:.3g}, ×{zy:.3g}"
+        # The last frame's reading, of a line that may be gone since.
+        if scene.reading.valid and scene.reading.line < len(self.figure):
             name = self.figure.line(scene.reading.line).name
             text += f"   —   {name}: x {scene.reading.x_text}, y {scene.reading.y_text}"
             if scene.reading.element >= 0:
@@ -740,7 +913,8 @@ class DemoWindow(QMainWindow):
     def save_view(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save view", "view.json", "Views (*.json)")
         if path:
-            Path(path).write_text(self.figure.state(), encoding="utf-8")
+            Path(path).write_text(self.figure.state(self.save_lines.isChecked()),
+                                  encoding="utf-8")
 
     def load_view(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Load view", "", "Views (*.json)")
@@ -788,6 +962,16 @@ class DemoWindow(QMainWindow):
             self.colour_bar.setChecked(s["colourBar"])
             self.colour_label.setText(s["colourLabel"])
             self.point_gestures.setChecked(s["pointGestures"])
+            self.frame.setCurrentText(s["frame"])
+            self.x_numbered.setChecked(s["xAxis"])
+            self.y_numbered.setChecked(s["yAxis"])
+            self.view_gestures.setChecked(s["viewGestures"])
+            self.wheel_zoom.setCurrentText(s["wheelZoom"])
+            self.point_clicks.setChecked(s["pointClicks"])
+            self.band_button.setCurrentText(s["bandButton"])
+            self.double_click.setCurrentText(s["doubleClick"])
+            for name, edit in zip(("fitXLow", "fitXHigh", "fitYLow", "fitYHigh"), self.fits):
+                edit.setText("" if math.isnan(s[name]) else f"{s[name]:.12g}")
             self._repaint_swatches()
         finally:
             self.refreshing = False
@@ -966,6 +1150,131 @@ class DemoWindow(QMainWindow):
         self.x_axis.setCurrentIndex(3)
         check(len(frame().lines) == 8, "a shared time that wanders")
         self.x_axis.setCurrentIndex(0)
+        self.lines.cellWidget(1, TIME).setCurrentIndex(3)
+        check(not self.figure.line(1).has_time, "an index axis of its own, which holds nothing")
+        self.lines.cellWidget(1, TIME).setCurrentIndex(0)
+        self.lines.item(2, OWN).setCheckState(Qt.CheckState.Unchecked)
+        self.lines.item(3, OWN).setCheckState(Qt.CheckState.Unchecked)
+
+        # What an application around the plot asks of it.
+        check(any(w is self.plot and w.accessibleName() == "plot"
+                  for w in self.findChildren(QWidget)), "the plot is found by its name")
+
+        def press(text: str) -> bool:
+            for button in self.findChildren(QPushButton):
+                if button.text() == text:
+                    button.click()
+                    return True
+            return False
+
+        def takes(at: QPointF, keys=Qt.KeyboardModifier.NoModifier) -> bool:
+            event = QWheelEvent(at, self.plot.mapToGlobal(at), QPointF(0, 0).toPoint(),
+                                QPointF(0, 120).toPoint(), Qt.MouseButton.NoButton, keys,
+                                Qt.ScrollPhase.NoScrollPhase, False)
+            QApplication.sendEvent(self.plot, event)
+            return event.isAccepted()
+
+        def zoomed_in() -> bool:
+            return self.figure.zoom != (1.0, 1.0)
+
+        self.figure.reset_view()
+        opened = frame()
+        self.view_boxes[0].setValue(2e6)
+        self.view_boxes[1].setValue(3e6)
+        check(press("This x, y fitted") and self.figure.zoom[0] > 9.0,
+              "a window of x, y fitted to it, and how far it is zoomed")
+        self.save_lines.setChecked(False)
+        check('"lines"' not in self.figure.state(self.save_lines.isChecked()),
+              "a view saved without the lines' settings")
+        self.save_lines.setChecked(True)
+        self.figure.reset_view()
+        self.wheel_zoom.setCurrentText("never")
+        check(not takes(middle) and not zoomed_in(),
+              "a wheel the figure does not take goes on to the page")
+        self.wheel_zoom.setCurrentText("control")
+        check(not takes(middle) and takes(middle, Qt.KeyboardModifier.ControlModifier),
+              "...and under Control, Control's wheel alone is the figure's")
+        self.figure.reset_view()
+        self.wheel_zoom.setCurrentText("always")
+        self.view_gestures.setChecked(False)
+        wheel(middle, 360)
+        mouse(Press, middle, left)
+        mouse(Move, middle + QPointF(80, 0), left)
+        mouse(Release, middle + QPointF(80, 0), left)
+        mouse(Move, middle, Qt.MouseButton.NoButton)
+        still = frame()
+        check(not zoomed_in() and still.view[0] == opened.view[0] and still.reading.valid,
+              "without view gestures the view stays the host's, and the pointer reads")
+        self.view_gestures.setChecked(True)
+        self.frame.setCurrentText("bare")
+        bare = frame()
+        check(bare.area.x < opened.area.x and bare.area.height > opened.area.height,
+              "a bare frame is the pane and its border")
+        self.frame.setCurrentText("full")
+        self.x_numbered.setChecked(False)
+        check(frame().area.height > opened.area.height,
+              "an axis left out gives its room to the pane")
+        self.x_numbered.setChecked(True)
+        self.fits[3].setText("1e15")
+        self._apply_settings()
+        check(frame().view[3] >= 1e15, "a fit takes in what it is asked")
+        self.fits[3].clear()
+        self._apply_settings()
+        check(frame().view[3] < 1e15, "...and lets it go")
+
+        # A line's own settings, in the table.
+        def drawn(scene, index):
+            return next((line for line in scene.lines if line.line == index), None)
+
+        self.lines.item(0, PICKABLE).setCheckState(Qt.CheckState.Unchecked)
+        check(frame().lines[-1].line == 0, "a line the pointer does not find is drawn last")
+        self.lines.item(0, PICKABLE).setCheckState(Qt.CheckState.Checked)
+        # Markers mark samples drawn one by one, so a window close enough for
+        # that; and the longest line, which crosses the pane, for its dashes.
+        self.figure.set_x_view(0.0, 60.0)
+        self.markers.setChecked(True)
+        marked = frame()
+        self.lines.cellWidget(0, MARKERS).setCurrentIndex(2)
+        unmarked = frame()
+        check(len(drawn(marked, 0).markers) > 0 and len(drawn(unmarked, 0).markers) == 0
+              and len(drawn(unmarked, 1).markers) > 0,
+              "a line's own markers say more than the figure's")
+        self.lines.cellWidget(0, MARKERS).setCurrentIndex(0)
+        self.markers.setChecked(False)
+        self.figure.reset_view()
+        longest = max(range(len(self.figure)), key=lambda i: self.figure.line(i).length)
+        solid_runs = len(drawn(frame(), longest).runs)
+        self.lines.item(longest, WIDTH).setText("3")
+        self.lines.cellWidget(longest, DASH).setCurrentIndex(1)
+        dashed = drawn(frame(), longest)
+        check(dashed.width == 3.0 and len(dashed.runs) > solid_runs + 20,
+              "a line wide and dashed")
+        self.lines.cellWidget(longest, DASH).setCurrentIndex(3)
+        third = len(drawn(frame(), longest).runs)
+        check(self.figure.line(longest).has_dashes and solid_runs + 5 < third < len(dashed.runs),
+              "...or dashed in its last third")
+        self.lines.cellWidget(longest, DASH).setCurrentIndex(0)
+        self.lines.item(longest, WIDTH).setText("0")
+        rows = len(frame().legend)
+        self.lines.item(4, IN_LEGEND).setCheckState(Qt.CheckState.Unchecked)
+        self.lines.item(5, GROUP).setText("pair")
+        self.lines.item(6, GROUP).setText("pair")
+        check(len(frame().legend) == rows - 2, "a line out of the legend, and two in one row")
+        self.lines.item(4, IN_LEGEND).setCheckState(Qt.CheckState.Checked)
+        self.lines.item(5, GROUP).setText("")
+        self.lines.item(6, GROUP).setText("")
+        self.legend_rows.setValue(0)
+        self.legend_height.setValue(0.1)
+        check(len(frame().legend) < rows, "a legend cut to a tenth of the pane")
+        self.legend_width.setValue(0.75)
+        self.legend_reach.setChecked(True)
+        self.legend_units.setChecked(True)
+        check(len(frame().legend) > 0, "...wider, reaching, and keeping its units")
+        self.legend_rows.setValue(12)
+        self.legend_height.setValue(0.0)
+        self.legend_width.setValue(0.5)
+        self.legend_reach.setChecked(False)
+        self.legend_units.setChecked(False)
 
         # A colour nobody chose is the ground's and follows it; one chosen
         # stays where it was put until the ground is given it back.
@@ -1045,6 +1354,30 @@ class DemoWindow(QMainWindow):
         mouse(QMouseEvent.Type.MouseButtonRelease, end, Qt.MouseButton.RightButton, shift)
         check(len(self.figure.selection(0)) > 1000 and frame().view == points.view,
               "Shift and a right drag select what the band holds, and zoom nothing")
+        check(press("Count the points in view")
+              and int(self.in_view.text().split()[0]) > 1000, "the points a box holds, counted")
+        self.figure.clear_selection()
+        self.band_button.setCurrentText("left")
+        mouse(QMouseEvent.Type.MouseButtonPress, start, Qt.MouseButton.LeftButton, shift)
+        mouse(QMouseEvent.Type.MouseMove, end, Qt.MouseButton.LeftButton, shift)
+        mouse(QMouseEvent.Type.MouseButtonRelease, end, Qt.MouseButton.LeftButton, shift)
+        check(len(self.figure.selection(0)) > 1000, "Shift and a left drag select, when asked")
+        self.band_button.setCurrentText("right")
+        self.figure.clear_selection()
+        self.point_clicks.setChecked(False)
+        mouse(QMouseEvent.Type.MouseButtonPress, start, Qt.MouseButton.LeftButton)
+        mouse(QMouseEvent.Type.MouseButtonRelease, start, Qt.MouseButton.LeftButton)
+        check(len(self.figure.selection(0)) == 0, "a click left to the host selects nothing")
+        self.point_clicks.setChecked(True)
+        self.double_click.setCurrentText("empty")
+        wheel(start, 240)
+        closer = frame()
+        cloud = closer.lines[0]
+        on_point = QPointF(*cloud.markers[0]) if len(cloud.markers) else start
+        mouse(QMouseEvent.Type.MouseButtonDblClick, on_point, Qt.MouseButton.LeftButton)
+        check(zoomed_in(), "a double click on a point is the host's")
+        self.double_click.setCurrentText("fit")
+        self.figure.reset_view()
         self.flipped.setChecked(True)
         check(len(frame().lines) == 2, "scatters flipped")
         self.flipped.setChecked(False)

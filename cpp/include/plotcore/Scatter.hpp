@@ -331,6 +331,13 @@ struct PointPick
 long long pointsInside(const PointTree& tree, double xLow, double xHigh, double yLow, double yHigh,
                        std::vector<std::uint64_t>& out);
 
+/// The least and the greatest y position of the points whose x position lies
+/// between `xLow` and `xHigh`, into `yLow` and `yHigh`; false when no point
+/// does. What fitting y to a window of x asks of a scatter (Figure::setXView):
+/// a node inside the window answers with its box, so the walk is about the
+/// window's edges and not the points between them.
+bool yRangeWithin(const PointTree& tree, double xLow, double xHigh, double& yLow, double& yHigh);
+
 /// Discs `radius` device pixels across the middle, at `centres` in device
 /// pixels from the image's top left, each in its colour -- `colours` holds one
 /// a disc, or one for them all -- composited in the order given into an image

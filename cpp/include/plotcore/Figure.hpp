@@ -135,6 +135,11 @@ struct FigureStyle
     /// (Theme.plotLineWidth, plotMarkerSize).
     double lineWidth = 1.0;
     double markerSize = 4.0;
+    /// A dashed line's dash and the gap after it, and a dotted line's gap,
+    /// in pane pixels along the line.
+    double dashLength = 6.0;
+    double dashGap = 4.0;
+    double dotGap = 3.0;
     /// Theme.radiusS: the corners of a veil.
     double radius = 2.0;
     /// How much of the pane a pointer covers, down and to the right of its
@@ -156,7 +161,22 @@ struct FigureStyle
     /// picture replaced by a list of what is in it. Twelve is about a third of
     /// a pane at the viewer's row height, which is as much of the drawing as
     /// a caption may take.
+    ///
+    /// Nought is as many as fit: in legendHeight, or in the pane.
     int legendRows = 12;
+    /// How much of the pane's width the legend may take across, and with
+    /// legendReach, of the figure's instead, up to the pane's right edge --
+    /// reaching left over the gutter of the axes of lines of their own when
+    /// the pane is narrow, as a host with names like `run_0001 [m]` wants.
+    double legendWidth = 0.5;
+    bool legendReach = false;
+    /// How much of the pane's height it may take down, its rows cut to what
+    /// fits and the rest counted; nought is as tall as its rows.
+    double legendHeight = 0.0;
+    /// Whether a name cut to fit keeps a trailing ` [units]` whole, cutting
+    /// the rest of it in the middle -- unless the units alone would take half
+    /// the room.
+    bool legendUnits = false;
     /// How far the pointer travels, across or down, before a press becomes a
     /// drag: QStyleHints::startDragDistance, which a host sets from its
     /// platform. A band is drawn, and the crosshair put away for it, only
@@ -221,6 +241,78 @@ enum class PointDrawing
 [[nodiscard]] const char* pointDrawingName(PointDrawing drawing);
 [[nodiscard]] bool pointDrawingOf(const std::string& name, PointDrawing& out);
 
+/// What the wheel does over the pane.
+enum class WheelZoom
+{
+    /// Zooms, every turn of it: Shift is x, Control is y, Alt and Control
+    /// scale the line under the pointer.
+    Always,
+    /// Zooms only with Control held -- Control is both axes, Control and Shift
+    /// is x, Control and Alt the line under the pointer -- and is the page's
+    /// otherwise: a figure in a page that scrolls.
+    Control,
+    /// Is the page's.
+    Never,
+};
+
+[[nodiscard]] const char* wheelZoomName(WheelZoom zoom);
+[[nodiscard]] bool wheelZoomOf(const std::string& name, WheelZoom& out);
+
+/// How a line is stroked along its length.
+enum class Dash
+{
+    Solid,
+    /// FigureStyle::dashLength drawn, dashGap left.
+    Dashed,
+    /// Dots as long as the line is wide, dotGap apart.
+    Dotted,
+};
+
+[[nodiscard]] const char* dashName(Dash dash);
+[[nodiscard]] bool dashOf(const std::string& name, Dash& out);
+
+/// What a double click does.
+enum class DoubleClick
+{
+    /// Fits the view, wherever it falls.
+    Fit,
+    /// Fits the view where it falls on no point of a scatter; on one it is the
+    /// host's -- "open this" -- and leaves the view and what its first click
+    /// selected as they are.
+    Empty,
+};
+
+[[nodiscard]] const char* doubleClickName(DoubleClick click);
+[[nodiscard]] bool doubleClickOf(const std::string& name, DoubleClick& out);
+
+/// Which button draws the band that selects points, with Shift.
+enum class BandButton
+{
+    /// Shift and a right drag, the left being the pan's.
+    Right,
+    /// Shift and a left drag, as egui_plot and most applications have it; the
+    /// right button's band zooms, with Shift or without.
+    Left,
+};
+
+[[nodiscard]] const char* bandButtonName(BandButton button);
+[[nodiscard]] bool bandButtonOf(const std::string& name, BandButton& out);
+
+/// What is drawn around the pane.
+enum class FrameKind
+{
+    /// The numbers, the names, the title, the axes of lines of their own and
+    /// the colour bar, each where it has room.
+    Full,
+    /// The pane, its ground and its border, as large as the figure, and
+    /// nothing outside it: a cell of a grid of figures, whose axes are the
+    /// grid's.
+    Bare,
+};
+
+[[nodiscard]] const char* frameName(FrameKind frame);
+[[nodiscard]] bool frameOf(const std::string& name, FrameKind& out);
+
 /// Everything a reader chooses about the plot as a whole -- PlotSurface's
 /// drawing settings.
 struct FigureSettings
@@ -240,6 +332,15 @@ struct FigureSettings
     std::string title;
     std::string xLabel;
     std::string yLabel;
+    /// What is drawn around the pane. The legend, the grid and the reading
+    /// are in it, and keep their own settings.
+    FrameKind frame = FrameKind::Full;
+    /// Whether x's numbers and name are drawn beside the pane; without them
+    /// the gutter they would take is not taken. The grid keeps its setting.
+    bool xAxis = true;
+    /// The same for the common y axis. A line on an axis of its own keeps
+    /// that axis.
+    bool yAxis = true;
     bool legend = true;
     Corner legendCorner = Corner::TopRight;
     LineColours colours = LineColours::defaults(true);
@@ -262,12 +363,30 @@ struct FigureSettings
     /// or Alt and a drag, Alt and Control and the wheel, and Control and a
     /// click to put it back (#30).
     bool lineGestures = true;
+    /// Whether the view can be moved: a drag pans, the wheel zooms, a right
+    /// drag zooms to its band, a double click fits. Off, the view is the
+    /// host's, and the pointer still reads, selects and moves lines as the
+    /// other gestures say.
+    bool viewGestures = true;
+    /// What the wheel does: a host whose figures sit in a page that scrolls
+    /// leaves the plain wheel to the page, and asks takesWheel() which turns
+    /// to hand over.
+    WheelZoom wheelZoom = WheelZoom::Always;
     /// The ground the picture is for.
     bool dark = true;
     /// The picture a page would draw: the light scope, whatever is on screen.
     bool paper = false;
     /// Every drawn line in an equal band of the pane.
     bool stacked = false;
+    /// Values a fit takes in beside what the lines hold -- the first view, a
+    /// double click and resetView alike: a parameter's bounds, which the axes
+    /// span whatever its values do, as egui_plot's include_x and include_y.
+    /// NaN for none, as each is until set; a value a logarithmic axis has no
+    /// place for is none on it.
+    double fitXLow = std::numeric_limits<double>::quiet_NaN();
+    double fitXHigh = std::numeric_limits<double>::quiet_NaN();
+    double fitYLow = std::numeric_limits<double>::quiet_NaN();
+    double fitYHigh = std::numeric_limits<double>::quiet_NaN();
     /// How a line is drawn.
     LineDrawing drawing = LineDrawing::Stroke;
 
@@ -278,6 +397,13 @@ struct FigureSettings
     /// selects what it holds. A host that selects in a way of its own turns it
     /// off and calls setSelection.
     bool pointGestures = true;
+    /// Whether a click selects, of the point gestures: off, a click is the
+    /// host's -- which asks pointAt -- and the band still selects.
+    bool pointClicks = true;
+    /// Which button's band selects.
+    BandButton bandButton = BandButton::Right;
+    /// What a double click does.
+    DoubleClick doubleClick = DoubleClick::Fit;
     /// The colour axis: what a scatter's values are coloured through. A ramp,
     /// the whole of it, low values at its start unless reversed.
     std::string colourMap = "viridis";
@@ -312,6 +438,28 @@ struct LineSettings
     /// axis's positions, decades on a logarithmic one.
     double scale = 1.0;
     double shift = 0.0;
+    /// How wide it is drawn, in pane pixels: the style's lineWidth when
+    /// nought. Doubled while it is highlighted, as the style's is.
+    double width = 0.0;
+    /// How it is stroked: solid, or dashed or dotted all along -- or, where
+    /// its source dashes stretches of it (LineSource::dashedStretches), the
+    /// pattern of those, dashed unless this says dotted.
+    Dash dash = Dash::Solid;
+    /// Whether its samples are marked: the figure's `markers` when unset. A
+    /// line of two samples drawn as a bound has no samples worth a marker on a
+    /// plot whose values have.
+    std::optional<bool> markers;
+    /// Whether it has a row in the legend: off for a line that is a part of
+    /// something rather than a thing -- a contour, a piece of a model.
+    bool legend = true;
+    /// Lines of one group share a row, named for the group, its swatch the
+    /// first's: a model drawn in pieces, five runs of fading colour. None
+    /// when empty.
+    std::string legendGroup;
+    /// Whether the pointer finds it: off, it is drawn and nothing else -- not
+    /// read, picked, selected or moved -- and drawn over the lines that are,
+    /// as a preview over what it previews.
+    bool pickable = true;
 };
 
 /// Which button a press came from.
@@ -579,7 +727,9 @@ struct Scene
     /// What is painted over them, in order: everything else.
     std::vector<Mark> over;
     /// The legend's rows and where they were laid out, for a host or a test
-    /// that asks which line is which; `over` paints them.
+    /// that asks which line is which; `over` paints them. Only the rows it
+    /// had room for (FigureStyle::legendRows, legendHeight) are here; the
+    /// legend's last row counts the rest.
     std::vector<LegendEntry> legend;
     PaneRect legendRect;
     Reading reading;
@@ -668,7 +818,24 @@ struct SceneRequest
     std::optional<PinnedSample> reading;
 };
 
+/// How far each axis is zoomed in from the whole of what it spans: 1 is not at
+/// all.
+struct ViewZoom
+{
+    double x = 1.0;
+    double y = 1.0;
+};
+
 /// A point or a sample under the pointer, named.
+/// A point of a scatter: its line, and its element.
+struct PointRef
+{
+    int line = -1;
+    long long element = -1;
+
+    friend bool operator==(const PointRef&, const PointRef&) = default;
+};
+
 struct Picked
 {
     int line = -1;
@@ -734,8 +901,11 @@ public:
     // --- gestures, in pane pixels with y down -----------------------------
     /// A wheel turned by `angleDelta` eighths of a degree, as Qt counts them:
     /// 120 is one notch. Shift is x, Control is y; Alt and Control together
-    /// scale the line under the pointer and nothing else.
+    /// scale the line under the pointer and nothing else. See WheelZoom.
     void wheel(double px, double py, double angleDelta, Modifiers modifiers);
+    /// Whether a wheel turned with these keys held is the figure's -- or the
+    /// page's around it, which a host then leaves it to (WheelZoom).
+    [[nodiscard]] bool takesWheel(Modifiers modifiers) const;
     /// Left drags the view; right draws a band to zoom to; middle, or left
     /// with Alt, moves the line under the pointer up and down its axis.
     /// Control and a left click puts that line back.
@@ -750,6 +920,13 @@ public:
     /// The window named in values -- the viewer's four boxes -- clipped to
     /// what the axes can draw.
     void setViewRange(double x0, double x1, double y0, double y1);
+    /// A window of x, with y fitted to what the lines on the common axis hold
+    /// inside it, as a fit fits y to the whole of them: the view a host keeps
+    /// when the data under a zoomed x changes, without drawing a scene to learn
+    /// the new y first. y is left as it was when nothing lies in the window.
+    void setXView(double x0, double x1);
+    /// How far the view is zoomed in on each axis.
+    [[nodiscard]] ViewZoom zoom() const { return {camera_.x.view.zoom, camera_.y.view.zoom}; }
 
     // --- the picture -------------------------------------------------------
     [[nodiscard]] Scene scene() { return scene(SceneRequest{}); }
@@ -762,6 +939,15 @@ public:
     /// its own asks.
     [[nodiscard]] std::string xNumber(double value);
     [[nodiscard]] std::string yNumber(double value);
+
+    /// The value under a pane pixel, x and y, through the axes as they are
+    /// drawn -- or through the window of `line` where it has one of its own,
+    /// for a host that places something by a line's y. Not clamped to the
+    /// pane; nothing for a line that is not drawn.
+    [[nodiscard]] std::optional<Point> dataAt(double px, double py, int line = -1);
+    /// Where the value (`x`, `y`) is drawn, in pane pixels: the inverse of
+    /// dataAt. Nothing for a value a logarithmic axis has no place for.
+    [[nodiscard]] std::optional<Point> pixelAt(double x, double y, int line = -1);
 
     /// The line drawn nearest (`px`, `py`), within `reach` pixels, or -1.
     [[nodiscard]] int lineAt(double px, double py, double reach = 12.0);
@@ -779,6 +965,10 @@ public:
     void setSelection(int line, std::span<const long long> elements);
     /// Nothing selected anywhere.
     void clearSelection();
+    /// The points the box between two pane points holds, drawn as the pane
+    /// draws them now: by line in the order drawn, each line's ascending. What
+    /// a band with Shift would select, for a host whose band is its own.
+    [[nodiscard]] std::vector<PointRef> pointsIn(double px0, double py0, double px1, double py1);
     /// Counts every change of any selection, by a gesture or by a call: what a
     /// host compares to know whether to ask again.
     [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }
@@ -787,8 +977,11 @@ public:
     [[nodiscard]] const PointWalk& pointsWalked() const { return pointsWalked_; }
 
     // --- a view, written down ------------------------------------------------
-    /// The settings, every line's settings and the window, as JSON.
-    [[nodiscard]] std::string state() const;
+    /// The settings, every line's settings and the window, as JSON -- or,
+    /// without `lines`, the settings and the window alone: the view of a
+    /// quantity a host remembers apart from the lines it will make again,
+    /// which restore() then leaves as they are.
+    [[nodiscard]] std::string state(bool lines = true) const;
     /// Put back what state() wrote. A setting this build does not know is
     /// passed over and costs that setting, not the view. False when `json` is
     /// not a view at all.
@@ -855,6 +1048,10 @@ private:
     void bandReadout(Scene& scene, const Layout& layout) const;
     /// `text` cut to `width` in `role`'s face, with an ellipsis at its end
     /// or, `middle`, in its middle -- as Qt elides a Text.
+    /// `elided`, cut in the middle, keeping a trailing ` [units]` whole while
+    /// they take no more than half of `width`.
+    [[nodiscard]] std::string elidedKeepingUnits(const std::string& text, double width,
+                                                 TextRole role) const;
     [[nodiscard]] std::string elided(const std::string& text, double width, TextRole role,
                                      bool middle = false) const;
     /// `text` broken into lines no wider than `width` in `role`'s face.
@@ -882,10 +1079,19 @@ private:
     /// What the colour axis runs between, on which scale, and whether any drawn
     /// scatter is coloured through it.
     [[nodiscard]] bool colourWindow(double& low, double& high) const;
+    /// What the band between two pane points holds, by scatter: each a set
+    /// of its elements as bits.
+    [[nodiscard]] std::vector<std::pair<int, std::vector<std::uint64_t>>> bandPoints(Point from,
+                                                                                     Point to);
     /// Select what the band between two pane points holds.
     void selectBand(Point from, Point to, bool adding);
     /// Select the point under a click, or toggle it; or clear, on nothing.
     void selectClick(double px, double py, bool toggle);
+    /// Whether the line drawn at `position` is a scatter the pointer selects
+    /// from.
+    [[nodiscard]] bool selectable(std::size_t position) const;
+    /// ...and whether any drawn line is.
+    [[nodiscard]] bool anySelectable() const;
     [[nodiscard]] double dotRadius(int series) const;
     void scaleLine(int line, double py, double factor);
     void shiftLine(int line, double dy);
@@ -949,6 +1155,8 @@ private:
     /// selected rather than replacing it.
     bool selecting_ = false;
     bool adding_ = false;
+    /// The button the band was drawn with.
+    Button bandWith_ = Button::Right;
     bool controlClick_ = false;
     std::optional<Point> pointer_;
 };

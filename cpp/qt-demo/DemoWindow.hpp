@@ -50,6 +50,9 @@ private:
     QWidget* linesPanel();
     QWidget* viewPanel();
     QWidget* pointsPanel();
+    QWidget* gesturesPanel();
+    /// How many points the pane holds, as a host asks for a band of its own.
+    void countPointsInView();
 
     void addSignal(int which);
     void addPoints(int which);
@@ -108,6 +111,9 @@ private:
     QLineEdit* title_ = nullptr;
     QLineEdit* xLabel_ = nullptr;
     QLineEdit* yLabel_ = nullptr;
+    QComboBox* frame_ = nullptr;
+    QCheckBox* xNumbered_ = nullptr;
+    QCheckBox* yNumbered_ = nullptr;
 
     // Lines.
     QCheckBox* markers_ = nullptr;
@@ -123,6 +129,11 @@ private:
     QSlider* bandTo_ = nullptr;
     QCheckBox* legend_ = nullptr;
     QComboBox* legendCorner_ = nullptr;
+    QDoubleSpinBox* legendRows_ = nullptr;
+    QDoubleSpinBox* legendWidth_ = nullptr;
+    QDoubleSpinBox* legendHeight_ = nullptr;
+    QCheckBox* legendReach_ = nullptr;
+    QCheckBox* legendUnits_ = nullptr;
     QComboBox* highlighted_ = nullptr;
     QCheckBox* bundle_ = nullptr;
     QCheckBox* stacked_ = nullptr;
@@ -140,8 +151,20 @@ private:
     QCheckBox* pointGestures_ = nullptr;
     QLabel* selected_ = nullptr;
 
+    // Gestures.
+    QCheckBox* viewGestures_ = nullptr;
+    QComboBox* wheelZoom_ = nullptr;
+    QCheckBox* pointClicks_ = nullptr;
+    QComboBox* bandButton_ = nullptr;
+    QComboBox* doubleClick_ = nullptr;
+    QLabel* inView_ = nullptr;
+
     // View.
     QDoubleSpinBox* viewBox_[4] = {};
+    /// What a fit takes in beside the lines: x from, x to, y from, y to,
+    /// each empty for none.
+    QLineEdit* fit_[4] = {};
+    QCheckBox* saveLines_ = nullptr;
     QDoubleSpinBox* exportWidth_ = nullptr;
     QDoubleSpinBox* exportHeight_ = nullptr;
     QDoubleSpinBox* exportScale_ = nullptr;

@@ -72,6 +72,57 @@ def test_matplotlib_takes_the_scales_the_figure_has():
     assert ax.get_title() == "both logarithmic"
 
 
+def test_an_axis_left_out_and_a_bare_frame_keep_the_grid_and_number_nothing():
+    figure = plotcore.Figure()
+    figure.add_line(np.arange(1000.0), "ramp")
+    figure.settings["title"] = "a cell"
+    figure.settings["xLabel"] = "the x"
+    figure.settings["yLabel"] = "the y"
+    figure.settings["xAxis"] = False
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    ax.figure.canvas.draw()
+    assert ax.get_xlabel() == "" and ax.get_ylabel() == "the y"
+    assert not any(label.get_visible() for label in ax.xaxis.get_ticklabels())
+    assert any(label.get_visible() and label.get_text() for label in ax.yaxis.get_ticklabels())
+    assert any(line.get_visible() for line in ax.xaxis.get_gridlines())
+
+    figure.settings["xAxis"] = True
+    figure.settings["frame"] = "bare"
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    ax.figure.canvas.draw()
+    assert ax.get_title() == "" and ax.get_xlabel() == "" and ax.get_ylabel() == ""
+    for axis in (ax.xaxis, ax.yaxis):
+        assert not any(label.get_visible() for label in axis.get_ticklabels())
+        assert any(line.get_visible() for line in axis.get_gridlines())
+
+
+def test_the_legend_names_the_rows_plotcore_had_room_for():
+    figure = plotcore.Figure()
+    for i in range(30):
+        figure.add_line(np.arange(20.0) + i, f"run_{i:04d}")
+    figure.settings["legend"] = True
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    labels = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert labels == [f"run_{i:04d}" for i in range(12)]
+    figure.style["legendHeight"] = 0.25
+    figure.style["legendRows"] = 0
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    assert 1 < len(ax.get_legend().get_texts()) < 12
+
+
+def test_a_dashed_line_is_its_dashes_and_its_swatch_says_so():
+    figure = plotcore.Figure()
+    figure.add_line(np.arange(200.0), "model")
+    flags = np.zeros(200, dtype=bool)
+    flags[120:] = True
+    figure.set_line_dashed(0, flags)
+    ax = mpl.draw(figure, MplFigure().add_subplot(111), size=(640, 400))
+    drawn = ax.get_lines()[0]
+    assert np.isnan(drawn.get_xdata()).sum() > 5, "the dashes are breaks in the data"
+    swatch = ax.get_legend().legend_handles[0]
+    assert swatch.get_linestyle() == "--"
+
+
 def test_an_axis_of_its_own_is_a_twin_with_that_window():
     figure = plotcore.Figure()
     figure.add_line(np.arange(1000.0), "common")
@@ -111,6 +162,10 @@ def test_the_live_view_is_moved_by_the_figure_s_gestures():
         fig.canvas.callbacks.process(name, MouseEvent(name, fig.canvas, x, middle[1],
                                                       button=button))
     assert figure.view[0] < zoomed[0], "a drag to the right shows what is to the left"
+    figure.settings["wheelZoom"] = "never"
+    moved = figure.view
+    fig.canvas.callbacks.process("scroll_event", scroll)
+    assert figure.view == moved, "a wheel left to the page zooms nothing"
 
 
 def test_a_scatter_is_dots_at_its_values_or_its_image_and_a_bar_beside():

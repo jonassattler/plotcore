@@ -145,6 +145,18 @@ public:
         return {};
     }
 
+    /// The stretches of a line drawn dashed, each from the x of its first
+    /// element to the x of its last -- widened by a quarter of the way to the
+    /// element beside it on either side, so that a point drawn at an element's
+    /// x is inside however that x came back from the pane -- in no order. A
+    /// segment of its stroke is dashed when both its ends are in one. None,
+    /// for a source that dashes nothing.
+    [[nodiscard]] virtual std::vector<Span> dashedStretches(int line) const
+    {
+        (void)line;
+        return {};
+    }
+
     // --- points ------------------------------------------------------------------
     /// Which kind of line this is. Every line of a source that has no scatters
     /// is a line.

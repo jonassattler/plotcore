@@ -6,12 +6,13 @@
 named is set, what fails says so, and what is lent comes back."""
 
 import gc
+import math
 
 import numpy as np
 import pytest
 
 import plotcore
-from plotcore import Figure
+from plotcore import Figure, Modifiers
 from plotcore.figure import _readers
 
 
@@ -186,6 +187,80 @@ def test_a_view_written_down_reads_back():
         figure.restore("not a view")
 
 
+def test_a_view_without_its_lines_a_zoom_and_a_window_of_x_with_y_fitted():
+    figure = figure_of(np.arange(1000.0), np.arange(1000.0) + 1e6)
+    figure.line(1).settings["ownAxis"] = True
+    assert figure.zoom == (1.0, 1.0)
+    figure.set_x_view(100, 200)
+    x0, x1, y0, y1 = figure.view
+    assert (x0, x1) == pytest.approx((100, 200))
+    assert 90 < y0 < 100 and 200 < y1 < 210
+    assert figure.zoom[0] > 1 and figure.zoom[1] > 1
+    view = figure.state(lines=False)
+    assert '"lines"' not in view and '"lines"' in figure.state()
+    figure.reset_view()
+    figure.line(1).settings["ownAxis"] = False
+    figure.restore(view)
+    assert figure.view[0] == pytest.approx(100)
+    assert figure.line(1).settings["ownAxis"] is False
+
+
+def test_a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page():
+    figure = figure_of(np.arange(1000.0), np.arange(1000.0) + 1e6)
+    figure.line(1).settings["ownAxis"] = True
+    area = figure.scene().area
+    x, y = figure.data_at(area.x, area.y + area.height)
+    assert x == pytest.approx(figure.view[0]) and y == pytest.approx(figure.view[2])
+    assert figure.pixel_at(x, y) == pytest.approx((area.x, area.y + area.height))
+    assert figure.data_at(area.x, area.y + area.height, line=1)[1] > 1e6 - 100
+    assert figure.data_at(0, 0, line=5) is None
+    assert figure.takes_wheel()
+    figure.settings["wheelZoom"] = "control"
+    assert not figure.takes_wheel() and figure.takes_wheel(Modifiers.CONTROL)
+    with pytest.raises(plotcore.Error):
+        figure.settings["wheelZoom"] = "sometimes"
+
+
+def test_a_line_on_an_index_axis_of_its_own():
+    figure = figure_of(np.arange(100.0))
+    figure.add_line(np.arange(50.0), "b")
+    figure.set_line_index_axis(1, 10.0, 2.0)
+    figure.scene()
+    assert figure.view[1] == pytest.approx(108.0)
+    with pytest.raises(plotcore.Error):
+        figure.set_line_index_axis(1, 0.0, 0.0)
+
+
+def test_a_fit_takes_in_what_it_is_asked_and_nan_is_nothing():
+    figure = figure_of(np.linspace(0.0, 1.0, 101))
+    assert math.isnan(figure.settings["fitYHigh"])
+    figure.settings["fitYHigh"] = 5.0
+    figure.scene()
+    assert figure.view[3] >= 5.0
+    figure.settings["fitYHigh"] = float("nan")
+    figure.scene()
+    assert figure.view[3] < 1.2
+
+
+def test_a_line_s_width_and_dash_and_stretches_of_it_dashed():
+    figure = figure_of(np.arange(100.0))
+    line = figure.line(0)
+    line.settings["width"] = 2.5
+    line.settings["dash"] = "dashed"
+    drawn = figure.scene().lines[0]
+    assert drawn.width == 2.5 and len(drawn.runs) > 10
+    line.settings["dash"] = "solid"
+    assert len(figure.scene().lines[0].runs) == 1
+    flags = np.zeros(100, dtype=bool)
+    flags[60:] = True
+    figure.set_line_dashed(0, flags)
+    assert line.has_dashes and len(figure.scene().lines[0].runs) > 3
+    figure.set_line_dashed(0, None)
+    assert not line.has_dashes
+    with pytest.raises(plotcore.Error):
+        figure.set_line_dashed(0, flags[:50])
+
+
 def test_a_dense_line_can_be_drawn_as_a_bar_a_column():
     with plotcore.Figure() as figure:
         figure.add_line(np.arange(200_000) % 977, "dense")
@@ -326,6 +401,15 @@ def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     assert list(figure.line(0).selection) == [1, 2, 3]
     figure.clear_selection()
     assert len(figure.selection(0)) == 0
+    # The points a box holds, which selects nothing; and a click left to the host.
+    held = figure.points_in(px - 40, py - 40, px + 40, py + 40)
+    assert held.shape[1] == 2 and len(held) > 0 and set(held[:, 0]) == {0}
+    assert list(held[:, 1]) == sorted(held[:, 1]) and len(figure.selection(0)) == 0
+    figure.settings["pointClicks"] = False
+    figure.press(px, py)
+    figure.release(px, py)
+    assert len(figure.selection(0)) == 0
+    figure.settings["pointClicks"] = True
     # The crosshair reads the point and says which it is.
     figure.hover(px, py)
     reading = figure.scene().reading

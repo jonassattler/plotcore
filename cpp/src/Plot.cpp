@@ -93,8 +93,12 @@ struct Plot::Line
     LinePyramid pyramid;
     LineReader reader;
     std::vector<double> time;
+    /// Its own index axis, a start and a step, which beats a shared time.
+    std::optional<std::pair<double, double>> index;
     bool timeSorted = false;
     bool timeAscending = true;
+    /// The elements drawn dashed, each a first and a last.
+    std::vector<std::pair<long long, long long>> dashed;
 
     // The folds, kept until what they were folded for changes. Mutable,
     // because drawing is const and folding is how it is answered.
@@ -502,7 +506,92 @@ void Plot::setLineTime(int line, const double* values, long long count)
     }
     held.time.assign(values, values + std::max<long long>(values == nullptr ? 0 : count, 0));
     orderOf(held.time, held.timeSorted, held.timeAscending);
+    held.index.reset();
     held.forget();
+}
+
+void Plot::setLineIndexAxis(int line, double start, double step)
+{
+    Line& held = at(line);
+    if (held.kind == LineKind::Points) {
+        throw std::logic_error("plotcore::Plot: a scatter's x is its own");
+    }
+    if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
+        throw std::invalid_argument("plotcore::Plot: an index axis is a finite start and step");
+    }
+    held.time = {};
+    held.index = std::pair{start, step};
+    held.forget();
+}
+
+double Plot::startOf(const Line& line) const
+{
+    return line.index.has_value() ? line.index->first : indexStart_;
+}
+
+double Plot::stepOf(const Line& line) const
+{
+    return line.index.has_value() ? line.index->second : indexStep_;
+}
+
+void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
+{
+    Line& held = at(line);
+    if (held.kind == LineKind::Points) {
+        throw std::logic_error("plotcore::Plot: a scatter's points join nothing to dash");
+    }
+    if (count != 0 && (flags == nullptr || count != held.length)) {
+        throw std::invalid_argument("plotcore::Plot: a flag an element, as many as the line has");
+    }
+    held.dashed.clear();
+    for (long long i = 0; i < count; ++i) {
+        if (flags[i] == 0) {
+            continue;
+        }
+        if (!held.dashed.empty() && held.dashed.back().second == i - 1) {
+            held.dashed.back().second = i;
+        }
+        else {
+            held.dashed.emplace_back(i, i);
+        }
+    }
+}
+
+double Plot::xOfElement(const Line& line, long long i) const
+{
+    if (const std::vector<double>* time = timeOf(line)) {
+        return i >= 0 && i < static_cast<long long>(time->size())
+                   ? (*time)[static_cast<std::size_t>(i)]
+                   : std::numeric_limits<double>::quiet_NaN();
+    }
+    return startOf(line) + static_cast<double>(i) * stepOf(line);
+}
+
+std::vector<Span> Plot::dashedStretches(int line) const
+{
+    const Line& held = at(line);
+    std::vector<Span> out;
+    out.reserve(held.dashed.size());
+    for (const auto& [first, last] : held.dashed) {
+        const double low = xOfElement(held, first);
+        const double high = xOfElement(held, last);
+        if (!std::isfinite(low) || !std::isfinite(high)) {
+            continue;
+        }
+        // A quarter of the way to the element beside each end, or of the way
+        // to the one inside it where the line ends there.
+        const auto reach = [&](long long at, long long beside, long long inside) {
+            const double next =
+                xOfElement(held, beside >= 0 && beside < held.length ? beside : inside);
+            const double here = xOfElement(held, at);
+            return std::isfinite(next) ? std::abs(next - here) / 4.0 : 0.0;
+        };
+        const double lowReach = reach(first, first - 1, first + 1);
+        const double highReach = reach(last, last + 1, last - 1);
+        out.push_back(Span{std::min(low, high) - (low <= high ? lowReach : highReach),
+                           std::max(low, high) + (low <= high ? highReach : lowReach)});
+    }
+    return out;
 }
 
 bool Plot::hasTime(int line) const
@@ -514,6 +603,9 @@ const std::vector<double>* Plot::timeOf(const Line& line) const
 {
     if (!line.time.empty()) {
         return &line.time;
+    }
+    if (line.index.has_value()) {
+        return nullptr; // its own index axis beats a shared time
     }
     if (!time_.empty()) {
         return &time_;
@@ -603,9 +695,9 @@ Span Plot::xExtent(int line) const
         held.timeSpan = low <= high ? Span{low, high} : Span{0.0, 0.0};
         return *held.timeSpan;
     }
-    const double first = indexStart_;
+    const double first = startOf(held);
     const double last =
-        indexStart_ + static_cast<double>(std::max<long long>(count - 1, 0)) * indexStep_;
+        first + static_cast<double>(std::max<long long>(count - 1, 0)) * stepOf(held);
     return {std::min(first, last), std::max(first, last)};
 }
 
@@ -632,7 +724,7 @@ double Plot::xPositiveMinimum(int line) const
         return best;
     }
     const Span span = xExtent(line);
-    return gridPositiveMin(span.low, span.high, indexStep_);
+    return gridPositiveMin(span.low, span.high, stepOf(held));
 }
 
 bool Plot::positionsOf(const Line& line, double xLow, double xHigh, double& low, double& high) const
@@ -653,8 +745,8 @@ bool Plot::positionsOf(const Line& line, double xLow, double xHigh, double& low,
         high = static_cast<double>(std::min<long long>(b + 1, count));
         return true;
     }
-    low = (xLow - indexStart_) / indexStep_;
-    high = (xHigh - indexStart_) / indexStep_;
+    low = (xLow - startOf(line)) / stepOf(line);
+    high = (xHigh - startOf(line)) / stepOf(line);
     if (low > high) {
         std::swap(low, high);
     }
@@ -756,17 +848,17 @@ bool Plot::foldLog(Line& line) const
     const std::vector<double>* time = timeOf(line);
     const int mode = time != nullptr ? 1 : 0;
     if (line.foldArmed && line.foldTime == time &&
-        line.grid.serves(indexStart_, indexStep_, mode, columns_, viewLow_, viewHigh_)) {
+        line.grid.serves(startOf(line), stepOf(line), mode, columns_, viewLow_, viewHigh_)) {
         return true;
     }
     line.foldArmed = false;
-    line.grid.remake(indexStart_, indexStep_, mode, columns_, viewLow_, viewHigh_);
+    line.grid.remake(startOf(line), stepOf(line), mode, columns_, viewLow_, viewHigh_);
     if (!line.grid.columns.has_value()) {
         return false;
     }
     std::vector<double> edges;
     if (time == nullptr) {
-        edgesAlong(*line.grid.columns, indexStart_, indexStep_, edges);
+        edgesAlong(*line.grid.columns, startOf(line), stepOf(line), edges);
     }
     else {
         const bool sorted = time == &line.time ? line.timeSorted : timeSorted_;
@@ -791,7 +883,7 @@ bool Plot::foldLog(Line& line) const
     for (std::size_t i = 0; i < fold.positions.size(); ++i) {
         const double p = fold.positions[i];
         if (time == nullptr) {
-            line.foldXs[i] = indexStart_ + p * indexStep_;
+            line.foldXs[i] = startOf(line) + p * stepOf(line);
         }
         else {
             const auto index = static_cast<std::size_t>(std::max(p, 0.0));
@@ -877,7 +969,7 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
         if (time != nullptr) {
             return before(*time, count, ascending, x);
         }
-        const double position = std::ceil((x - indexStart_) / indexStep_);
+        const double position = std::ceil((x - startOf(held)) / stepOf(held));
         return static_cast<long long>(std::clamp(position, 0.0, static_cast<double>(count)));
     };
 
@@ -985,8 +1077,8 @@ PlotAxis Plot::drawAxis(int line) const
 {
     const Line& held = at(line);
     PlotAxis axis;
-    axis.start = indexStart_;
-    axis.step = indexStep_;
+    axis.start = startOf(held);
+    axis.step = stepOf(held);
     if (const std::vector<double>* time = timeOf(held)) {
         // Held whole, so a position is an element and its x is that element's
         // time, exactly.
