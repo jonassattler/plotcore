@@ -3056,6 +3056,69 @@ TEST_CASE("going back and forth over a threshold settles rather than flickering"
     }
 }
 
+TEST_CASE("what a line's columns last answered goes with the line, not with its number",
+          "[adaptive]")
+{
+    // Between the bar to enter bars by and the bar to leave them by, a column
+    // stays what it last was: the noise below is bars there if it came from
+    // bars and a stroke if it came from a stroke, as the smooth line before it
+    // is. Taking the smooth line away makes the noise line 0, and it is to
+    // keep its own answers rather than inherit the stroke's.
+    const std::vector<double> values = noisy(400000, 2.0);
+    std::vector<double> smooth(values.size());
+    for (std::size_t i = 0; i < smooth.size(); ++i) {
+        smooth[i] = std::sin(static_cast<double>(i) * 2e-5);
+    }
+    Adaptive adaptive(smooth);
+    Figure& figure = adaptive.figure;
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()));
+    // Room to zoom out to where the noise is a stroke: a view is held to the
+    // lines' extent.
+    FigureSettings settings = figure.settings();
+    settings.fitYLow = -1e4;
+    settings.fitYHigh = 1e4;
+    figure.setSettings(settings);
+    (void)figure.scene();
+    const double x0 = figure.camera().viewMinX();
+    const double x1 = figure.camera().viewMaxX();
+    const auto barsAt = [&](double span, int line) {
+        figure.setViewRange(x0, x1, -span, span);
+        return figure.scene().lines[static_cast<std::size_t>(line)].bars.size();
+    };
+    // Zoomed in from a stroke until the noise enters bars, at `enter`; the
+    // span before it, `between`, it did not enter at.
+    double between = 1e4;
+    double enter = between;
+    REQUIRE(barsAt(enter, 1) == 0);
+    while (enter > 0.01 && barsAt(enter, 1) == 0) {
+        between = enter;
+        enter /= 1.1;
+    }
+    REQUIRE(barsAt(enter, 1) > 0);
+    // From bars, out to `between`: still bars, so the answer there is memory.
+    const std::size_t bars = barsAt(between, 1);
+    REQUIRE(bars > 0);
+    REQUIRE(figure.scene().lines[0].bars.empty());
+    figure.removeLine(0);
+    CHECK(barsAt(between, 0) == bars);
+
+    // A figure emptied starts every line afresh, as it first did: a stroke
+    // there, whatever a line of the same number last answered.
+    REQUIRE(barsAt(enter, 0) > 0);
+    REQUIRE(barsAt(between, 0) == bars);
+    figure.clear();
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()));
+    CHECK(barsAt(between, 0) == 0);
+    // And so does a figure handed another source, which numbers its own lines.
+    REQUIRE(barsAt(enter, 0) > 0);
+    REQUIRE(barsAt(between, 0) == bars);
+    Plot other;
+    (void)other.addLine(values.data(), static_cast<long long>(values.size()));
+    figure.setSource(&other);
+    CHECK(barsAt(between, 0) == 0);
+    figure.setSource(nullptr);
+}
+
 TEST_CASE("each signal gets the form that suits it", "[adaptive]")
 {
     SECTION("dense noise fills the pane")

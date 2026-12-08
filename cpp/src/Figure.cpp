@@ -361,6 +361,7 @@ void Figure::setSource(LineSource* source)
 {
     source_ = source;
     pointMemory_.clear();
+    columnMemory_.clear();
     // A drag holds a line by its number, and the numbers are the old source's.
     drag_ = Drag::None;
     banding_ = false;
@@ -487,6 +488,18 @@ void Figure::removeLine(int line)
         }
     }
     pointMemory_ = std::move(remembered);
+    // What a line's columns last answered goes with the line. Left under its
+    // number, a line after the one removed took over its neighbour's answers,
+    // and between the bar to enter bars by and the bar to leave them by,
+    // those are what it was drawn as: a noisy line next to a smooth one
+    // became a stroke the moment the smooth one went.
+    std::map<int, ColumnMemory> answered;
+    for (auto& [number, memory] : columnMemory_) {
+        if (number != line) {
+            answered.emplace(number > line ? number - 1 : number, std::move(memory));
+        }
+    }
+    columnMemory_ = std::move(answered);
 }
 
 void Figure::clear()
@@ -496,6 +509,7 @@ void Figure::clear()
     clearSelection();
     beforeClick_.reset();
     pointMemory_.clear();
+    columnMemory_.clear();
     settings_.highlighted = -1;
     settings_.focusLine = -1;
     drag_ = Drag::None;

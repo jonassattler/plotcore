@@ -1362,8 +1362,8 @@ private:
     FigureSettings settings_;
     std::vector<LineSettings> lines_;
     /// What each line's columns last answered, by the line's number: see
-    /// filledColumns. A line that is gone leaves an answer that is only ever
-    /// a lean, for a line that takes its number, one notch of a zoom long.
+    /// filledColumns. Renumbered as a line is removed, and forgotten with the
+    /// lines and with the source, as pointMemory_ is.
     std::map<int, ColumnMemory> columnMemory_;
     /// What is selected of each scatter, by the line's number, as lineSettings.
     std::map<int, Chosen> selections_;
