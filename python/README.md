@@ -13,6 +13,10 @@ Python library.
   is already held instead of reading again.
 - **The same axes, gestures and colours.** They are the viewer's own, and its
   parity tests hold the two to each other.
+- **Scatters, and shapes beside the lines.** Scatters of millions, histograms,
+  bands, the envelope of a set of lines, paths, maps of values, and rules,
+  boxes and text in the data's units; a scene can be written down as an SVG
+  document.
 - **The same plot from Python, C++ and Rust.** All three libraries are one
   plot. `golden` is the script they all have to draw
   identically.

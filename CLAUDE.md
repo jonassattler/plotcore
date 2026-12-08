@@ -166,7 +166,14 @@ answered:
   *series* it is, so a line keeps its colour when the host leaves one before it
   out. A figure asks each line what it spans once a frame, in `refresh()`:
   the viewer's Plot tab is ten thousand lines, and a question asked per line
-  inside a loop over the lines is a hundred million.
+  inside a loop over the lines is a hundred million. A line may be
+  **reserved** before its length is known (`reserveLine`, then
+  `beginReservedLine` with its first block), which holds its number, settings
+  and legend row; and under `setDrawArriving` (the C bool `drawArriving`) a
+  line still being appended is drawn, on an x axis of its whole length, from
+  levels `PyramidBuilder::sofar()` brings up to date on the asking --
+  `finish()` builds them whole again, so what it hands over does not depend
+  on whether anyone looked.
 - **`Figure`** is the whole plot a host drives: lines, settings, the camera,
   the gestures, and a `Scene` out in pane pixels with y down, flipping already
   applied: the lines, and the **marks** to paint under and over them in order —
@@ -194,8 +201,15 @@ answered:
   leaves the pane as it was. Beside the marks, a scene says what each axis
   was numbered and ruled at in its own values (`SceneAxis`): for a host that
   draws its own frame, and for a test that asks which values rather than which
-  rounded pixels. Every frame shares `kMaxVertices` between its lines
-  (`maxColumnsFor`). `state()`/`restore()` write a view as JSON
+  rounded pixels. **A figure says when nothing has changed**:
+  `generation()` moves with anything a scene could differ by,
+  `linesGeneration()` with everything but the pointer (a source that cannot
+  tell answers 0, and is drawn whole every frame, as the viewer's is), and a
+  request naming the lines generation a host kept (`SceneRequest::linesHeld`)
+  is answered without its lines (`Scene::linesLeftOut`), the rest laid out as
+  if they were there; `linesDrawn()` counts what a test counts by. Every
+  frame shares `kMaxVertices` between its lines (`maxColumnsFor`).
+  `state()`/`restore()` write a view as JSON
   (`cpp/src/Json.*`), passing over what they cannot read as the viewer's saved
   views do. `svgOf` (`Svg.hpp`; `plotcore_scene_svg`, `Figure.svg` in Python
   and Rust) writes a scene down as an SVG document, element for element in the
@@ -389,7 +403,9 @@ it, because working them out by hand got two of them wrong; `plotcore` is the
 safe wrapper, whose readers and text measure are boxed and handed to the C side
 as contexts it gives back; `plotcore-egui` paints a scene as plotcore's
 triangles or as feathered polylines, asking only for the forms it paints, a
-scatter's image from a texture kept from frame to frame (`Pictures`), and hands
+scatter's image from a texture kept from frame to frame (`Pictures`), paints
+the shapes it kept again while the figure's generation stands (`line_shapes`,
+`paint_frame`), and hands
 egui's raw input events over as
 gestures; `egui-demo` walks every feature, and its `--self-test` drives egui
 headless, so `cargo test` needs no display. `plotcore-sys` reaches `cpp/src/`

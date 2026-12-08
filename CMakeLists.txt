@@ -31,7 +31,7 @@ if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT
   set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3 CACHE STRING "The oldest macOS plotcore is built for")
 endif()
 
-project(plotcore VERSION 0.3.0 LANGUAGES CXX)
+project(plotcore VERSION 0.4.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 

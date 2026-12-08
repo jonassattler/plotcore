@@ -20,6 +20,16 @@ for C++, C, Python and Rust.
   as the pane has pixels and no outlier is lost. Each point may be coloured by
   a value through a colour bar or by a colour of its own, and selected by a
   click or a band. A dense scatter reaches the host as one image of the pane.
+- **Shapes beside them.** Histograms, bands between two curves, the envelope
+  of a set of lines (the fold of their folds, exact at any zoom, with their
+  mean), paths drawn in the order given, and maps of values on the colour
+  axis. Rules, slopes, boxes and text in the data's units are drawn across the
+  pane at any zoom, and a scene can be written down as an SVG document.
+- **Held for less, drawn as it comes.** A time base is held in even stretches
+  and given back to the bit, or read through a reader at a stride the budget
+  sets; a line can be reserved before its length is known and drawn as it
+  arrives; and a figure says when nothing has changed, so a host need not ask
+  for the same scene again.
 - **The axes, gestures and colours are H5Scope's own,** ported function for
   function, and H5Scope's parity tests hold the two to each other. That
   includes logarithmic axes in any base, separate and stacked y axes, a flipped
@@ -91,7 +101,7 @@ to PyPI or crates.io.
   Python 3.
 - **Rust:** a git dependency on the release's tag, which builds the C++ itself
   and so needs a C++20 compiler:
-  `cargo add plotcore plotcore-egui --git https://github.com/jonassattler/plotcore --tag v0.3.0`
+  `cargo add plotcore plotcore-egui --git https://github.com/jonassattler/plotcore --tag v0.4.0`
 - **C++ and C:** build the release's source with CMake, as above.
 
 None of the demos needs anything installed. On Linux it is an AppImage: the

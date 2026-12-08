@@ -17,6 +17,9 @@ Rust library.
   share the pane and every setting a line has, are coloured by a value through
   a colour bar or by a colour of their own, are selected by a click or a band,
   and reach the host as one image of the pane when they are dense.
+- **Shapes beside them.** Histograms, bands, the envelope of a set of lines,
+  paths, maps of values, and rules, boxes and text in the data's units; a
+  scene can be written down as an SVG document.
 - **The same plot from Rust, C++ and Python.** All three libraries are one
   plot, and a golden script of settings and gestures is what they all have to
   draw identically.
@@ -42,7 +45,7 @@ The crates are not on crates.io. Use them from the
 [repository](https://github.com/jonassattler/plotcore), at a release's tag:
 
 ```sh
-cargo add plotcore plotcore-egui --git https://github.com/jonassattler/plotcore --tag v0.3.0
+cargo add plotcore plotcore-egui --git https://github.com/jonassattler/plotcore --tag v0.4.0
 ```
 
 `plotcore-sys` compiles plotcore's C++ itself, with the `cc` crate, so building
