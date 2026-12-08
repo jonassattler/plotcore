@@ -26,7 +26,7 @@ def figure_of(*lines, width=800, height=500):
 
 
 def test_the_library_is_the_one_this_package_speaks_to():
-    assert plotcore.abi_version() == 4
+    assert plotcore.abi_version() == 5
     assert plotcore.version() == "0.3.0"
     assert plotcore.palette_names() == ["okabe-ito", "tol bright", "tol muted", "spectrum", "safe"]
     assert plotcore.ramp_names()[1] == "viridis"
@@ -383,6 +383,120 @@ def test_values_colour_the_points_through_a_bar_and_colours_of_their_own_beat_th
     scene = figure.scene()
     assert scene.colour_axis is None
     assert np.allclose(scene.lines[0].marker_colours[:, :3], [1.0, 0.0, 0.0])
+
+
+def test_lines_on_the_colour_axis_take_their_values_colour_and_a_missing_one_its_own():
+    figure = Figure()
+    for k in range(3):
+        figure.add_line(np.arange(40.0) + k, f"run {k}")
+    for k, value in enumerate((1.0, 4.0, math.nan)):
+        figure.line(k).settings["colourByValue"] = True
+        figure.line(k).settings["colourValue"] = value
+    figure.set_size(600, 400)
+    scene = figure.scene()
+    assert scene.colour_axis is not None
+    assert (scene.colour_axis.low, scene.colour_axis.high) == (1.0, 4.0)
+    first, last = plotcore.ramp_colour("viridis", 0.0), plotcore.ramp_colour("viridis", 1.0)
+    assert np.allclose(scene.lines[0].colour[:3], first[:3])
+    assert np.allclose(scene.lines[1].colour[:3], last[:3])
+    assert plotcore.ramp_colour("viridis", 0.0, reversed=True) == last
+    assert figure.settings["colourMissing"] is None
+    figure.settings["colourMissing"] = (1.0, 0.0, 0.0)
+    assert figure.settings["colourMissing"] == (1.0, 0.0, 0.0, 1.0)
+    assert np.allclose(figure.scene().lines[2].colour[:3], (1.0, 0.0, 0.0))
+    figure.settings["colourMissing"] = None
+    assert figure.settings["colourMissing"] is None
+    assert math.isnan(figure.line(2).settings["colourValue"])
+    with pytest.raises(plotcore.Error):
+        plotcore.ramp_colour("rainbow", 0.5)
+
+
+def test_a_path_turns_back_on_itself_and_is_picked_by_its_segments():
+    figure = Figure()
+    x = [0.0, 4.0, 4.0, 0.0, 0.0, 2.0]
+    y = [0.0, 0.0, 4.0, 4.0, 0.0, 2.0]
+    line = figure.add_path(x, y, "contour")
+    assert figure.line(line).kind == plotcore.LineKind.PATH
+    figure.settings["legend"] = False
+    figure.set_size(800, 500)
+    scene = figure.scene()
+    drawn = scene.lines[0]
+    assert drawn.kind == plotcore.LineKind.PATH
+    assert len(drawn.runs) == 1 and len(drawn.runs[0]) == len(x)
+    assert np.allclose(drawn.values[0][:, 0], x) and np.allclose(drawn.values[0][:, 1], y)
+    assert len(drawn.triangles) > 0
+    # Two thirds along the first side, off it a little: the side's far end.
+    (ax, ay), (bx, by) = drawn.runs[0][0], drawn.runs[0][1]
+    picked = figure.point_at(ax + (bx - ax) * 0.66, ay - 3.0)
+    assert picked is not None and picked[:2] == (0, 1)
+    with pytest.raises(plotcore.Error):
+        figure.set_line_time(line, np.arange(6.0))
+    with pytest.raises(ValueError):
+        figure.add_path([0.0, 1.0], [0.0], "short")
+
+
+def test_bins_are_an_area_under_every_line_and_read_as_their_edges():
+    figure = Figure()
+    line = figure.add_bins([0.0, 1.0, 2.0, 3.0, 4.0], [2.0, 5.0, math.nan, 1.0], "counts")
+    figure.add_line(np.linspace(0.0, 6.0, 5), "over")
+    assert figure.line(line).kind == plotcore.LineKind.BINS
+    figure.set_size(800, 500)
+    scene = figure.scene()
+    bins = scene.lines[0]
+    assert bins.kind == plotcore.LineKind.BINS
+    assert len(bins.area) == 18 and len(bins.rings) == 2 and len(bins.ring_values) == 2
+    assert np.allclose(bins.ring_values[0][0], (0.0, 2.0))
+    assert math.isclose(bins.fill[3], bins.colour[3] * 0.35)
+    # Asked for no areas, the edge alone.
+    bare = figure.scene(forms=plotcore.FORM_ALL & ~plotcore.FORM_AREAS).lines[0]
+    assert len(bare.area) == 0 and not bare.rings and len(bare.runs) == 2
+    with pytest.raises(ValueError):
+        figure.add_bins([0.0, 1.0], [1.0, 2.0])
+    with pytest.raises(plotcore.Error):
+        figure.add_bins([0.0, 2.0, 1.0], [1.0, 2.0])
+
+
+def test_a_band_is_an_area_between_two_curves_read_as_both():
+    figure = Figure()
+    low = np.arange(101.0) / 10.0
+    line = figure.add_band(low, low + 2.0, "spread")
+    assert figure.line(line).kind == plotcore.LineKind.BAND
+    figure.settings["legend"] = False
+    figure.set_size(800, 500)
+    band = figure.scene().lines[0]
+    assert band.kind == plotcore.LineKind.BAND
+    assert len(band.rings) == 1 and len(band.area) > 0 and not band.runs
+    assert math.isclose(band.fill[3], band.colour[3] * 0.25)
+    x, y = figure.pixel_at(40.0, 5.0)
+    figure.hover(x, y)
+    reading = figure.scene().reading
+    assert reading.element == 40 and reading.y_text == "4\u2013" "6"
+    with pytest.raises(ValueError):
+        figure.add_band([0.0, 1.0], [1.0])
+
+
+def test_a_map_is_an_image_of_tiles_read_as_the_value_under_the_pointer():
+    figure = Figure()
+    values = np.arange(6.0).reshape(2, 3)
+    line = figure.add_grid([0.0, 1.0, 2.0], [0.0, 10.0], values, "map")
+    assert figure.line(line).kind == plotcore.LineKind.GRID
+    figure.settings["legend"] = False
+    figure.set_size(800, 500)
+    figure.set_grid_mask(line, values == 0.0, (0.5, 0.5, 0.5, 1.0), hatch=True)
+    drawn = figure.scene().lines[0]
+    assert drawn.kind == plotcore.LineKind.GRID
+    assert drawn.image is not None and not drawn.runs
+    x, y = figure.pixel_at(1.2, 9.0)
+    figure.hover(x, y)
+    reading = figure.scene().reading
+    assert reading.element == 4 and reading.value == 4.0 and reading.value_text
+    figure.set_grid(line, [0.0, 2.0], [0.0, 10.0], [[1.0, 2.0], [3.0, 4.0]])
+    figure.set_grid_mask(line, None)
+    assert figure.line(line).length == 4
+    with pytest.raises(ValueError):
+        figure.add_grid([0.0, 1.0], [0.0], np.zeros((2, 1)))
+    with pytest.raises(plotcore.Error):
+        figure.add_grid([1.0, 0.0], [0.0], [1.0, 2.0])
 
 
 def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():

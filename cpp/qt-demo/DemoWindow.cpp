@@ -110,6 +110,36 @@ const std::vector<std::string> kNamed{"one", "two", "three", "four", "five"};
 /// each, and ten million of them are a gigabyte.
 constexpr long long kMostLabelled = 500000;
 
+/// The demo's map: a model's value over two inputs u and v from -1 to 1, on
+/// `nx` by `ny` nodes placed over `box` (x0, x1, y0, y1), and where it
+/// extrapolates -- outside the circle the inputs were sampled in.
+struct DemoMap
+{
+    std::vector<double> x;
+    std::vector<double> y;
+    std::vector<double> values;
+    std::vector<std::uint8_t> outside;
+};
+
+DemoMap demoMap(int nx, int ny, const double* box)
+{
+    DemoMap map;
+    for (int i = 0; i < nx; ++i) {
+        const double u = -1.0 + 2.0 * i / (nx - 1);
+        map.x.push_back(box[0] + (box[1] - box[0]) * (u + 1.0) / 2.0);
+    }
+    for (int j = 0; j < ny; ++j) {
+        const double v = -1.0 + 2.0 * j / (ny - 1);
+        map.y.push_back(box[2] + (box[3] - box[2]) * (v + 1.0) / 2.0);
+        for (int i = 0; i < nx; ++i) {
+            const double u = -1.0 + 2.0 * i / (nx - 1);
+            map.values.push_back(std::sin(3.0 * u) * std::cos(2.0 * v) + 0.5 * u * v);
+            map.outside.push_back(u * u + v * v > 0.8 ? 1 : 0);
+        }
+    }
+    return map;
+}
+
 double baseOf(QComboBox* mode, QDoubleSpinBox* custom)
 {
     switch (mode->currentIndex()) {
@@ -158,6 +188,7 @@ DemoWindow::DemoWindow(QWidget* parent) : QMainWindow(parent)
     tabs->addTab(linesPanel(), QStringLiteral("Lines"));
     tabs->addTab(pointsPanel(), QStringLiteral("Points"));
     tabs->addTab(marksPanel(), QStringLiteral("Marks"));
+    tabs->addTab(kindsPanel(), QStringLiteral("Kinds"));
     tabs->addTab(gesturesPanel(), QStringLiteral("Gestures"));
     tabs->addTab(viewPanel(), QStringLiteral("View"));
     auto* scroll = new QScrollArea;
@@ -702,6 +733,180 @@ QWidget* DemoWindow::marksPanel()
     ticks->addWidget(numbers);
     form->addRow(QStringLiteral("x numbered"), ticks);
     return panel;
+}
+
+QWidget* DemoWindow::kindsPanel()
+{
+    auto* panel = new QWidget;
+    auto* form = new QFormLayout(panel);
+    linesByValue_ = new QCheckBox(QStringLiteral("each by its number"));
+    linesByValue_->setToolTip(
+        QStringLiteral("Every line coloured on the colour axis, as a scatter's points are, by "
+                       "its number: an ensemble coloured by a parameter"));
+    connect(linesByValue_, &QCheckBox::toggled, this, &DemoWindow::colourLinesByValue);
+    form->addRow(QStringLiteral("Lines on the colour axis"), linesByValue_);
+    auto* add = new QHBoxLayout;
+    const char* const kinds[] = {"A contour", "A histogram", "A band", "A map"};
+    for (int which = 0; which < 4; ++which) {
+        auto* button = new QPushButton(QString::fromUtf8(kinds[which]));
+        connect(button, &QPushButton::clicked, this, [this, which] { addKind(which); });
+        add->addWidget(button);
+    }
+    form->addRow(QStringLiteral("Placed in the view"), add);
+    auto* masks = new QHBoxLayout;
+    const char* const how[] = {"No veil", "Veil where it extrapolates", "Hatch it"};
+    for (int which = 0; which < 3; ++which) {
+        auto* button = new QPushButton(QString::fromUtf8(how[which]));
+        connect(button, &QPushButton::clicked, this, [this, which] { maskMap(which); });
+        masks->addWidget(button);
+    }
+    auto* finer = new QPushButton(QStringLiteral("A finer map in its place"));
+    connect(finer, &QPushButton::clicked, this, &DemoWindow::finerMap);
+    masks->addWidget(finer);
+    form->addRow(QStringLiteral("The map"), masks);
+    auto* remove = new QPushButton(QStringLiteral("Remove these kinds"));
+    connect(remove, &QPushButton::clicked, this, &DemoWindow::removeKinds);
+    form->addRow(QString(), remove);
+    return panel;
+}
+
+void DemoWindow::addKind(int which)
+{
+    plotcore::Plot& plot = plot_->figure().plot();
+    const plotcore::Scene& last = plot_->lastScene();
+    const double x0 = last.x.low;
+    const double x1 = last.x.high;
+    const double y0 = last.y.low;
+    const double y1 = last.y.high;
+    const double w = x1 - x0;
+    const double h = y1 - y0;
+    const double mx = (x0 + x1) / 2.0;
+    const double my = (y0 + y1) / 2.0;
+    constexpr double turn = 2.0 * std::numbers::pi;
+    if (which == 0) {
+        // A contour that turns back and closes on itself: a rose round the
+        // middle of the view.
+        constexpr int n = 2000;
+        std::vector<double> x(n + 1);
+        std::vector<double> y(n + 1);
+        for (int i = 0; i <= n; ++i) {
+            const double t = turn * i / n;
+            const double r = 1.0 + 0.35 * std::cos(5.0 * t);
+            x[static_cast<std::size_t>(i)] = mx + 0.2 * w * r * std::cos(t);
+            y[static_cast<std::size_t>(i)] = my + 0.25 * h * r * std::sin(t);
+        }
+        plot.addPath(x.data(), y.data(), n + 1, "contour");
+    }
+    else if (which == 1) {
+        // Sixty bins across the middle of the view, rising from zero.
+        constexpr int bins = 60;
+        std::vector<double> edges(bins + 1);
+        std::vector<double> counts(bins);
+        for (int k = 0; k <= bins; ++k) {
+            edges[static_cast<std::size_t>(k)] = x0 + w * (0.1 + 0.8 * k / bins);
+        }
+        for (int k = 0; k < bins; ++k) {
+            const double z = (k - 30.0) / 10.0;
+            counts[static_cast<std::size_t>(k)] =
+                0.5 * std::abs(h) * std::exp(-z * z) * (1.0 + 0.2 * std::sin(k));
+        }
+        plot.addBins(edges.data(), counts.data(), bins, "histogram");
+    }
+    else if (which == 2) {
+        // A spread round a wave across the view, missing where it has no
+        // samples, on an index axis of its own that spans the view.
+        constexpr int n = 4000;
+        std::vector<double> low(n);
+        std::vector<double> high(n);
+        for (int i = 0; i < n; ++i) {
+            const double u = static_cast<double>(i) / (n - 1);
+            const double centre = my + 0.2 * h * std::sin(3.0 * turn * u);
+            const double spread = h * (0.05 + 0.04 * (1.0 + std::sin(turn * 2.0 * u)));
+            const bool missing = i >= n * 6 / 10 && i < n * 62 / 100;
+            low[static_cast<std::size_t>(i)] =
+                missing ? std::numeric_limits<double>::quiet_NaN() : centre - spread;
+            high[static_cast<std::size_t>(i)] = centre + spread;
+        }
+        const int line = plot.addBand(low.data(), high.data(), n, "band");
+        plot.setLineIndexAxis(line, x0, w / (n - 1));
+    }
+    else {
+        // A model's value over two inputs on 40 by 30 nodes, over most of
+        // the view.
+        mapBox_[0] = mx - 0.45 * w;
+        mapBox_[1] = mx + 0.45 * w;
+        mapBox_[2] = my - 0.45 * h;
+        mapBox_[3] = my + 0.45 * h;
+        const DemoMap map = demoMap(40, 30, mapBox_);
+        mapLine_ = plot.addGrid(map.x.data(), 40, map.y.data(), 30, map.values.data(), "map");
+    }
+    refreshLines();
+    plot_->update();
+}
+
+void DemoWindow::maskMap(int how)
+{
+    plotcore::Plot& plot = plot_->figure().plot();
+    if (mapLine_ < 0 || mapLine_ >= plot.lineCount() ||
+        plot.kind(mapLine_) != plotcore::LineKind::Grid) {
+        return;
+    }
+    const auto across = static_cast<int>(plot.drawGrid(mapLine_)->x.size());
+    const auto up = static_cast<int>(plot.drawGrid(mapLine_)->y.size());
+    const DemoMap map = demoMap(across, up, mapBox_);
+    if (how == 0) {
+        plot.setGridMask(mapLine_, nullptr, 0, Rgba{});
+    }
+    else {
+        plot.setGridMask(mapLine_, map.outside.data(), static_cast<long long>(map.outside.size()),
+                         how == 1 ? Rgba::of(0.5, 0.5, 0.5, 0.6) : Rgba::of(0.1, 0.1, 0.1, 0.85),
+                         how == 2);
+    }
+    plot_->update();
+}
+
+void DemoWindow::finerMap()
+{
+    // 160 by 120 nodes over the same box, in place: the same line, the same
+    // view.
+    plotcore::Plot& plot = plot_->figure().plot();
+    if (mapLine_ < 0 || mapLine_ >= plot.lineCount() ||
+        plot.kind(mapLine_) != plotcore::LineKind::Grid) {
+        return;
+    }
+    const DemoMap map = demoMap(160, 120, mapBox_);
+    plot.setGrid(mapLine_, map.x.data(), 160, map.y.data(), 120, map.values.data());
+    refreshLines();
+    plot_->update();
+}
+
+void DemoWindow::removeKinds()
+{
+    plotcore::Figure& figure = plot_->figure();
+    for (int i = figure.plot().lineCount() - 1; i >= 0; --i) {
+        const plotcore::LineKind kind = figure.plot().kind(i);
+        if (kind != plotcore::LineKind::Line && kind != plotcore::LineKind::Points) {
+            figure.removeLine(i);
+        }
+    }
+    mapLine_ = -1;
+    refreshLines();
+    plot_->update();
+}
+
+void DemoWindow::colourLinesByValue(bool on)
+{
+    plotcore::Figure& figure = plot_->figure();
+    for (int i = 0; i < figure.plot().lineCount(); ++i) {
+        if (figure.plot().kind(i) != plotcore::LineKind::Line) {
+            continue;
+        }
+        plotcore::LineSettings own = figure.lineSettings(i);
+        own.colourByValue = on;
+        own.colourValue = i;
+        figure.setLineSettings(i, own);
+    }
+    plot_->update();
 }
 
 void DemoWindow::addReferences()
@@ -2064,6 +2269,60 @@ int DemoWindow::selfTest(const QString& picture)
     check(dataMarks(frame(), plotcore::Mark::Kind::Text) > 10, "points labelled with their ids");
     press(QStringLiteral("No labels"));
     pointDrawing_->setCurrentText(QStringLiteral("adaptive"));
+
+    // The kinds of line beside a line: lines on the colour axis, then a
+    // contour, a histogram, a band and a map, each in the view.
+    linesByValue_->setChecked(true);
+    check(frame().colourAxis.has_value(), "lines on the colour axis, its bar beside them");
+    linesByValue_->setChecked(false);
+    const plotcore::Scene beforeKinds = frame();
+    for (const char* kind : {"A contour", "A histogram", "A band", "A map"}) {
+        press(QString::fromUtf8(kind));
+    }
+    const plotcore::Scene kinds = frame();
+    const auto kindOf = [&kinds](plotcore::LineKind kind) -> const plotcore::DrawnLine* {
+        for (const plotcore::DrawnLine& line : kinds.lines) {
+            if (line.kind == kind) {
+                return &line;
+            }
+        }
+        return nullptr;
+    };
+    const plotcore::DrawnLine* path = kindOf(plotcore::LineKind::Path);
+    const plotcore::DrawnLine* bins = kindOf(plotcore::LineKind::Bins);
+    const plotcore::DrawnLine* band = kindOf(plotcore::LineKind::Band);
+    const plotcore::DrawnLine* map = kindOf(plotcore::LineKind::Grid);
+    check(path != nullptr && !path->runs.empty(), "a contour drawn in the order given");
+    check(bins != nullptr && !bins->area.empty() && !bins->rings.empty() && !bins->runs.empty(),
+          "a histogram filled under its outline");
+    check(band != nullptr && !band->area.empty() && band->runs.empty(),
+          "a band filled between its curves");
+    check(map != nullptr && map->image.has_value() && kinds.colourAxis.has_value(),
+          "a map as an image of tiles, on the colour axis");
+    const auto mapPixels = [&]() -> std::vector<std::uint8_t> {
+        for (const plotcore::DrawnLine& line : frame().lines) {
+            if (line.kind == plotcore::LineKind::Grid && line.image.has_value()) {
+                return line.image->rgba;
+            }
+        }
+        return {};
+    };
+    const std::vector<std::uint8_t> plain = mapPixels();
+    press(QStringLiteral("Veil where it extrapolates"));
+    const std::vector<std::uint8_t> veiled = mapPixels();
+    press(QStringLiteral("Hatch it"));
+    const std::vector<std::uint8_t> hatched = mapPixels();
+    check(!plain.empty() && veiled != plain && hatched != plain && hatched != veiled,
+          "the map veiled where it extrapolates, or hatched");
+    press(QStringLiteral("No veil"));
+    const plotcore::Span along = frame().x;
+    press(QStringLiteral("A finer map in its place"));
+    check(plot_->figure().plot().length(mapLine_) == 160 * 120 && frame().x.low == along.low &&
+              frame().x.high == along.high,
+          "a finer map in its place, in the same view");
+    check(inkOf(plot_->render(QSize(800, 500), 1.0)) > 1000, "...painted");
+    press(QStringLiteral("Remove these kinds"));
+    check(frame().lines.size() == beforeKinds.lines.size(), "...and the kinds gone again");
 
     // The picture: of the whole of it, in the cycle the plot opens on.
     colourMode_->setCurrentIndex(0);

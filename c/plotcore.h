@@ -54,7 +54,7 @@ extern "C" {
 
 /* Bumped whenever a declaration below changes meaning or layout. A binding
  * compares it with plotcore_abi_version() before it calls anything else. */
-#define PLOTCORE_ABI_VERSION 4
+#define PLOTCORE_ABI_VERSION 5
 
 typedef enum plotcore_status
 {
@@ -170,15 +170,28 @@ enum
     /* A host that paints plotcore_scene_line_image asks for this. One that does
      * not is handed every point as a marker, whatever `pointDrawing` says. */
     PLOTCORE_FORM_IMAGE = 32,
-    PLOTCORE_FORM_ALL = 63
+    /* A host that fills a line's area -- a histogram's bars -- asks for this,
+     * and is handed it as triangles and as rings, and as rings in the data's
+     * units with PLOTCORE_FORM_VALUES. One that does not is handed the area's
+     * edge alone. */
+    PLOTCORE_FORM_AREAS = 64,
+    PLOTCORE_FORM_ALL = 127
 };
 
-/* What a line is: elements along the x the figure gives them, or a scatter's
- * points, which each carry an x of their own. */
+/* What a line is: elements along the x the figure gives them, a scatter's
+ * points, which each carry an x of their own, a path's, drawn as a stroke in
+ * the order given, a histogram's bins, a band between two curves along a
+ * line's x, or a map of values on a grid of nodes. A path reaches a host as a
+ * line does, as runs; bins as an area and its edge as runs; a band as an area
+ * alone; a map as an image, and as nothing to a host that asks for none. */
 typedef enum plotcore_kind
 {
     PLOTCORE_LINE = 0,
-    PLOTCORE_POINTS = 1
+    PLOTCORE_POINTS = 1,
+    PLOTCORE_PATH = 2,
+    PLOTCORE_BINS = 3,
+    PLOTCORE_BAND = 4,
+    PLOTCORE_GRID = 5
 } plotcore_kind;
 
 typedef enum plotcore_appetite
@@ -247,6 +260,13 @@ typedef struct plotcore_line_info
     int32_t marker_shape;
     int32_t marker_filled;
     double marker_edge;
+    /* Its area, filled in `fill` under every line: a host paints every line's
+     * area before any line. `area_points` points of triangles, three a
+     * triangle (plotcore_scene_line_area), or `ring_count` closed rings
+     * (plotcore_scene_line_ring), whose edge is the line's runs. */
+    plotcore_rgba fill;
+    int64_t area_points;
+    int64_t ring_count;
 } plotcore_line_info;
 
 /* One thing to paint, in pane pixels with y down, which a host translates into
@@ -403,6 +423,12 @@ PLOTCORE_API const char* plotcore_ramp_name(int32_t index);
  * or -1 for a name that is neither. */
 PLOTCORE_API int32_t plotcore_palette(const char* name, int32_t on_dark, plotcore_rgba* out,
                                       int32_t capacity);
+/* The colour the map `name` gives `position`, from 0 to 1 along it (clamped)
+ * and turned round when `reversed`: what the colour axis colours by, for a
+ * host's own widgets to colour as the plot does. ARGUMENT for a name that is
+ * not a map or a NaN position. */
+PLOTCORE_API plotcore_status plotcore_ramp_colour(const char* name, double position,
+                                                  int32_t reversed, plotcore_rgba* out);
 
 /* --- a figure ------------------------------------------------------------------ */
 
@@ -484,6 +510,74 @@ PLOTCORE_API plotcore_status plotcore_set_point_colours(plotcore_figure* figure,
  * overlap one drawn already left out. */
 PLOTCORE_API plotcore_status plotcore_set_point_labels(plotcore_figure* figure, int32_t line,
                                                        const char* const* labels, int64_t count);
+
+/* --- paths ------------------------------------------------------------------------ */
+
+/* Copy `count` points in as a path, an x and a y each, named `name` (UTF-8,
+ * or null), drawn as a stroke in the order given: turning back, crossing and
+ * closing on itself as a contour does. NaN in either breaks it. Its index,
+ * among the lines, is written to `line`. It takes a line's settings, a dash
+ * whole and no time base: its x is its own. It is picked by its segments and
+ * read at the nearer of their ends, its name before its x and y. */
+PLOTCORE_API plotcore_status plotcore_add_path(plotcore_figure* figure, const double* x,
+                                               const double* y, int64_t count, const char* name,
+                                               int32_t* line);
+
+/* --- bins ------------------------------------------------------------------------- */
+
+/* Copy a histogram in: `count` bins, each a count between two of `count + 1`
+ * `edges`, finite and ascending; a NaN count is a bin with nothing drawn.
+ * Named `name` (UTF-8, or null); its index, among the lines, is written to
+ * `line`. Drawn as bars from zero filled in the style's `binFill` of its
+ * colour, with their outline; on a logarithmic x a bin spans its edges as the
+ * axis places them, and one from an edge at or below zero is not drawn. Read
+ * as its edges and its count, its element the bin. */
+PLOTCORE_API plotcore_status plotcore_add_bins(plotcore_figure* figure, const double* edges,
+                                               const double* counts, int64_t count,
+                                               const char* name, int32_t* line);
+
+/* --- bands ------------------------------------------------------------------------ */
+
+/* Copy a band in: the area between `low` and `high`, `count` samples each, on
+ * the x a line has -- the index axis, the shared time base, or its own
+ * (plotcore_set_line_time, plotcore_set_line_index_axis). NaN in either
+ * breaks it. Drawn under every line in the style's `bandFill` of its colour,
+ * folded into the pane's columns -- a column's least low and greatest high --
+ * and read as the two curves at the pointer. Stacked areas are bands of
+ * running sums. Named `name` (UTF-8, or null); its index is written to
+ * `line`. */
+PLOTCORE_API plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low,
+                                               const double* high, int64_t count, const char* name,
+                                               int32_t* line);
+
+/* --- maps ------------------------------------------------------------------------- */
+
+/* Copy a map in: a value a node of `x_count` nodes along x by `y_count` along
+ * y, each axis's nodes finite and ascending -- spaced as the parameter's
+ * scale spaces them -- and the values along x first: the value at (x[i],
+ * y[j]) is values[j * x_count + i], NaN for none. Drawn as an image of tiles,
+ * each round its node and meeting the next half way to it as the axis places
+ * them, coloured through the colour axis (colourMap, colourLog, colourLow,
+ * colourHigh, colourBar) and NaN in colourMissing or not at all; read as the
+ * value under the pointer, the reading's element the node, j * x_count + i.
+ * It spans its nodes, and its outer tiles reach half a step past them. Named
+ * `name` (UTF-8, or null); its index is written to `line`. */
+PLOTCORE_API plotcore_status plotcore_add_grid(plotcore_figure* figure, const double* x,
+                                               int64_t x_count, const double* y, int64_t y_count,
+                                               const double* values, const char* name,
+                                               int32_t* line);
+/* The map `line` in place -- other nodes and values, its number, name and
+ * settings kept -- as a finer map replaces a coarser one in the same view.
+ * A mask that no longer fits is dropped. */
+PLOTCORE_API plotcore_status plotcore_set_grid(plotcore_figure* figure, int32_t line,
+                                               const double* x, int64_t x_count, const double* y,
+                                               int64_t y_count, const double* values);
+/* Veil the tiles of the map `line` that `mask` marks, a byte a value, nonzero
+ * marked, in `colour` -- or hatch them in it, when `hatch` is nonzero -- as
+ * where a model extrapolates is veiled. A null mask clears it. */
+PLOTCORE_API plotcore_status plotcore_set_grid_mask(plotcore_figure* figure, int32_t line,
+                                                    const uint8_t* mask, int64_t count,
+                                                    plotcore_rgba colour, int32_t hatch);
 
 /* What is under (px, py): the point of a scatter whose dot covers it, the
  * last drawn of any, or else the point or sample nearest it within `reach`
@@ -574,12 +668,17 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           pointDrawing ("markers" "image" "adaptive")
  *           colourMap (a ramp) colourLabel
  *   colour  colours.single colours.rangeFrom colours.rangeTo
+ *           colourMissing (what a NaN value is drawn in; an alpha below 0,
+ *           as it is until set, for the faint ink, and an alpha of 0 for
+ *           nothing)
  *
  * One line:
  *   bool    visible ownAxis axisFixed pickable legend emphasised
- *   bool    markerFilled
+ *   bool    markerFilled colourByValue
  *   number  scale shift width (0: the style's lineWidth)
  *           markerSize (0: the style's markerSize)
+ *           colourValue (its value on the colour axis, while colourByValue;
+ *           NaN, as it is until set, for none)
  *   text    axisLabel legendGroup markers ("" the figure's, "on" "off")
  *           dash ("solid" "dashed" "dotted")
  *           marker ("circle" "square" "diamond" "cross" "plus")
@@ -588,7 +687,8 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * The frame's measurements, every one a number: tickPixels tickMinorPixels
  *   titlePixels axisNamePixels legendPixels notePixels gapXS gapS gapM gapL
  *   s3 s9 labelMargin accentWidth ruleWidth tickLength exponentRaise
- *   lineWidth markerSize dashLength dashGap dotGap radius pointerSize legendSwatch
+ *   lineWidth markerSize dashLength dashGap dotGap binFill bandFill radius pointerSize
+ *   legendSwatch
  *   dragDistance tickTarget denseFactor
  * and the legend's: legendRows (0: as many as fit), legendWidth (the share of
  *   the pane's width it may take, 0.5), legendReach (1: of the figure's,
@@ -605,10 +705,11 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * A change of either scale or of the flip puts the view back, as the viewer's
  * does: a pan in decades and a pan in units have no reading that is both.
  *
- * The colour axis is what a scatter's values are coloured through: the ramp
- * `colourMap`, over `colourLow` to `colourHigh` -- or, while those have no
- * span, over every drawn scatter's values -- drawn as a bar right of the pane
- * while `colourBar` is on and a drawn scatter is coloured by its values.
+ * The colour axis is what a scatter's values are coloured through, and a
+ * line's while it is `colourByValue`: the ramp `colourMap`, over `colourLow`
+ * to `colourHigh` -- or, while those have no span, over every drawn scatter's
+ * and line's values -- drawn as a bar right of the pane while `colourBar` is
+ * on and anything drawn is coloured by a value.
  * `pointGestures` lets a click select the point under it, Shift and a click
  * add or remove it, and Shift and a right drag select what the band holds
  * (with Control, add it). `pointDrawing` is how a scatter reaches the host:
@@ -836,6 +937,19 @@ PLOTCORE_API const double* plotcore_scene_line_bars(const plotcore_scene* scene,
  * PLOTCORE_FORM_VALUES as well. For a host whose axes are its own. */
 PLOTCORE_API const double* plotcore_scene_line_bar_values(const plotcore_scene* scene,
                                                           int64_t index);
+/* A line's area as triangles, three x, y pairs each, `area_points` points;
+ * and as rings, each a closed polygon that does not repeat its first point,
+ * which a host fills with the nonzero rule. Asked for with
+ * PLOTCORE_FORM_AREAS. */
+PLOTCORE_API const double* plotcore_scene_line_area(const plotcore_scene* scene, int64_t index);
+PLOTCORE_API int64_t plotcore_scene_line_ring_length(const plotcore_scene* scene, int64_t index,
+                                                     int64_t ring);
+PLOTCORE_API const double* plotcore_scene_line_ring(const plotcore_scene* scene, int64_t index,
+                                                    int64_t ring);
+/* The same ring in the data's own units, when the scene was asked for
+ * PLOTCORE_FORM_VALUES as well. */
+PLOTCORE_API const double* plotcore_scene_line_ring_values(const plotcore_scene* scene,
+                                                           int64_t index, int64_t ring);
 /* A scatter's markers, as plotcore_scene_line_markers has them: each one's
  * colour as red, green, blue and alpha, not premultiplied, when `coloured`
  * says they have their own; which point each is, by its element; and where

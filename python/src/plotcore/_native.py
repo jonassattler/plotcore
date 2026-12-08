@@ -30,7 +30,7 @@ from ctypes import (
 )
 from pathlib import Path
 
-ABI_VERSION = 4
+ABI_VERSION = 5
 
 
 class Rgba(Structure):
@@ -74,6 +74,9 @@ class LineInfo(Structure):
         ("marker_shape", c_int32),
         ("marker_filled", c_int32),
         ("marker_edge", c_double),
+        ("fill", Rgba),
+        ("area_points", c_int64),
+        ("ring_count", c_int64),
     ]
 
 
@@ -180,6 +183,7 @@ _DECLARATIONS = {
     "plotcore_ramp_count": (c_int32, []),
     "plotcore_ramp_name": (c_char_p, [c_int32]),
     "plotcore_palette": (c_int32, [c_char_p, c_int32, POINTER(Rgba), c_int32]),
+    "plotcore_ramp_colour": (_status, [c_char_p, c_double, c_int32, POINTER(Rgba)]),
     "plotcore_figure_new": (_figure, []),
     "plotcore_figure_free": (None, [_figure]),
     "plotcore_add_line": (_status, [_figure, _doubles, c_int64, c_char_p, POINTER(c_int32)]),
@@ -203,6 +207,27 @@ _DECLARATIONS = {
         _status,
         [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
     ),
+    "plotcore_add_path": (
+        _status,
+        [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_bins": (
+        _status,
+        [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_band": (
+        _status,
+        [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_grid": (
+        _status,
+        [_figure, _doubles, c_int64, _doubles, c_int64, _doubles, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_set_grid": (
+        _status,
+        [_figure, c_int32, _doubles, c_int64, _doubles, c_int64, _doubles],
+    ),
+    "plotcore_set_grid_mask": (_status, [_figure, c_int32, _bytes, c_int64, Rgba, c_int32]),
     "plotcore_begin_points": (_status, [_figure, c_int64, c_char_p, POINTER(c_int32)]),
     "plotcore_append_points": (_status, [_figure, c_int32, _doubles, _doubles, c_int64]),
     "plotcore_set_point_values": (_status, [_figure, c_int32, _doubles, c_int64]),
@@ -312,6 +337,10 @@ _DECLARATIONS = {
     "plotcore_scene_line_bar_count": (c_int64, [_scene, c_int64]),
     "plotcore_scene_line_bars": (_doubles, [_scene, c_int64]),
     "plotcore_scene_line_bar_values": (_doubles, [_scene, c_int64]),
+    "plotcore_scene_line_area": (_doubles, [_scene, c_int64]),
+    "plotcore_scene_line_ring_length": (c_int64, [_scene, c_int64, c_int64]),
+    "plotcore_scene_line_ring": (_doubles, [_scene, c_int64, c_int64]),
+    "plotcore_scene_line_ring_values": (_doubles, [_scene, c_int64, c_int64]),
     "plotcore_scene_line_marker_colours": (_doubles, [_scene, c_int64]),
     "plotcore_scene_line_marker_elements": (_longs, [_scene, c_int64]),
     "plotcore_scene_line_marker_values": (_doubles, [_scene, c_int64]),

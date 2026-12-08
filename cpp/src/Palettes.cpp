@@ -305,6 +305,15 @@ Rgba rampColor(const std::vector<Rgba>& stops, double position)
     return mix(stops[lower], stops[upper], at - static_cast<double>(lower));
 }
 
+std::optional<Rgba> rampColour(std::string_view name, double position, bool reversed)
+{
+    const std::optional<std::vector<Rgba>> stops = ramp(name);
+    if (!stops.has_value() || std::isnan(position)) {
+        return std::nullopt;
+    }
+    return rampColor(*stops, reversed ? 1.0 - position : position);
+}
+
 // The colour line `position` takes from the palette `stops`, which repeats
 // (Theme.categoricalColor). rampColor's counterpart, and the difference
 // between them is the whole difference between the two kinds of cycle: a

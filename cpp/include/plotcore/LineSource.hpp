@@ -32,12 +32,23 @@
 // moved, scaled, stacked and hidden as a line is, and the axes are drawn over
 // both. What a figure asks of one is its extent, as of any line, and its points
 // (drawPoints); a source with no scatters answers neither, and has none.
+//
+// The other kinds are the same bargain. A path is points drawn in the order
+// given, which a contour needs and a line's x that never goes back cannot
+// give; bins are a histogram, counts between edges, drawn as filled bars from
+// zero rather than as a stroke through a step; a band is the area between two
+// curves on a line's x, folded into the pane's columns as a line's bars are;
+// each kind is a question with an answer that is no such line, so a source
+// that has none of them answers nothing and is asked nothing more.
 
 #include "plotcore/Camera.hpp"
 #include "plotcore/Levels.hpp"
 #include "plotcore/Projection.hpp"
 #include "plotcore/Scatter.hpp"
 
+#include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 
 namespace plotcore {
@@ -67,12 +78,61 @@ struct DrawnColumns
     int count = 0;
 };
 
-/// What a line is: elements along an x the plot gives them, or points that
-/// each carry an x of their own.
+/// What a line is: elements along an x the plot gives them, points that each
+/// carry an x of their own, points drawn as a stroke in the order given, a
+/// histogram's bins, the area between two curves along a line's x, or a map
+/// of values on a grid of nodes.
 enum class LineKind
 {
     Line,
     Points,
+    Path,
+    Bins,
+    Band,
+    Grid,
+};
+
+/// A path's points, in the order they are drawn: an x and a y each, NaN in
+/// either a break. Borrowed from the source, on the terms of drawPoints.
+struct PathPoints
+{
+    std::span<const double> x;
+    std::span<const double> y;
+};
+
+/// A histogram: a count a bin, NaN for none, and one more edge than counts,
+/// ascending. Borrowed from the source, on the terms of drawPoints.
+struct BinCounts
+{
+    std::span<const double> edges;
+    std::span<const double> counts;
+};
+
+/// A map of values: a value a node of the grid `x` by `y`, each axis's nodes
+/// finite and ascending, the values along x first -- the value at (x[i], y[j])
+/// is values[j * x.size() + i], a row of the map a y, as an image is held --
+/// NaN for none. A node is the middle of its tile. `mask` is empty or a flag a
+/// value: the tiles it marks are veiled in `maskColour`, or hatched in it.
+/// Borrowed from the source, on the terms of drawPoints.
+struct GridValues
+{
+    std::span<const double> x;
+    std::span<const double> y;
+    std::span<const double> values;
+    std::span<const std::uint8_t> mask;
+    Rgba maskColour;
+    bool hatch = false;
+};
+
+/// A place along a band: its x, and the two curves there -- one sample's, with
+/// its element, or the least low and the greatest high of a column of many,
+/// with none. NaN in either is a break.
+struct BandStation
+{
+    double x = 0.0;
+    double low = 0.0;
+    double high = 0.0;
+    long long element = -1;
 };
 
 class LineSource
@@ -186,9 +246,10 @@ public:
         (void)line;
         return LineKind::Line;
     }
-    /// What a scatter's points are coloured by, as an extent: the colour axis
-    /// is drawn against these, as the y axis is against `extent`. Asked once
-    /// per scatter per frame; not finite for one with no values.
+    /// What a scatter's points or a map's tiles are coloured by, as an extent:
+    /// the colour axis is drawn against these, as the y axis is against
+    /// `extent`. Asked once per line per frame; not finite for one with no
+    /// values.
     [[nodiscard]] virtual LineExtent valueExtent(int line) const
     {
         (void)line;
@@ -207,6 +268,35 @@ public:
         (void)xLog;
         (void)yLog;
         return nullptr;
+    }
+    /// A path's points, or nothing for a line that is not one. Held whole: a
+    /// contour is a few thousand points, and a frame walks them all.
+    [[nodiscard]] virtual std::optional<PathPoints> drawPath(int line) const
+    {
+        (void)line;
+        return std::nullopt;
+    }
+    /// A histogram's bins, or nothing for a line that is not one.
+    [[nodiscard]] virtual std::optional<BinCounts> drawBins(int line) const
+    {
+        (void)line;
+        return std::nullopt;
+    }
+    /// A map's grid and values, or nothing for a line that is not one.
+    [[nodiscard]] virtual std::optional<GridValues> drawGrid(int line) const
+    {
+        (void)line;
+        return std::nullopt;
+    }
+    /// A band where the columns of `grid` show it, in order along x: a station
+    /// a sample where a column holds a sample or two, a column's fold where it
+    /// holds more, and the sample beyond each end of the columns, so the band
+    /// reaches past the pane. Nothing for a line that is not one.
+    [[nodiscard]] virtual std::vector<BandStation> drawBand(int line, const ColumnGrid& grid) const
+    {
+        (void)line;
+        (void)grid;
+        return {};
     }
 };
 

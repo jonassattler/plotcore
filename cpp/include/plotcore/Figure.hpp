@@ -141,6 +141,13 @@ struct FigureStyle
     double dashLength = 6.0;
     double dashGap = 4.0;
     double dotGap = 3.0;
+    /// How strongly a histogram's bars are filled, as a fraction of its
+    /// colour's: enough to read as an area, little enough that a line drawn
+    /// over them reads through.
+    double binFill = 0.35;
+    /// ...and a band, which is read through rather than read: lighter, so the
+    /// lines drawn over it and a band inside another both show.
+    double bandFill = 0.25;
     /// Theme.radiusS: the corners of a veil.
     double radius = 2.0;
     /// How much of the pane a pointer covers, down and to the right of its
@@ -447,8 +454,13 @@ struct FigureSettings
     double colourHigh = 0.0;
     std::string colourLabel;
     /// Whether the colour axis is drawn, as a bar right of the pane, while a
-    /// drawn scatter is coloured by its values.
+    /// drawn scatter or line is coloured by its values.
     bool colourBar = true;
+    /// What a point or a line coloured by a value is drawn in where the value
+    /// is NaN, or one the colour axis cannot place (at or below zero on a
+    /// logarithmic one): none is the faint ink, and a colour with no alpha
+    /// leaves it undrawn.
+    std::optional<Rgba> colourMissing;
 };
 
 /// What a reader chooses about one line.
@@ -501,6 +513,12 @@ struct LineSettings
     MarkerShape marker = MarkerShape::Circle;
     bool markerFilled = true;
     double markerSize = 0.0;
+    /// On the colour axis, as a scatter's points are: coloured by `colourValue`
+    /// through the map, counted in its window, and named on its bar -- a run of
+    /// a study coloured by the parameter it was run at. Over `colour`. A NaN
+    /// value is FigureSettings::colourMissing.
+    bool colourByValue = false;
+    double colourValue = std::numeric_limits<double>::quiet_NaN();
 };
 
 /// Which button a press came from.
@@ -732,8 +750,24 @@ struct DrawnLine
     std::vector<long long> markerElements;
     /// ...and where, in the data's own units, for the host `values` is for.
     std::vector<Point> markerValues;
-    /// A scatter drawn as an image of the pane, in place of markers.
+    /// A scatter drawn as an image of the pane, in place of markers; a map,
+    /// which is never drawn otherwise -- a host that asks for no images is
+    /// handed nothing of one. A map's image is the ground the rest is drawn
+    /// on: a host paints every map's image first, then every line's area,
+    /// then every line, a scatter's image in its place among them.
     std::optional<PaneImage> image;
+    /// An area -- a histogram's bars, a band -- filled in `fill`, under every line: a
+    /// host paints every line's area first, and then every line. As
+    /// triangles, three points each, for a host that fills them...
+    Rgba fill = Rgba::of(0.0, 0.0, 0.0, 0.0);
+    std::vector<Point> area;
+    /// ...and as closed rings, one a stretch with nothing missing, for a host
+    /// that fills a path; a ring does not repeat its first point. Its edge is
+    /// the line's runs.
+    std::vector<std::vector<Point>> rings;
+    /// ...and the rings again in the data's own units, for the host `values`
+    /// is for.
+    std::vector<std::vector<Point>> ringValues;
     /// The runs again in the data's own units, point for point: x as the x
     /// axis reads it and y as `y` reads it. For a host whose axes are its own
     /// -- matplotlib's -- and which is handed values to draw rather than
@@ -895,6 +929,11 @@ struct SceneOptions
     /// Whether this host paints DrawnLine::image. One that does not is handed
     /// markers, every one, whatever FigureSettings::pointDrawing says.
     bool images = true;
+    /// Whether this host fills DrawnLine::area or `rings` in DrawnLine::fill:
+    /// both, since a host that strokes its own lines may still fill only
+    /// triangles, and an area is no more bars than the pane has columns; and
+    /// `ringValues` with `values`. One that does not is handed the edge alone.
+    bool areas = true;
 };
 
 /// A sample to draw the crosshair on, named rather than pointed at: the line,
@@ -1221,12 +1260,56 @@ private:
     /// Where the point (`x`, `y`) of the line drawn at `position` is drawn, in
     /// pane pixels from its corner.
     [[nodiscard]] Point placeOn(int position, const PlotView& pane, double x, double y) const;
+
+    // The kinds that are neither a line nor a scatter -- a path -- each drawn,
+    // read, picked and fitted by one function that asks which kind it is,
+    // in FigureKinds.cpp, rather than by a branch in every loop over the lines.
+
+    /// Whether a line of `kind` is one of those.
+    [[nodiscard]] static bool shaped(LineKind kind)
+    {
+        return kind != LineKind::Line && kind != LineKind::Points;
+    }
+    /// The line drawn at `position`, of one of those kinds, drawn for a scene.
+    void drawShape(int position, const PlotView& upright, const PlotView& pane,
+                   const LineWindow& window, const Layout& layout, const SceneRequest& request,
+                   DrawnLine& out);
+    /// What the line drawn at `position` has nearest (`px`, `py`), in pane
+    /// pixels from its corner: where, what, and how far.
+    struct ShapePick
+    {
+        double x = 0.0;
+        double y = 0.0;
+        double px = 0.0;
+        double py = 0.0;
+        long long element = -1;
+        double value = std::numeric_limits<double>::quiet_NaN();
+        /// From the pointer, in pixels.
+        double distance = std::numeric_limits<double>::infinity();
+        /// Whether what it found is under the pointer, which beats anything
+        /// only near it, as a scatter's dot does.
+        bool covers = false;
+        /// What it is read as, where that is a span rather than a value: a
+        /// bin's edges, a band's two curves.
+        std::optional<Span> xRange;
+        std::optional<Span> yRange;
+    };
+    [[nodiscard]] std::optional<ShapePick> pickShape(int position, const PlotView& pane, double px,
+                                                     double py) const;
+    /// The least and greatest y the line drawn at `position` has over x from
+    /// `low` to `high`, for setXView; nothing when it has none there.
+    [[nodiscard]] std::optional<Span> shapeYWithin(int position, double low, double high) const;
     /// The selection of `line` as `tree` sees it, worked out again when either
     /// has changed; null when nothing of it is selected.
     [[nodiscard]] const PointSelection* selectionOf(int line, const PointTree& tree);
     /// What the colour axis runs between, on which scale, and whether any drawn
     /// scatter is coloured through it.
     [[nodiscard]] bool colourWindow(double& low, double& high) const;
+    /// What `value` is drawn in on the colour axis, or colourMissing.
+    [[nodiscard]] Rgba valueColour(double value) const;
+    /// What line `line`, drawn `position`th, is drawn in: its value's colour
+    /// when it is on the colour axis, else its own or its series'.
+    [[nodiscard]] Rgba lineColour(int line, int position) const;
     /// What the band between two pane points holds, by scatter: each a set
     /// of its elements as bits.
     [[nodiscard]] std::vector<std::pair<int, std::vector<std::uint64_t>>> bandPoints(Point from,
@@ -1257,7 +1340,7 @@ private:
         Span x;
         double xPositive = 0.0;
         LineKind kind = LineKind::Line;
-        /// A scatter's values, which the colour axis runs over.
+        /// A scatter's values or a map's, which the colour axis runs over.
         LineExtent values;
     };
     std::vector<Drawn> drawn_;

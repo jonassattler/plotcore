@@ -9,6 +9,7 @@
 
 #include "plotcore/Figure.hpp"
 #include "plotcore/Format.hpp"
+#include "plotcore/Palettes.hpp"
 #include "plotcore/Plot.hpp"
 #include "plotcore/Ticks.hpp"
 
@@ -3986,6 +3987,109 @@ TEST_CASE("a picture draws a scatter again at its own size", "[points][figure]")
     CHECK(again.area.width == pane.area.width);
 }
 
+TEST_CASE("a line on the colour axis is drawn in its value's colour, and the bar is drawn for it",
+          "[colour][figure]")
+{
+    Figure figure =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 1.0, 1.0), ramp(50, 2.0, 1.0), ramp(50, 3.0, 1.0)});
+    const Scene plain = figure.scene();
+    CHECK_FALSE(plain.colourAxis.has_value());
+    const double values[] = {2.0, 8.0, std::nan("")};
+    for (int line = 0; line < 3; ++line) {
+        LineSettings own = figure.lineSettings(line);
+        own.colourByValue = true;
+        own.colourValue = values[line];
+        figure.setLineSettings(line, own);
+    }
+    FigureSettings settings = figure.settings();
+    settings.colourLabel = "parameter";
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    // The bar is drawn for lines alone, over their values, and the one with
+    // none takes no part in the window.
+    REQUIRE(scene.colourAxis.has_value());
+    CHECK(scene.colourAxis->window.low == 2.0);
+    CHECK(scene.colourAxis->window.high == 8.0);
+    CHECK(scene.colourAxis->label == "parameter");
+    const std::vector<Rgba> stops = *ramp("viridis");
+    const Chrome chrome = chromeFor(true, false);
+    const auto same = [](const Rgba& a, const Rgba& b) {
+        return a.red == Approx(b.red) && a.green == Approx(b.green) && a.blue == Approx(b.blue);
+    };
+    CHECK(same(drawnOf(scene, 0).colour, stops.front()));
+    CHECK(same(drawnOf(scene, 1).colour, stops.back()));
+    CHECK(same(drawnOf(scene, 2).colour, chrome.faint));
+    // A line not on it keeps its series' colour, as it was drawn before.
+    CHECK(same(drawnOf(scene, 3).colour, drawnOf(plain, 3).colour));
+    // The legend says what each line was drawn in.
+    REQUIRE(scene.legend.size() == 4);
+    CHECK(same(scene.legend[1].colour, stops.back()));
+
+    // A colour for what has no value; and a value moved moves the window.
+    settings.colourMissing = Rgba::of(1.0, 0.0, 0.0, 1.0);
+    figure.setSettings(settings);
+    LineSettings moved = figure.lineSettings(1);
+    moved.colourValue = 5.0;
+    figure.setLineSettings(1, moved);
+    const Scene again = figure.scene();
+    CHECK(same(drawnOf(again, 2).colour, Rgba::of(1.0, 0.0, 0.0, 1.0)));
+    CHECK(again.colourAxis->window.high == 5.0);
+
+    // Both written in a view and read back.
+    const std::string state = figure.state();
+    CHECK(state.find("\"colourMissing\":\"#ff0000\"") != std::string::npos);
+    CHECK(state.find("\"colourByValue\":true") != std::string::npos);
+    Figure back =
+        figureOf({ramp(50, 0.0, 1.0), ramp(50, 1.0, 1.0), ramp(50, 2.0, 1.0), ramp(50, 3.0, 1.0)});
+    REQUIRE(back.restore(state));
+    CHECK(back.settings().colourMissing.has_value());
+    CHECK(back.lineSettings(1).colourByValue);
+    CHECK(back.lineSettings(1).colourValue == 5.0);
+    CHECK(std::isnan(back.lineSettings(2).colourValue));
+}
+
+TEST_CASE("a point with no value is drawn in colourMissing, and one with no alpha is not seen",
+          "[colour][points][figure]")
+{
+    const Cloud c = cloud(200, 43);
+    Figure figure = scatterOf(c);
+    std::vector<double> values = ramp(200, 1.0, 1.0);
+    values[7] = std::nan("");
+    figure.plot().setPointValues(0, values.data(), 200);
+    FigureSettings settings = figure.settings();
+    settings.colourMissing = Rgba::of(0.0, 0.0, 0.0, 0.0);
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    bool seen = false;
+    for (std::size_t i = 0; i < dots.markers.size(); ++i) {
+        if (dots.markerElements[i] == 7) {
+            seen = true;
+            CHECK(dots.markerColours[i].alpha == 0.0);
+        }
+        else {
+            CHECK(dots.markerColours[i].alpha > 0.0);
+        }
+    }
+    CHECK(seen);
+}
+
+TEST_CASE("rampColour gives a host the colour axis's colours", "[colour]")
+{
+    const std::vector<Rgba> stops = *ramp("inferno");
+    const auto same = [](const Rgba& a, const Rgba& b) {
+        return a.red == Approx(b.red) && a.green == Approx(b.green) && a.blue == Approx(b.blue);
+    };
+    CHECK(same(*rampColour("inferno", 0.0), stops.front()));
+    CHECK(same(*rampColour("inferno", 1.0), stops.back()));
+    CHECK(same(*rampColour("inferno", 0.3), rampColor(stops, 0.3)));
+    CHECK(same(*rampColour("inferno", 0.0, true), stops.back()));
+    CHECK(same(*rampColour("inferno", 2.0), stops.back()));
+    CHECK_FALSE(rampColour("rainbow", 0.5).has_value());
+    CHECK_FALSE(rampColour("inferno", std::nan("")).has_value());
+}
+
 TEST_CASE("the colour axis is written in a view and read back, and the selection is not",
           "[points][figure]")
 {
@@ -5758,4 +5862,754 @@ TEST_CASE("labels that would overlap one drawn before them are left out, the top
     }
     // The selected point is drawn on top, and so is its label: the first.
     CHECK(labels.front().text.text == "#12345");
+}
+
+// --- paths --------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one path through `x` and `y`, with no legend.
+Figure pathOf(const std::vector<double>& x, const std::vector<double>& y, double width = 800.0,
+              double height = 500.0)
+{
+    Figure figure;
+    figure.plot().addPath(x.data(), y.data(), static_cast<long long>(x.size()), "contour");
+    figure.setSize(width, height);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    settings.markers = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+} // namespace
+
+TEST_CASE("a path is drawn in the order given, turning back and closing on itself",
+          "[path][figure]")
+{
+    // A square walked round and back to its start, then out and back again.
+    const std::vector<double> x{0.0, 4.0, 4.0, 0.0, 0.0, 2.0, 0.5};
+    const std::vector<double> y{0.0, 0.0, 4.0, 4.0, 0.0, 2.0, 2.0};
+    Figure figure = pathOf(x, y);
+    SceneRequest request;
+    request.geometry.values = true;
+    const Scene scene = figure.scene(request);
+    REQUIRE(scene.lines.size() == 1);
+    const DrawnLine& path = scene.lines.front();
+    CHECK(path.kind == LineKind::Path);
+    REQUIRE(path.runs.size() == 1);
+    REQUIRE(path.runs.front().size() == x.size());
+    // Point for point as given, the closing point where the first was.
+    CHECK(path.runs.front()[4].x() == Approx(path.runs.front()[0].x()));
+    CHECK(path.runs.front()[4].y() == Approx(path.runs.front()[0].y()));
+    CHECK(path.runs.front()[6].x() < path.runs.front()[5].x());
+    REQUIRE(path.values.size() == 1);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        CHECK(path.values.front()[i].x() == Approx(x[i]).margin(1e-9));
+        CHECK(path.values.front()[i].y() == Approx(y[i]).margin(1e-9));
+    }
+    CHECK_FALSE(path.triangles.empty());
+    // What the axes run over is what its points span.
+    CHECK(figure.plot().xExtent(0).low == 0.0);
+    CHECK(figure.plot().xExtent(0).high == 4.0);
+    CHECK(figure.plot().extent(0).maximum == 4.0);
+    CHECK(figure.plot().length(0) == 7);
+}
+
+TEST_CASE("a NaN breaks a path, and a path that leaves the pane is cut where it leaves",
+          "[path][figure]")
+{
+    std::vector<double> x;
+    std::vector<double> y;
+    for (int i = 0; i <= 40; ++i) {
+        x.push_back(i);
+        y.push_back(i % 2 == 0 ? 0.0 : 1.0);
+    }
+    y[20] = std::nan("");
+    Figure figure = pathOf(x, y);
+    CHECK(figure.scene().lines.front().runs.size() == 2);
+    // Looking at the middle: what is drawn reaches a little past the pane and
+    // no further, in runs cut at each edge.
+    figure.setViewRange(5.0, 15.0, -0.5, 1.5);
+    const Scene close = figure.scene();
+    const DrawnLine& path = close.lines.front();
+    REQUIRE_FALSE(path.runs.empty());
+    for (const std::vector<Point>& run : path.runs) {
+        for (const Point& at : run) {
+            CHECK(at.x() >= close.area.x - 8.0 - 1e-9);
+            CHECK(at.x() <= close.area.x + close.area.width + 8.0 + 1e-9);
+        }
+    }
+    // Flipped, the same path runs up the pane.
+    FigureSettings settings = figure.settings();
+    settings.flipped = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene up = figure.scene();
+    const std::vector<Point>& first = up.lines.front().runs.front();
+    CHECK(first.back().y() < first.front().y());
+}
+
+TEST_CASE("a path is thinned within half a device pixel, and marks its points only while none is "
+          "left out",
+          "[path][figure]")
+{
+    // A hundred thousand points round a circle: far more than the pane can
+    // tell apart.
+    const int n = 100000;
+    std::vector<double> x(n);
+    std::vector<double> y(n);
+    for (int i = 0; i < n; ++i) {
+        const double t = 2.0 * std::numbers::pi * i / (n - 1);
+        x[static_cast<std::size_t>(i)] = std::cos(t);
+        y[static_cast<std::size_t>(i)] = std::sin(t);
+    }
+    Figure dense = pathOf(x, y);
+    FigureSettings settings = dense.settings();
+    settings.markers = true;
+    dense.setSettings(settings);
+    const Scene drawn = dense.scene();
+    const DrawnLine& circle = drawn.lines.front();
+    REQUIRE(circle.runs.size() == 1);
+    CHECK(circle.runs.front().size() < 4000);
+    CHECK(circle.runs.front().size() > 200);
+    CHECK(circle.markers.empty());
+    // A few points far apart: each drawn, and each marked.
+    Figure sparse = pathOf({0.0, 1.0, 2.0, 1.0}, {0.0, 1.0, 0.0, -1.0});
+    sparse.setSettings(settings);
+    const Scene thin = sparse.scene();
+    const DrawnLine& few = thin.lines.front();
+    CHECK(few.runs.front().size() == 4);
+    CHECK(few.markers.size() == 4);
+}
+
+TEST_CASE("a path is picked by its segments, read at the nearer end, and named in the readout",
+          "[path][figure]")
+{
+    Figure figure = pathOf({0.0, 10.0, 10.0}, {0.0, 0.0, 10.0});
+    const Scene scene = figure.scene();
+    const std::vector<Point>& run = scene.lines.front().runs.front();
+    // Two thirds of the way along the first segment, a few pixels off it: far
+    // from either end, and on the path all the same.
+    const Point a = run[0];
+    const Point b = run[1];
+    const double px = a.x() + (b.x() - a.x()) * 0.66;
+    const double py = a.y() - 3.0;
+    const std::optional<Picked> picked = figure.pointAt(px, py);
+    REQUIRE(picked.has_value());
+    CHECK(picked->line == 0);
+    CHECK(picked->element == 1);
+    CHECK(picked->x == 10.0);
+    CHECK(picked->y == 0.0);
+    CHECK_FALSE(figure.pointAt(px, py - 40.0).has_value());
+    figure.hover(px, py);
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.line == 0);
+    CHECK(read.reading.element == 1);
+    bool named = false;
+    for (const TextItem& text : read.texts()) {
+        named = named || text.text.starts_with("contour   x ");
+    }
+    CHECK(named);
+}
+
+TEST_CASE("a path fits y over a window of x, takes a dash, and keeps its x its own",
+          "[path][figure]")
+{
+    Figure figure = pathOf({0.0, 1.0, 2.0, 3.0, 4.0}, {5.0, -5.0, 1.0, 2.0, 3.0});
+    figure.setXView(1.5, 4.5);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low > -5.0);
+    CHECK(fitted.y.low < 1.0);
+    CHECK(fitted.y.high > 3.0);
+    CHECK(fitted.y.high < 5.0);
+    figure.resetView();
+    const std::size_t solid = figure.scene().lines.front().runs.size();
+    LineSettings own = figure.lineSettings(0);
+    own.dash = Dash::Dashed;
+    figure.setLineSettings(0, own);
+    CHECK(figure.scene().lines.front().runs.size() > solid + 10);
+    const double t[] = {0.0, 1.0, 2.0, 3.0, 4.0};
+    CHECK_THROWS_AS(figure.plot().setLineTime(0, t, 5), std::logic_error);
+    CHECK_THROWS_AS(figure.plot().setLineIndexAxis(0, 0.0, 1.0), std::logic_error);
+    const std::uint8_t flags[] = {1, 1, 0, 0, 0};
+    CHECK_THROWS_AS(figure.plot().setLineDashed(0, flags, 5), std::logic_error);
+    CHECK_THROWS_AS(figure.plot().setLineReader(0, LineReader{}), std::logic_error);
+    CHECK(figure.plot().sampleAt(0, 2) == std::optional<Point>(Point(2.0, 1.0)));
+}
+
+// --- bins ---------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one histogram, with no legend.
+Figure binsOf(const std::vector<double>& edges, const std::vector<double>& counts)
+{
+    Figure figure;
+    figure.plot().addBins(edges.data(), counts.data(), static_cast<long long>(counts.size()),
+                          "histogram");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+/// The bars of a histogram's area: two triangles each, the first's corners
+/// its top left, top right and bottom right.
+std::vector<PaneRect> barsOf(const DrawnLine& line)
+{
+    std::vector<PaneRect> bars;
+    for (std::size_t i = 0; i + 5 < line.area.size(); i += 6) {
+        const Point& topLeft = line.area[i];
+        const Point& bottomRight = line.area[i + 2];
+        bars.push_back(PaneRect{topLeft.x(), topLeft.y(), bottomRight.x() - topLeft.x(),
+                                bottomRight.y() - topLeft.y()});
+    }
+    return bars;
+}
+
+} // namespace
+
+TEST_CASE("bins are drawn as filled bars from zero, each stretch one ring and its outline",
+          "[bins][figure]")
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    Figure figure = binsOf({0.0, 1.0, 2.0, 3.0, 4.0, 5.0}, {1.0, 3.0, nan, 2.0, 2.0});
+    CHECK(figure.plot().kind(0) == LineKind::Bins);
+    // Zero is part of what it spans: its bars rise from it.
+    CHECK(figure.plot().extent(0).minimum == 0.0);
+    CHECK(figure.plot().extent(0).maximum == 3.0);
+    CHECK(figure.plot().xExtent(0).low == 0.0);
+    CHECK(figure.plot().xExtent(0).high == 5.0);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.lines.size() == 1);
+    const DrawnLine& bins = scene.lines.front();
+    CHECK(bins.kind == LineKind::Bins);
+    CHECK(bins.fill.alpha == Approx(bins.colour.alpha * FigureStyle{}.binFill));
+    // Four bars, two stretches either side of the bin with no count.
+    const std::vector<PaneRect> bars = barsOf(bins);
+    REQUIRE(bars.size() == 4);
+    REQUIRE(bins.rings.size() == 2);
+    REQUIRE(bins.runs.size() == 2);
+    // Every bar stands on zero; the second is three times the first.
+    const double zero = bars[0].y + bars[0].height;
+    for (const PaneRect& bar : bars) {
+        CHECK(bar.y + bar.height == Approx(zero));
+    }
+    CHECK(bars[1].height == Approx(bars[0].height * 3.0));
+    // The two bins of one count are one edge along the top: a ring of four
+    // corners, and its outline closed on itself.
+    CHECK(bins.rings[1].size() == 4);
+    CHECK(bins.runs[1].size() == 5);
+    CHECK(bins.runs[1].front().x() == bins.runs[1].back().x());
+    REQUIRE(bins.ringValues.size() == 2);
+    CHECK(bins.ringValues[0].front().x() == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("bins narrower than a device pixel are merged, and the tallest is never lost",
+          "[bins][figure]")
+{
+    const int n = 100000;
+    std::vector<double> edges(n + 1);
+    std::vector<double> counts(n);
+    for (int i = 0; i <= n; ++i) {
+        edges[static_cast<std::size_t>(i)] = i;
+    }
+    for (int i = 0; i < n; ++i) {
+        counts[static_cast<std::size_t>(i)] = (i * 7919) % 100;
+    }
+    counts[54321] = 1000.0;
+    Figure figure = binsOf(edges, counts);
+    const Scene scene = figure.scene();
+    const DrawnLine& bins = scene.lines.front();
+    const std::vector<PaneRect> bars = barsOf(bins);
+    CHECK(bars.size() <= static_cast<std::size_t>(scene.area.width) + 2);
+    // Each a little over a pixel: merging stops past one.
+    CHECK(static_cast<double>(bars.size()) >= scene.area.width * 0.99);
+    double highest = std::numeric_limits<double>::infinity();
+    for (const PaneRect& bar : bars) {
+        highest = std::min(highest, bar.y);
+    }
+    const Point top = figure.pixelAt(0.0, 1000.0).value();
+    CHECK(highest == Approx(top.y()).margin(1e-6));
+}
+
+TEST_CASE("on a logarithmic x bins span their edges as the axis places them, and on a "
+          "logarithmic y they rise from below the pane",
+          "[bins][figure]")
+{
+    Figure figure = binsOf({-1.0, 0.1, 1.0, 10.0, 100.0}, {5.0, 1.0, 10.0, 100.0});
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene across = figure.scene();
+    // The bin from -1 has no place on the axis; the three after it, a decade
+    // each, are as wide as each other.
+    std::vector<PaneRect> bars = barsOf(across.lines.front());
+    REQUIRE(bars.size() == 3);
+    CHECK(bars[1].width == Approx(bars[0].width).epsilon(1e-6));
+    CHECK(bars[2].width == Approx(bars[0].width).epsilon(1e-6));
+    settings.yLog = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene up = figure.scene();
+    bars = barsOf(up.lines.front());
+    REQUIRE(bars.size() == 3);
+    for (const PaneRect& bar : bars) {
+        CHECK(bar.y + bar.height > up.area.y + up.area.height);
+    }
+}
+
+TEST_CASE("a bin is read as its edges and its count, and a window of x fits y to the bins in it "
+          "and to zero",
+          "[bins][figure]")
+{
+    Figure figure = binsOf({0.0, 1.0, 2.0, 3.0, 4.0}, {4.0, 8.0, 6.0, 2.0});
+    (void)figure.scene();
+    const Point inside = figure.pixelAt(1.5, 3.0).value();
+    figure.hover(inside.x(), inside.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.element == 1);
+    CHECK(read.reading.y == 8.0);
+    CHECK(read.reading.xText == "1\xE2\x80\x93"
+                                "2");
+    CHECK(read.reading.yText == "8");
+    const std::optional<Picked> picked = figure.pointAt(inside.x(), figure.pixelAt(1.5, 8.0)->y());
+    REQUIRE(picked.has_value());
+    CHECK(picked->element == 1);
+    figure.leave();
+    figure.setXView(2.5, 3.5);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low <= 0.0);
+    CHECK(fitted.y.high >= 6.0);
+    CHECK(fitted.y.high < 8.0);
+    const double edges[] = {0.0, 2.0, 1.0};
+    const double counts[] = {1.0, 1.0};
+    CHECK_THROWS_AS(figure.plot().addBins(edges, counts, 2), std::invalid_argument);
+}
+
+// --- bands --------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one band between `low` and `high`, with no legend.
+Figure bandOf(const std::vector<double>& low, const std::vector<double>& high)
+{
+    Figure figure;
+    figure.plot().addBand(low.data(), high.data(), static_cast<long long>(low.size()), "spread");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+/// The highest a ring of an area reaches on the pane, and the lowest.
+Span ringSpan(const DrawnLine& line)
+{
+    Span span{std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    for (const std::vector<Point>& ring : line.rings) {
+        for (const Point& at : ring) {
+            span.low = std::min(span.low, at.y());
+            span.high = std::max(span.high, at.y());
+        }
+    }
+    return span;
+}
+
+} // namespace
+
+TEST_CASE("a band is the area between its two curves, broken where either is NaN", "[band][figure]")
+{
+    std::vector<double> low(200);
+    std::vector<double> high(200);
+    for (std::size_t i = 0; i < low.size(); ++i) {
+        low[i] = std::sin(static_cast<double>(i) * 0.05);
+        high[i] = low[i] + 1.0;
+    }
+    high[100] = std::numeric_limits<double>::quiet_NaN();
+    Figure figure = bandOf(low, high);
+    CHECK(figure.plot().kind(0) == LineKind::Band);
+    CHECK(figure.plot().extent(0).minimum == Approx(-1.0).margin(1e-3));
+    CHECK(figure.plot().extent(0).maximum == Approx(2.0).margin(1e-3));
+    CHECK(figure.plot().xExtent(0).high == 199.0);
+    const Scene scene = figure.scene();
+    const DrawnLine& band = scene.lines.front();
+    CHECK(band.kind == LineKind::Band);
+    CHECK(band.fill.alpha == Approx(band.colour.alpha * FigureStyle{}.bandFill));
+    // Drawn as an area alone, in two pieces either side of the NaN.
+    CHECK(band.runs.empty());
+    CHECK(band.triangles.empty());
+    REQUIRE(band.rings.size() == 2);
+    CHECK_FALSE(band.area.empty());
+    double top = -std::numeric_limits<double>::infinity();
+    for (const std::vector<Point>& ring : band.ringValues) {
+        for (const Point& at : ring) {
+            top = std::max(top, at.y());
+        }
+    }
+    CHECK(top == Approx(2.0).margin(1e-3));
+    // A host that fills nothing is handed both curves, as lines.
+    SceneRequest request;
+    request.geometry.areas = false;
+    const Scene bare = figure.scene(request);
+    CHECK(bare.lines.front().rings.empty());
+    CHECK(bare.lines.front().runs.size() == 4);
+}
+
+TEST_CASE("a dense band is folded into the pane's columns, and a spike one sample wide stays",
+          "[band][figure]")
+{
+    const std::size_t n = 1000000;
+    std::vector<double> low(n);
+    std::vector<double> high(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        low[i] = std::sin(static_cast<double>(i) * 1e-4);
+        high[i] = low[i] + 0.5;
+    }
+    high[777777] = 10.0;
+    Figure figure = bandOf(low, high);
+    const Scene scene = figure.scene();
+    const DrawnLine& band = scene.lines.front();
+    REQUIRE(band.rings.size() == 1);
+    // A station a column along each curve, and a few past the ends.
+    CHECK(band.rings.front().size() <= 2 * static_cast<std::size_t>(scene.area.width) + 8);
+    const Point spike = figure.pixelAt(777777.0, 10.0).value();
+    CHECK(ringSpan(band).low == Approx(spike.y()).margin(0.5));
+}
+
+TEST_CASE("a band is read as its two curves at the pointer, and a window of x fits y to them",
+          "[band][figure]")
+{
+    std::vector<double> low(101);
+    std::vector<double> high(101);
+    for (std::size_t i = 0; i < low.size(); ++i) {
+        low[i] = static_cast<double>(i) / 10.0;
+        high[i] = low[i] + 2.0;
+    }
+    Figure figure = bandOf(low, high);
+    (void)figure.scene();
+    const Point inside = figure.pixelAt(40.0, 5.0).value();
+    figure.hover(inside.x(), inside.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.element == 40);
+    CHECK(read.reading.x == 40.0);
+    CHECK(read.reading.yText == "4\xE2\x80\x93"
+                                "6");
+    figure.leave();
+    figure.setXView(10.0, 20.0);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low <= 1.0);
+    CHECK(fitted.y.low > 0.0);
+    CHECK(fitted.y.high >= 4.0);
+    CHECK(fitted.y.high < 5.0);
+}
+
+TEST_CASE("a band runs along a line's x: its own time, and a time that doubles back",
+          "[band][figure]")
+{
+    std::vector<double> low{0.0, 1.0, 0.0, 1.0};
+    std::vector<double> high{2.0, 3.0, 2.0, 3.0};
+    Figure figure = bandOf(low, high);
+    const double time[] = {10.0, 20.0, 40.0, 80.0};
+    figure.plot().setLineTime(0, time, 4);
+    figure.resetView();
+    CHECK(figure.plot().xExtent(0).low == 10.0);
+    CHECK(figure.plot().xExtent(0).high == 80.0);
+    const Scene timed = figure.scene();
+    REQUIRE(timed.lines.front().ringValues.size() == 1);
+    CHECK(timed.lines.front().ringValues.front().front().x() == Approx(10.0));
+    const double back[] = {10.0, 30.0, 20.0, 40.0};
+    figure.plot().setLineTime(0, back, 4);
+    const Scene doubled = figure.scene();
+    REQUIRE(doubled.lines.front().ringValues.size() == 1);
+    CHECK(doubled.lines.front().ringValues.front().size() == 8);
+    CHECK_THROWS_AS(figure.plot().setLineReader(0, LineReader{}), std::logic_error);
+    CHECK(figure.plot().sampleAt(0, 1) == std::optional<Point>(Point(30.0, 2.0)));
+}
+
+// --- maps ---------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one map of `nx` by `ny` nodes, x from 0 by 1 and y from 0 by
+/// 2, the value at (i, j) being i + 10 j, with no legend.
+Figure mapOf(int nx, int ny)
+{
+    std::vector<double> xs(static_cast<std::size_t>(nx));
+    std::vector<double> ys(static_cast<std::size_t>(ny));
+    std::vector<double> values;
+    for (int i = 0; i < nx; ++i) {
+        xs[static_cast<std::size_t>(i)] = i;
+    }
+    for (int j = 0; j < ny; ++j) {
+        ys[static_cast<std::size_t>(j)] = 2.0 * j;
+        for (int i = 0; i < nx; ++i) {
+            values.push_back(i + 10.0 * j);
+        }
+    }
+    Figure figure;
+    figure.plot().addGrid(xs.data(), nx, ys.data(), ny, values.data(), "map");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+/// The four bytes of `image` at the pane point `at`, or none off it.
+std::optional<std::array<int, 4>> pixelOf(const PaneImage& image, Point at, double ratio = 1.0)
+{
+    const auto c = static_cast<long long>(std::floor((at.x() - image.at.x) * ratio));
+    const auto r = static_cast<long long>(std::floor((at.y() - image.at.y) * ratio));
+    if (c < 0 || r < 0 || c >= image.width || r >= image.height) {
+        return std::nullopt;
+    }
+    const std::size_t k = (static_cast<std::size_t>(r) * static_cast<std::size_t>(image.width) +
+                           static_cast<std::size_t>(c)) *
+                          4;
+    return std::array<int, 4>{image.rgba[k], image.rgba[k + 1], image.rgba[k + 2],
+                              image.rgba[k + 3]};
+}
+
+/// What `colour` is as premultiplied bytes.
+std::array<int, 4> bytesOf(const Rgba& colour)
+{
+    const auto byte = [](double value) { return static_cast<int>(std::lround(value * 255.0)); };
+    return {byte(colour.red * colour.alpha), byte(colour.green * colour.alpha),
+            byte(colour.blue * colour.alpha), byte(colour.alpha)};
+}
+
+} // namespace
+
+TEST_CASE("a map is an image of tiles round its nodes, coloured through the colour axis",
+          "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    CHECK(figure.plot().kind(0) == LineKind::Grid);
+    CHECK(figure.plot().length(0) == 12);
+    // It spans its nodes, and its outer tiles reach half a step past them.
+    const Scene scene = figure.scene();
+    CHECK(scene.x.low == 0.0);
+    CHECK(scene.x.high == 3.0);
+    CHECK(scene.y.low <= 0.0);
+    CHECK(scene.y.high >= 4.0);
+    const DrawnLine& map = scene.lines.front();
+    CHECK(map.kind == LineKind::Grid);
+    REQUIRE(map.image.has_value());
+    CHECK(map.runs.empty());
+    CHECK(map.markers.empty());
+    // The colour axis runs over the values, 0 to 23, and its bar is drawn.
+    REQUIRE(scene.colourAxis.has_value());
+    CHECK(scene.colourAxis->window.low == 0.0);
+    CHECK(scene.colourAxis->window.high == 23.0);
+    const std::vector<Rgba> viridis = ramp("viridis").value();
+    const auto at = [&](double x, double y) {
+        return pixelOf(*map.image, figure.pixelAt(x, y).value());
+    };
+    // The nodes on the pane's corners are on its edge: their tiles are read
+    // just inside it.
+    CHECK(at(0.2, 0.2) == bytesOf(rampColor(viridis, 0.0)));
+    CHECK(at(2.8, 3.8) == bytesOf(rampColor(viridis, 1.0)));
+    // Each tile is one colour to its edge, half way to the next node.
+    CHECK(at(1.45, 2.9) == bytesOf(rampColor(viridis, 11.0 / 23.0)));
+    CHECK(at(1.55, 3.1) == bytesOf(rampColor(viridis, 22.0 / 23.0)));
+    // Nothing past the outer tiles, which reach half a step past the nodes.
+    FigureSettings wider = figure.settings();
+    wider.fitXLow = -1.0;
+    wider.fitXHigh = 4.0;
+    wider.fitYLow = -2.0;
+    wider.fitYHigh = 6.0;
+    figure.setSettings(wider);
+    figure.resetView();
+    const Scene wide = figure.scene();
+    const auto past = pixelOf(*wide.lines.front().image, figure.pixelAt(-0.7, 0.0).value());
+    CHECK((!past.has_value() || (*past)[3] == 0));
+    CHECK(pixelOf(*wide.lines.front().image, figure.pixelAt(-0.3, 0.0).value()) ==
+          bytesOf(rampColor(viridis, 0.0)));
+    // A host that asks for no images is handed nothing of it.
+    SceneRequest request;
+    request.geometry.images = false;
+    CHECK_FALSE(figure.scene(request).lines.front().image.has_value());
+}
+
+TEST_CASE("a map's NaN is not drawn, or drawn in colourMissing", "[grid][figure]")
+{
+    const double xs[] = {0.0, 1.0};
+    const double ys[] = {0.0, 1.0};
+    const double values[] = {1.0, std::numeric_limits<double>::quiet_NaN(), 2.0, 3.0};
+    Figure figure;
+    figure.plot().addGrid(xs, 2, ys, 2, values, "holes");
+    figure.setSize(800.0, 500.0);
+    const auto hole = [&] {
+        const Scene scene = figure.scene();
+        return pixelOf(*scene.lines.front().image, figure.pixelAt(0.8, 0.2).value()).value();
+    };
+    CHECK(hole() == std::array<int, 4>{0, 0, 0, 0});
+    FigureSettings settings = figure.settings();
+    settings.colourMissing = Rgba::of(1.0, 0.0, 0.0, 1.0);
+    figure.setSettings(settings);
+    CHECK(hole() == std::array<int, 4>{255, 0, 0, 255});
+}
+
+TEST_CASE("on a logarithmic axis a map's tiles meet at the nodes' geometric means",
+          "[grid][figure]")
+{
+    const double xs[] = {-1.0, 1.0, 10.0, 100.0};
+    const double ys[] = {0.0, 1.0};
+    const double values[] = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0};
+    Figure figure;
+    figure.plot().addGrid(xs, 4, ys, 2, values, "logarithmic");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    settings.xLogBase = 10.0;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene scene = figure.scene();
+    CHECK(scene.x.low == Approx(1.0));
+    CHECK(scene.x.high == Approx(100.0));
+    // The node at or below zero has no tile there; the one at 10 is as wide as
+    // the one at 100 on the pane.
+    const Point one = figure.pixelAt(1.0, 0.0).value();
+    const Point ten = figure.pixelAt(10.0, 0.0).value();
+    const Point hundred = figure.pixelAt(100.0, 0.0).value();
+    CHECK(ten.x() - one.x() == Approx(hundred.x() - ten.x()));
+    // Each tile ends half way, on the pane, to the next node.
+    const DrawnLine& map = scene.lines.front();
+    REQUIRE(map.image.has_value());
+    const Point justBefore = figure.pixelAt(std::sqrt(10.0), 0.0).value();
+    const auto colourAt = [&](double dx) {
+        return pixelOf(*map.image, Point(justBefore.x() + dx, justBefore.y())).value();
+    };
+    CHECK(colourAt(-1.0) != colourAt(1.0));
+    CHECK(colourAt(-1.0) == colourAt(-20.0));
+    CHECK(colourAt(1.0) == colourAt(20.0));
+    figure.hover(ten.x(), ten.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.element == 2);
+    CHECK(read.reading.value == 2.0);
+}
+
+TEST_CASE("a map is read as the value under the pointer, and a line over it where nearer",
+          "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    const double lineY[] = {5.0, 5.0, 5.0, 5.0};
+    figure.plot().addLine(lineY, 4, "over");
+    figure.resetView();
+    (void)figure.scene();
+    const Point tile = figure.pixelAt(2.2, 2.3).value();
+    figure.hover(tile.x(), tile.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.line == 0);
+    CHECK(read.reading.element == 1 * 4 + 2);
+    CHECK(read.reading.x == 2.0);
+    CHECK(read.reading.y == 2.0);
+    CHECK(read.reading.value == 12.0);
+    CHECK_FALSE(read.reading.valueText.empty());
+    // Near the line over the map, the line is read.
+    const Point near = figure.pixelAt(2.0, 5.0).value();
+    figure.hover(near.x(), near.y() + 4.0);
+    CHECK(figure.scene().reading.line == 1);
+    // A window of x fits y to every row of tiles.
+    figure.leave();
+    figure.setXView(1.0, 2.0);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low <= 0.0);
+    CHECK(fitted.y.high >= 4.0);
+    CHECK(figure.plot().sampleAt(0, 6) == std::optional<Point>(Point(2.0, 2.0)));
+}
+
+TEST_CASE("a finer map replaces a coarser one in place, and a mask veils or hatches its tiles",
+          "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    LineSettings own = figure.lineSettings(0);
+    own.width = 3.0;
+    figure.setLineSettings(0, own);
+    std::vector<std::uint8_t> mask(12, 0);
+    mask[0] = 1;
+    const Rgba grey = Rgba::of(0.5, 0.5, 0.5, 1.0);
+    figure.plot().setGridMask(0, mask.data(), 12, grey, false);
+    (void)figure.scene();
+    const Point corner = figure.pixelAt(0.2, 0.2).value();
+    const auto first = [&](const Scene& scene) {
+        return pixelOf(*scene.lines.front().image, corner).value();
+    };
+    CHECK(first(figure.scene()) == bytesOf(grey));
+    CHECK_THROWS_AS(figure.plot().setGridMask(0, mask.data(), 5, grey), std::invalid_argument);
+    // Hatched: stripes in the mask's colour across the tile, and the tile's
+    // own colour between them.
+    figure.plot().setGridMask(0, mask.data(), 12, grey, true);
+    const Scene hatched = figure.scene();
+    const PaneImage& image = *hatched.lines.front().image;
+    int striped = 0;
+    int bare = 0;
+    for (int dx = -6; dx <= 6; ++dx) {
+        const std::array<int, 4> p = pixelOf(image, Point(corner.x() + dx, corner.y())).value();
+        striped += p == bytesOf(grey) ? 1 : 0;
+        bare += p == bytesOf(rampColor(ramp("viridis").value(), 0.0)) ? 1 : 0;
+    }
+    CHECK(striped >= 2);
+    CHECK(bare >= 6);
+    // Over the same nodes' span, the view and the settings stay, and the mask
+    // that no longer fits goes.
+    figure.setViewRange(0.5, 2.5, 0.5, 3.5);
+    std::vector<double> xs(8);
+    std::vector<double> ys(6);
+    std::vector<double> values(48, 1.0);
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        xs[i] = static_cast<double>(i) * 3.0 / 7.0;
+    }
+    for (std::size_t j = 0; j < ys.size(); ++j) {
+        ys[j] = static_cast<double>(j) * 4.0 / 5.0;
+    }
+    xs.back() = 3.0;
+    ys.back() = 4.0;
+    figure.plot().setGrid(0, xs.data(), 8, ys.data(), 6, values.data());
+    const Scene finer = figure.scene();
+    CHECK(finer.x.low == 0.5);
+    CHECK(finer.x.high == 2.5);
+    CHECK(figure.plot().length(0) == 48);
+    CHECK(figure.plot().name(0) == "map");
+    CHECK(figure.lineSettings(0).width == 3.0);
+    CHECK(figure.plot().drawGrid(0)->mask.empty());
+    CHECK_THROWS_AS(figure.plot().setGrid(0, xs.data(), 8, ys.data(), 6, nullptr),
+                    std::invalid_argument);
+    const double back[] = {1.0, 0.0};
+    CHECK_THROWS_AS(figure.plot().setGrid(0, back, 2, ys.data(), 1, values.data()),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(figure.plot().setLineTime(0, xs.data(), 8), std::logic_error);
+}
+
+TEST_CASE("a map on a flipped pane is turned with it", "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    FigureSettings settings = figure.settings();
+    settings.flipped = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene scene = figure.scene();
+    const DrawnLine& map = scene.lines.front();
+    REQUIRE(map.image.has_value());
+    const std::vector<Rgba> viridis = ramp("viridis").value();
+    const auto at = [&](double x, double y) {
+        return pixelOf(*map.image, figure.pixelAt(x, y).value());
+    };
+    CHECK(at(0.2, 0.2) == bytesOf(rampColor(viridis, 0.0)));
+    CHECK(at(2.8, 0.2) == bytesOf(rampColor(viridis, 3.0 / 23.0)));
+    CHECK(at(0.2, 3.8) == bytesOf(rampColor(viridis, 20.0 / 23.0)));
+    // Its tiles' x runs down the pane.
+    CHECK(figure.pixelAt(3.0, 0.0)->y() < figure.pixelAt(0.0, 0.0)->y());
+    const Point tile = figure.pixelAt(1.0, 4.0).value();
+    figure.hover(tile.x(), tile.y());
+    CHECK(figure.scene().reading.value == 21.0);
 }

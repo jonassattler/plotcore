@@ -77,6 +77,19 @@ def _pointer(array: np.ndarray):
     return array.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
 
 
+def _grid(x, y, values):
+    """A map's nodes and its values, flat along x first, checked to fit."""
+    xs, ys = _array(x), _array(y)
+    grid = np.asarray(values, dtype=np.float64)
+    if grid.ndim == 2 and grid.shape != (ys.size, xs.size):
+        raise ValueError(f"a map of {xs.size} by {ys.size} nodes has values of shape "
+                         f"({ys.size}, {xs.size}), not {grid.shape}")
+    flat = np.ascontiguousarray(grid.ravel())
+    if flat.size != xs.size * ys.size:
+        raise ValueError("a map has a value a node")
+    return xs, ys, flat
+
+
 def _rgba(colour) -> _native.Rgba:
     parts = tuple(float(c) for c in colour)
     if len(parts) == 3:
@@ -145,10 +158,12 @@ class _Named:
         elif isinstance(value, str):
             _check(_lib.plotcore_set_text(handle, key, _encode(value)) if line is None
                    else _lib.plotcore_set_line_text(handle, line, key, _encode(value)))
-        elif _is_colour(value):
+        elif _is_colour(value) or (value is None and line is None):
             if line is not None:
                 raise KeyError("a line's colour is Line.colour")
-            _check(_lib.plotcore_set_colour(handle, key, _rgba(value)))
+            # None is a colour cleared: colourMissing's faint ink.
+            colour = _native.Rgba(0.0, 0.0, 0.0, -1.0) if value is None else _rgba(value)
+            _check(_lib.plotcore_set_colour(handle, key, colour))
         else:
             raise TypeError(f"{name}: a setting is a bool, a number, a string or a colour")
 
@@ -174,6 +189,8 @@ class _Named:
         if line is None:
             colour = _native.Rgba()
             if _lib.plotcore_get_colour(handle, key, ctypes.byref(colour)) == 0:
+                if colour.alpha < 0.0:
+                    return None
                 return (colour.red, colour.green, colour.blue, colour.alpha)
         raise KeyError(name)
 
@@ -282,7 +299,7 @@ class Line:
 
     @property
     def kind(self) -> LineKind:
-        """A line, or a scatter's points."""
+        """A line, a scatter's points, a path, bins, a band or a map."""
         return LineKind(_lib.plotcore_line_kind(self._figure._handle, self.index))
 
     @name.setter
@@ -372,6 +389,83 @@ class Figure:
         _check(_lib.plotcore_add_points(self._handle, _pointer(xs), _pointer(ys), xs.size,
                                         _encode(name), ctypes.byref(index)))
         return index.value
+
+    def add_path(self, x, y, name: str = "") -> int:
+        """Copy points in as a path, an x and a y each, drawn as a stroke in
+        the order given -- turning back and closing on itself as a contour
+        does; NaN in either breaks it. Its index, among the lines. It is
+        picked by its segments and read by its name."""
+        xs = _array(x)
+        ys = _array(y)
+        if xs.size != ys.size:
+            raise ValueError("a point is an x and a y: the two must be as long")
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_path(self._handle, _pointer(xs), _pointer(ys), xs.size,
+                                      _encode(name), ctypes.byref(index)))
+        return index.value
+
+    def add_bins(self, edges, counts, name: str = "") -> int:
+        """Copy a histogram in: a count a bin, between edges one more than
+        the counts, finite and ascending; a NaN count draws nothing. Drawn as
+        bars from zero, filled, with their outline, and read as a bin's edges
+        and its count. Its index, among the lines."""
+        es = _array(edges)
+        cs = _array(counts)
+        if cs.size and es.size != cs.size + 1:
+            raise ValueError("bins have one more edge than counts")
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_bins(self._handle, _pointer(es), _pointer(cs), cs.size,
+                                      _encode(name), ctypes.byref(index)))
+        return index.value
+
+    def add_band(self, low, high, name: str = "") -> int:
+        """Copy a band in: the area between `low` and `high`, as long as each
+        other, on the x a line has -- the index axis, the shared time base, or
+        its own (set_line_time, set_line_index_axis). NaN in either breaks it.
+        Drawn under every line, folded into the pane's columns, and read as
+        the two curves at the pointer. Its index, among the lines."""
+        lows = _array(low)
+        highs = _array(high)
+        if lows.size != highs.size:
+            raise ValueError("a band's two curves must be as long")
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_band(self._handle, _pointer(lows), _pointer(highs), lows.size,
+                                      _encode(name), ctypes.byref(index)))
+        return index.value
+
+    def add_grid(self, x, y, values, name: str = "") -> int:
+        """Copy a map in: a value a node of the grid `x` by `y`, each axis's
+        nodes finite and ascending, and `values` an array of shape
+        (len(y), len(x)) -- a row a y, as an image is held -- or as flat,
+        NaN for none. Drawn as an image of tiles round the nodes, coloured
+        through the colour axis, and read as the value under the pointer.
+        Its index, among the lines."""
+        xs, ys, vs = _grid(x, y, values)
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_grid(self._handle, _pointer(xs), xs.size, _pointer(ys), ys.size,
+                                      _pointer(vs), _encode(name), ctypes.byref(index)))
+        return index.value
+
+    def set_grid(self, line: int, x, y, values) -> None:
+        """The map `line` in place, other nodes and values -- as a finer map
+        replaces a coarser one, in the same view. A mask that no longer fits
+        is dropped."""
+        xs, ys, vs = _grid(x, y, values)
+        _check(_lib.plotcore_set_grid(self._handle, line, _pointer(xs), xs.size, _pointer(ys),
+                                      ys.size, _pointer(vs)))
+
+    def set_grid_mask(self, line: int, mask, colour=(0.5, 0.5, 0.5, 0.5),
+                      hatch: bool = False) -> None:
+        """Veil the tiles of the map `line` where `mask` is true, shaped as
+        its values, in `colour` -- or hatch them in it -- as where a model
+        extrapolates is veiled; None clears it."""
+        if mask is None:
+            _check(_lib.plotcore_set_grid_mask(self._handle, line, None, 0, _rgba(colour), 0))
+            return
+        array = np.ascontiguousarray(np.asarray(mask, dtype=bool).ravel(), dtype=np.uint8)
+        _check(_lib.plotcore_set_grid_mask(
+            self._handle, line, array.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), array.size,
+            _rgba(colour), int(bool(hatch))))
 
     def begin_points(self, count: int, name: str = "") -> int:
         """A scatter that arrives in pieces: append_points, then finish_line."""

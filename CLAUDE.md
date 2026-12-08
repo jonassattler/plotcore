@@ -99,7 +99,7 @@ each define their own targets.
 
 | Path | What it is |
 |---|---|
-| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Markers` (the shapes a point is drawn as, and the painter of an image of them), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives). `cpp/src/Json.*`, `cpp/src/Numbers.*` and `cpp/src/References.*` (a reference turned into marks) are private. |
+| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Markers` (the shapes a point is drawn as, and the painter of an image of them), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives). `cpp/src/Json.*`, `cpp/src/Numbers.*`, `cpp/src/References.*` (a reference turned into marks), `cpp/src/FigureKinds.cpp` (the shaped kinds drawn, read, picked and fitted) and `cpp/src/FigureLayout.hpp` (what Figure.cpp and FigureKinds.cpp share) are private. |
 | `cpp/bench/` | `plotcore-bench`, what each way of drawing a line costs and how still it holds, over the demos' signals; `plotcore-bench-qt` is the same through the widget, where painting is most of a frame. `plotcore-bench-scatter` (and `-qt`) is the same for scatters, over clouds that tell the walk's cases apart, and with `--grid` a pairs grid of 36 bare figures, what metasim's design view draws. Each `--smoke` is a ctest test, and asserts counts. |
 | `cpp/tests/` | The Catch2 suites: `test_plotprojection`, `test_plotlevels`, `test_plotruns`, `test_plotscatter` (the point tree, against brute force), `test_plotfigure`, `test_plotaxes` (the rules the viewer's suite held its QML axes to), and `test_plotviewer`, which asks again every question H5Scope's parity suite asked and holds the answers to the ones recorded in `viewer/answers.jsonl`. |
 | `cpp/qt/`, `cpp/qt-demo/` | `plotcore::qt`, a `QWidget` over a `Figure`, and the Qt demo. |
@@ -312,6 +312,35 @@ drag select what the band holds (`pointGestures`); unselected points go back to
 the strength of a line that is not highlighted, and a double click puts back
 what its first click changed. The golden script keeps scatters to linear axes:
 a logarithm an ulp apart on another platform could put a point in another cell.
+
+**Four kinds more are shaped** -- neither a line nor a scatter -- and each is
+one question to the source with an answer that is no such line, and one
+branch in `cpp/src/FigureKinds.cpp` (`drawShape`, `pickShape`,
+`shapeYWithin`), which the loops in `Figure.cpp` hand a line to when it is
+`shaped()`. A **path** (`Plot::addPath`, `drawPath`) is drawn in the order
+given, for a contour that turns back: thinned to half a device pixel and
+stroked, nothing folded. **Bins** (`Plot::addBins`, `drawBins`) are bars from
+zero, merged where narrower than a device column by their tallest, and read
+as the bin, `from–to`. A **band** (`Plot::addBand`, `drawBand`) is two curves
+on a line's x, held as two pyramids and folded onto the pane's `ColumnGrid` --
+a column of more than two samples one station, its least low and greatest
+high -- and read as both curves. A **map** (`Plot::addGrid`, `drawGrid`,
+`setGrid`, `setGridMask`) is a value a node of a grid, its tiles round the
+nodes and meeting half way as the axis places them; it is an image of the
+pane's device pixels, each the tile its middle is in, coloured through the
+colour axis, veiled or hatched where a mask says, and read as the value
+under the pointer at the distance a pick reaches, so anything drawn over it
+and nearer is read instead. A map spans its nodes, not its tiles, so a finer
+one replaces a coarser in the same view. Bins and a band reach a host as an
+**area** (`DrawnLine::fill`, `area` as triangles, `rings` as closed polygons,
+`ringValues`; `FORM_AREAS`), and a host paints **every map's image, then every
+area, then every line**: a map is the ground, and an area is under the lines.
+A host that asks for no areas is handed a band's curves and the bins' outline
+as runs; one that asks for no images is handed nothing of a map. A line, too,
+can be on the colour axis (`colourByValue`, `colourValue`: an ensemble
+coloured by a parameter), a value with no colour is `colourMissing`, and
+`rampColour` (`plotcore_ramp_colour`) is the colour axis's map for a host's
+own widgets.
 
 `golden/` is what holds the three languages to one plot: a script of
 settings and gestures, and the digest of every scene it asks for. `test_capi`

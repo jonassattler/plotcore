@@ -138,6 +138,38 @@ static void contract(void)
         CHECK(plotcore_set_line_text(figure, 0, "marker", "circle") == PLOTCORE_OK);
         CHECK(plotcore_set_line_bool(figure, 0, "markerFilled", 1) == PLOTCORE_OK);
     }
+    /* On the colour axis: a value, NaN for none, and what none is drawn in. */
+    {
+        double value = 0.0;
+        CHECK(plotcore_get_line_number(figure, 0, "colourValue", &value) == PLOTCORE_OK &&
+              isnan(value));
+        CHECK(plotcore_set_line_number(figure, 0, "colourValue", INFINITY) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_line_number(figure, 0, "colourValue", 4.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_bool(figure, 0, "colourByValue", 1) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_number(figure, 0, "colourValue", NAN) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_bool(figure, 0, "colourByValue", 0) == PLOTCORE_OK);
+        plotcore_rgba missing = {1.0, 1.0, 1.0, 1.0};
+        CHECK(plotcore_get_colour(figure, "colourMissing", &missing) == PLOTCORE_OK &&
+              missing.alpha < 0.0);
+        const plotcore_rgba red = {1.0, 0.0, 0.0, 1.0};
+        CHECK(plotcore_set_colour(figure, "colourMissing", red) == PLOTCORE_OK);
+        CHECK(plotcore_get_colour(figure, "colourMissing", &missing) == PLOTCORE_OK &&
+              missing.red == 1.0 && missing.alpha == 1.0);
+        const plotcore_rgba none = {0.0, 0.0, 0.0, -1.0};
+        CHECK(plotcore_set_colour(figure, "colourMissing", none) == PLOTCORE_OK);
+        CHECK(plotcore_get_colour(figure, "colourMissing", &missing) == PLOTCORE_OK &&
+              missing.alpha < 0.0);
+        plotcore_rgba first = {0};
+        plotcore_rgba last = {0};
+        plotcore_rgba turned = {0};
+        CHECK(plotcore_ramp_colour("viridis", 0.0, 0, &first) == PLOTCORE_OK);
+        CHECK(plotcore_ramp_colour("viridis", 1.0, 0, &last) == PLOTCORE_OK);
+        CHECK(plotcore_ramp_colour("viridis", 0.0, 1, &turned) == PLOTCORE_OK &&
+              turned.red == last.red && turned.blue == last.blue && first.red != last.red);
+        CHECK(plotcore_ramp_colour("rainbow", 0.5, 0, &first) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_ramp_colour("viridis", NAN, 0, &first) == PLOTCORE_ERROR_ARGUMENT);
+    }
     CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);
@@ -596,6 +628,146 @@ static void contract(void)
     CHECK(plotcore_line_ready(figure, 1) == 1 && plotcore_line_length(figure, 1) == 500);
     plotcore_figure_free(figure);
 
+    /* A path: drawn in the order given, a line's runs, its x its own. */
+    figure = plotcore_figure_new();
+    plotcore_set_size(figure, 800, 500, 1);
+    {
+        const double px[5] = {0.0, 4.0, 4.0, 0.0, 0.0};
+        const double py[5] = {0.0, 0.0, 4.0, 4.0, 0.0};
+        int32_t path = -1;
+        CHECK(plotcore_add_path(figure, px, py, 5, "square", &path) == PLOTCORE_OK && path == 0);
+        CHECK(plotcore_add_path(figure, NULL, py, 5, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_line_kind(figure, 0) == PLOTCORE_PATH);
+        CHECK(plotcore_line_length(figure, 0) == 5 && plotcore_line_ready(figure, 0) == 1);
+        CHECK(plotcore_set_line_time(figure, 0, px, 5) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_line_index_axis(figure, 0, 0.0, 1.0) == PLOTCORE_ERROR_STATE);
+        const uint8_t flags[5] = {1, 1, 1, 1, 1};
+        CHECK(plotcore_set_line_dashed(figure, 0, flags, 5) == PLOTCORE_ERROR_STATE);
+        released = 0;
+        CHECK(plotcore_set_line_reader(figure, 0, readRamp, NULL, releaseContext) ==
+              PLOTCORE_ERROR_STATE);
+        CHECK(released == 1);
+        scene = plotcore_scene_new(figure);
+        CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
+        CHECK(info.kind == PLOTCORE_PATH && info.run_count == 1 && info.marker_count == 0);
+        const double* values = plotcore_scene_line_run_values(scene, 0, 0);
+        CHECK(values != NULL && fabs(values[2 * 2] - 4.0) < 1e-9 &&
+              fabs(values[2 * 2 + 1] - 4.0) < 1e-9);
+        plotcore_scene_free(scene);
+    }
+    plotcore_figure_free(figure);
+
+    /* Bins: an area under every line, as triangles and rings, and its edge. */
+    figure = plotcore_figure_new();
+    plotcore_set_size(figure, 800, 500, 1);
+    {
+        const double edges[5] = {0.0, 1.0, 2.0, 3.0, 4.0};
+        const double counts[4] = {2.0, 5.0, NAN, 1.0};
+        const double backwards[3] = {0.0, 2.0, 1.0};
+        int32_t bins = -1;
+        CHECK(plotcore_add_bins(figure, backwards, counts, 2, "no", &bins) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_bins(figure, NULL, counts, 4, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_bins(figure, edges, counts, 4, "counts", &bins) == PLOTCORE_OK &&
+              bins == 0);
+        CHECK(plotcore_line_kind(figure, 0) == PLOTCORE_BINS);
+        CHECK(plotcore_line_length(figure, 0) == 4);
+        CHECK(plotcore_set_line_time(figure, 0, edges, 4) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_style(figure, "binFill", 0.5) == PLOTCORE_OK);
+        scene = plotcore_scene_new(figure);
+        CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
+        CHECK(info.kind == PLOTCORE_BINS &&
+              fabs(info.fill.alpha - info.colour.alpha * 0.5) < 1e-12);
+        /* Three bars, two stretches either side of the bin with no count. */
+        CHECK(info.area_points == 18 && info.ring_count == 2 && info.run_count == 2);
+        CHECK(plotcore_scene_line_area(scene, 0) != NULL);
+        CHECK(plotcore_scene_line_ring_length(scene, 0, 0) == 6);
+        const double* ring = plotcore_scene_line_ring_values(scene, 0, 0);
+        /* From the first bar's top, along the tops and back along zero. */
+        CHECK(ring != NULL && fabs(ring[0]) < 1e-9 && fabs(ring[1] - 2.0) < 1e-9);
+        CHECK(plotcore_scene_line_ring(scene, 0, 2) == NULL);
+        plotcore_scene_free(scene);
+        /* A host that fills no area is handed its edge alone. */
+        plotcore_scene_request request;
+        memset(&request, 0, sizeof request);
+        request.forms = PLOTCORE_FORM_ALL & ~PLOTCORE_FORM_AREAS;
+        scene = plotcore_scene_request_new(figure, &request);
+        CHECK(plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK && info.area_points == 0 &&
+              info.ring_count == 0 && info.run_count == 2);
+        plotcore_scene_free(scene);
+    }
+    plotcore_figure_free(figure);
+
+    /* A band: an area alone, on a line's x. */
+    figure = plotcore_figure_new();
+    plotcore_set_size(figure, 800, 500, 1);
+    {
+        const double low[4] = {0.0, 1.0, NAN, 1.0};
+        const double high[4] = {2.0, 3.0, 2.0, 3.0};
+        const double time[4] = {10.0, 20.0, 30.0, 40.0};
+        int32_t band = -1;
+        CHECK(plotcore_add_band(figure, NULL, high, 4, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_band(figure, low, high, 4, "spread", &band) == PLOTCORE_OK && band == 0);
+        CHECK(plotcore_line_kind(figure, 0) == PLOTCORE_BAND);
+        CHECK(plotcore_set_line_time(figure, 0, time, 4) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_index_axis(figure, 0, 0.0, 1.0) == PLOTCORE_OK);
+        const uint8_t flags[4] = {1, 1, 1, 1};
+        CHECK(plotcore_set_line_dashed(figure, 0, flags, 4) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_style(figure, "bandFill", 0.5) == PLOTCORE_OK);
+        scene = plotcore_scene_new(figure);
+        CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
+        /* One piece before the NaN -- the sample after it alone has no area --
+         * and no edge: an area alone. */
+        CHECK(info.kind == PLOTCORE_BAND && info.ring_count == 1 && info.run_count == 0);
+        CHECK(fabs(info.fill.alpha - info.colour.alpha * 0.5) < 1e-12);
+        plotcore_scene_free(scene);
+    }
+    plotcore_figure_free(figure);
+
+    /* A map: an image of tiles, read as the value under the pointer. */
+    figure = plotcore_figure_new();
+    plotcore_set_size(figure, 800, 500, 1);
+    {
+        const double xs[3] = {0.0, 1.0, 2.0};
+        const double ys[2] = {0.0, 10.0};
+        const double values[6] = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
+        const double back[2] = {1.0, 0.0};
+        const uint8_t mask[6] = {1, 0, 0, 0, 0, 0};
+        const plotcore_rgba grey = {0.5, 0.5, 0.5, 1.0};
+        int32_t map = -1;
+        CHECK(plotcore_add_grid(figure, xs, 3, ys, 2, NULL, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_grid(figure, back, 2, ys, 2, values, NULL, NULL) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_grid(figure, xs, 3, ys, 2, values, "map", &map) == PLOTCORE_OK &&
+              map == 0);
+        CHECK(plotcore_line_kind(figure, 0) == PLOTCORE_GRID);
+        CHECK(plotcore_set_line_time(figure, 0, xs, 3) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_grid_mask(figure, 0, mask, 5, grey, 0) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_grid_mask(figure, 0, mask, 6, grey, 1) == PLOTCORE_OK);
+        scene = plotcore_scene_new(figure);
+        CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
+        CHECK(info.kind == PLOTCORE_GRID && info.image_width > 0 && info.run_count == 0);
+        plotcore_scene_free(scene);
+        /* The tile round (1, 10) is read as 4. */
+        double px = 0.0;
+        double py = 0.0;
+        CHECK(plotcore_pixel_at(figure, 1.2, 9.0, -1, &px, &py));
+        CHECK(plotcore_hover(figure, px, py) == PLOTCORE_OK);
+        scene = plotcore_scene_new(figure);
+        const plotcore_reading reading = plotcore_scene_reading(scene);
+        CHECK(reading.valid && reading.element == 4 && reading.value == 4.0 && reading.x == 1.0 &&
+              reading.y == 10.0);
+        plotcore_scene_free(scene);
+        /* Replaced in place, by a map of other nodes; a map that is not one is
+         * refused. */
+        CHECK(plotcore_set_grid(figure, 0, xs, 2, ys, 2, values) == PLOTCORE_OK);
+        CHECK(plotcore_line_length(figure, 0) == 4);
+        CHECK(plotcore_add_line(figure, values, 6, NULL, NULL) == PLOTCORE_OK);
+        CHECK(plotcore_set_grid(figure, 1, xs, 2, ys, 2, values) == PLOTCORE_ERROR_STATE);
+        CHECK(plotcore_set_grid_mask(figure, 1, NULL, 0, grey, 0) == PLOTCORE_ERROR_STATE);
+    }
+    plotcore_figure_free(figure);
+
     /* ...and when the figure goes. */
     figure = plotcore_figure_new();
     double one = 1.0;
@@ -783,6 +955,40 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
             }
             put(out, "bars %lld " G " " G " " G " " G "\n", (long long)bars, bx, by, bu, bv);
         }
+        /* Written only for a line with an area, which no line had. */
+        if (info.area_points > 0 || info.ring_count > 0) {
+            const double* triangles = plotcore_scene_line_area(scene, i);
+            double ax = 0;
+            double ay = 0;
+            double rx = 0;
+            double ry = 0;
+            double ru = 0;
+            double rv = 0;
+            long long corners = 0;
+            for (int64_t k = 0; k < info.area_points; ++k) {
+                ax += triangles[2 * k];
+                ay += triangles[2 * k + 1];
+            }
+            for (int64_t r = 0; r < info.ring_count; ++r) {
+                const int64_t n = plotcore_scene_line_ring_length(scene, i, r);
+                const double* ring = plotcore_scene_line_ring(scene, i, r);
+                const double* values = plotcore_scene_line_ring_values(scene, i, r);
+                for (int64_t k = 0; ring != NULL && k < n; ++k) {
+                    rx += ring[2 * k];
+                    ry += ring[2 * k + 1];
+                }
+                for (int64_t k = 0; values != NULL && k < n; ++k) {
+                    ru += values[2 * k];
+                    rv += values[2 * k + 1];
+                }
+                corners += ring != NULL ? n : 0;
+            }
+            put(out, "area");
+            colour(out, info.fill);
+            put(out, " %lld %lld %lld " G " " G " " G " " G " " G " " G "\n",
+                (long long)info.area_points, (long long)info.ring_count, corners, ax, ay, rx, ry,
+                ru, rv);
+        }
         if (info.kind == PLOTCORE_POINTS) {
             const double* centres = plotcore_scene_line_markers(scene, i);
             const double* colours = plotcore_scene_line_marker_colours(scene, i);
@@ -809,7 +1015,9 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
             put(out, "points %lld " G " " G " " G " " G " " G " " G " " G " " G " " G " " G "\n",
                 (long long)info.marker_count, info.marker_radius, mx, my, me, rgba[0], rgba[1],
                 rgba[2], rgba[3], ux, uy);
-            if (info.image_width > 0) {
+        }
+        if ((info.kind == PLOTCORE_POINTS || info.kind == PLOTCORE_GRID) && info.image_width > 0) {
+            {
                 const uint8_t* image = plotcore_scene_line_image(scene, i);
                 long long covered = 0;
                 for (int64_t p = 0; p < info.image_width * info.image_height; ++p) {
@@ -818,6 +1026,13 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
                 put(out, "image %lld %lld " G " " G " " G " " G " %lld\n",
                     (long long)info.image_width, (long long)info.image_height, info.image_rect.x,
                     info.image_rect.y, info.image_rect.width, info.image_rect.height, covered);
+                if (info.kind == PLOTCORE_GRID) {
+                    long long sums[4] = {0, 0, 0, 0};
+                    for (int64_t p = 0; p < info.image_width * info.image_height * 4; ++p) {
+                        sums[p % 4] += image[p];
+                    }
+                    put(out, "tiles %lld %lld %lld %lld\n", sums[0], sums[1], sums[2], sums[3]);
+                }
             }
         }
     }
@@ -872,6 +1087,34 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
 }
 
 /* The generators of README.md. */
+/* README.md's map: nodes from `words`, six of them, and a value a node. */
+static int gridOf(char** words, int count, double** xs, int64_t* nx, double** ys, int64_t* ny,
+                  double** values)
+{
+    if (count < 6) {
+        return 0;
+    }
+    const double x0 = atof(words[0]);
+    const double dx = atof(words[1]);
+    const double y0 = atof(words[3]);
+    const double dy = atof(words[4]);
+    *nx = atoll(words[2]);
+    *ny = atoll(words[5]);
+    *xs = malloc((size_t)(*nx > 0 ? *nx : 1) * sizeof(double));
+    *ys = malloc((size_t)(*ny > 0 ? *ny : 1) * sizeof(double));
+    *values = malloc((size_t)(*nx * *ny > 0 ? *nx * *ny : 1) * sizeof(double));
+    for (int64_t i = 0; i < *nx; ++i) {
+        (*xs)[i] = x0 + (double)i * dx;
+    }
+    for (int64_t j = 0; j < *ny; ++j) {
+        (*ys)[j] = y0 + (double)j * dy;
+        for (int64_t i = 0; i < *nx; ++i) {
+            (*values)[j * *nx + i] = (i * j) % 19 == 5 ? NAN : (double)((i * 7 + j * 13) % 17);
+        }
+    }
+    return 1;
+}
+
 static double* generate(char** words, int count, int64_t* length, int* used)
 {
     if (count < 2) {
@@ -1085,6 +1328,83 @@ static int runScript(const char* path, Out* out)
                 status = plotcore_add_points(figure, xy, xy + n, n, rest(line, 1 + used), NULL);
             }
             free(xy);
+        }
+        else if (strcmp(command, "path") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            double* xy = generate(words + 1, count - 1, &n, &used);
+            if (xy == NULL || strcmp(words[1], "cloud") != 0) {
+                status = PLOTCORE_ERROR_ARGUMENT;
+            }
+            else {
+                status = plotcore_add_path(figure, xy, xy + n, n, rest(line, 1 + used), NULL);
+            }
+            free(xy);
+        }
+        else if (strcmp(command, "bins") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            const double start = atof(words[1]);
+            const double step = atof(words[2]);
+            double* counts = generate(words + 3, count - 3, &n, &used);
+            double* edges = malloc((size_t)(n + 1) * sizeof(double));
+            for (int64_t k = 0; k <= n; ++k) {
+                edges[k] = start + step * (double)k;
+            }
+            status = counts == NULL
+                         ? PLOTCORE_ERROR_ARGUMENT
+                         : plotcore_add_bins(figure, edges, counts, n, rest(line, 3 + used), NULL);
+            free(edges);
+            free(counts);
+        }
+        else if (strcmp(command, "band") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            const double spread = atof(words[1]);
+            double* low = generate(words + 2, count - 2, &n, &used);
+            double* high = malloc((size_t)(n > 0 ? n : 1) * sizeof(double));
+            for (int64_t k = 0; low != NULL && k < n; ++k) {
+                high[k] = low[k] + spread;
+            }
+            status = low == NULL
+                         ? PLOTCORE_ERROR_ARGUMENT
+                         : plotcore_add_band(figure, low, high, n, rest(line, 2 + used), NULL);
+            free(high);
+            free(low);
+        }
+        else if (strcmp(command, "grid") == 0 || strcmp(command, "grid_set") == 0) {
+            const int set = strcmp(command, "grid_set") == 0;
+            const int at = set ? 2 : 1;
+            double* xs = NULL;
+            double* ys = NULL;
+            double* values = NULL;
+            int64_t nx = 0;
+            int64_t ny = 0;
+            if (!gridOf(words + at, count - at, &xs, &nx, &ys, &ny, &values)) {
+                status = PLOTCORE_ERROR_ARGUMENT;
+            }
+            else if (set) {
+                status = plotcore_set_grid(figure, atoi(words[1]), xs, nx, ys, ny, values);
+            }
+            else {
+                status = plotcore_add_grid(figure, xs, nx, ys, ny, values, rest(line, 7), NULL);
+            }
+            free(xs);
+            free(ys);
+            free(values);
+        }
+        else if (strcmp(command, "grid_mask") == 0) {
+            const int64_t n = atoll(words[2]);
+            const int64_t step = atoll(words[3]);
+            uint8_t* mask = malloc((size_t)(n > 0 ? n : 1));
+            for (int64_t k = 0; k < n; ++k) {
+                mask[k] = step > 0 && k % step == 0;
+            }
+            const plotcore_rgba colour = {atof(words[4]), atof(words[5]), atof(words[6]),
+                                          atof(words[7])};
+            status =
+                plotcore_set_grid_mask(figure, atoi(words[1]), mask, n, colour, atoi(words[8]));
+            free(mask);
         }
         else if (strcmp(command, "point_values") == 0) {
             int64_t n = 0;

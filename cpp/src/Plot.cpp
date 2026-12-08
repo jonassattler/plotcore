@@ -151,6 +151,29 @@ struct Plot::Line
     std::vector<std::string> labels;
     double pointXPositive = 0.0;
     LineExtent values;
+    // A path's points, in its order, and a histogram's edges and counts: what
+    // each spans is kept in pointX, pointY and pointXPositive, as a scatter's
+    // is.
+    std::vector<double> pathX;
+    std::vector<double> pathY;
+    std::vector<double> binEdges;
+    std::vector<double> binCounts;
+    // A map's nodes, its values -- what they span kept in `values`, as a
+    // scatter's -- and its mask.
+    std::vector<double> gridX;
+    std::vector<double> gridY;
+    std::vector<double> gridValues;
+    std::vector<std::uint8_t> gridMask;
+    Rgba gridMaskColour;
+    bool gridHatch = false;
+    /// A band's high curve; its low one is `pyramid`.
+    LinePyramid upper;
+
+    /// Whether its elements lie along the x the plot gives them -- a line's,
+    /// and a band's -- or it is held whole and spans what it was given, which
+    /// a time base or the plot's x has no say in.
+    [[nodiscard]] bool alongX() const { return kind == LineKind::Line || kind == LineKind::Band; }
+    [[nodiscard]] bool pointed() const { return !alongX(); }
 
     void forget() const
     {
@@ -204,7 +227,8 @@ int Plot::lineKindCount() const
 {
     int count = 0;
     for (const std::unique_ptr<Line>& line : lines_) {
-        count += line->kind == LineKind::Line ? 1 : 0;
+        // A band holds two pyramids, and takes two shares.
+        count += line->kind == LineKind::Line ? 1 : line->kind == LineKind::Band ? 2 : 0;
     }
     return count;
 }
@@ -217,6 +241,10 @@ long long Plot::pointDoubles() const
             held += (line->points.bytes() + static_cast<long long>(sizeof(double)) - 1) /
                     static_cast<long long>(sizeof(double));
         }
+        held +=
+            static_cast<long long>(line->pathX.size() + line->pathY.size() + line->binEdges.size() +
+                                   line->binCounts.size() + line->gridX.size() +
+                                   line->gridY.size() + line->gridValues.size());
     }
     return held;
 }
@@ -334,8 +362,8 @@ void Plot::finishLine(int line)
 void Plot::setLineReader(int line, LineReader reader)
 {
     Line& held = at(line);
-    if (held.kind == LineKind::Points) {
-        throw std::logic_error("plotcore::Plot: a scatter is held whole and reads nothing");
+    if (held.kind != LineKind::Line) {
+        throw std::logic_error("plotcore::Plot: only a line reads: every other kind is held whole");
     }
     held.reader = std::move(reader);
     held.forget();
@@ -440,6 +468,320 @@ const std::vector<std::string>* Plot::pointLabels(int line) const
     return held.labels.empty() ? nullptr : &held.labels;
 }
 
+int Plot::addPath(const double* x, const double* y, long long count, std::string name)
+{
+    if (count < 0) {
+        throw std::invalid_argument("plotcore::Plot: a path has no fewer than no points");
+    }
+    if (count > 0 && (x == nullptr || y == nullptr)) {
+        throw std::invalid_argument("plotcore::Plot: a path's points need an x and a y each");
+    }
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Path;
+    line->length = count;
+    line->pathX.assign(x, x + count);
+    line->pathY.assign(y, y + count);
+    // What it spans counts only the points it draws: an x and a y both finite.
+    std::vector<double> xs;
+    std::vector<double> ys;
+    for (long long i = 0; i < count; ++i) {
+        if (std::isfinite(x[i]) && std::isfinite(y[i])) {
+            xs.push_back(x[i]);
+            ys.push_back(y[i]);
+        }
+    }
+    line->pointY = extentOf(ys);
+    const LineExtent across = extentOf(xs);
+    line->pointX = across.finite ? Span{across.minimum, across.maximum} : Span{0.0, 0.0};
+    line->pointXPositive = across.positive ? across.positiveMinimum : 0.0;
+    line->finished = true;
+    lines_.push_back(std::move(line));
+    fitAll();
+    return lineCount() - 1;
+}
+
+std::optional<PathPoints> Plot::drawPath(int line) const
+{
+    const Line& held = at(line);
+    if (held.kind != LineKind::Path) {
+        return std::nullopt;
+    }
+    return PathPoints{held.pathX, held.pathY};
+}
+
+int Plot::addBins(const double* edges, const double* counts, long long count, std::string name)
+{
+    if (count < 0) {
+        throw std::invalid_argument("plotcore::Plot: a histogram has no fewer than no bins");
+    }
+    if (count > 0 && (edges == nullptr || counts == nullptr)) {
+        throw std::invalid_argument("plotcore::Plot: bins need their edges and their counts");
+    }
+    for (long long i = 0; count > 0 && i <= count; ++i) {
+        if (!std::isfinite(edges[i]) || (i > 0 && !(edges[i] > edges[i - 1]))) {
+            throw std::invalid_argument("plotcore::Plot: a histogram's edges are finite and "
+                                        "ascending");
+        }
+    }
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Bins;
+    line->length = count;
+    if (count > 0) {
+        line->binEdges.assign(edges, edges + count + 1);
+        line->binCounts.assign(counts, counts + count);
+    }
+    // A bar rises from zero, so zero is part of what a linear y spans; the
+    // smallest positive count is still what a logarithmic one starts at.
+    std::vector<double> ys = line->binCounts;
+    if (count > 0) {
+        ys.push_back(0.0);
+    }
+    line->pointY = extentOf(ys);
+    line->pointX = count > 0 ? Span{edges[0], edges[count]} : Span{0.0, 0.0};
+    // On a logarithmic x a bin is drawn from a positive edge: the first one,
+    // if a bin starts there.
+    line->pointXPositive = 0.0;
+    for (long long i = 0; i < count; ++i) {
+        if (edges[i] > 0.0) {
+            line->pointXPositive = edges[i];
+            break;
+        }
+    }
+    line->finished = true;
+    lines_.push_back(std::move(line));
+    fitAll();
+    return lineCount() - 1;
+}
+
+int Plot::addBand(const double* low, const double* high, long long count, std::string name)
+{
+    if (count < 0) {
+        throw std::invalid_argument("plotcore::Plot: a band has no fewer than no samples");
+    }
+    if (count > 0 && (low == nullptr || high == nullptr)) {
+        throw std::invalid_argument("plotcore::Plot: a band needs its low and its high curve");
+    }
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Band;
+    const long long each = lineBudget() / (lineKindCount() + 2);
+    if (count > 0) {
+        line->pyramid = pyramidOf(low, count, baseBucketFor(count, each));
+        line->upper = pyramidOf(high, count, baseBucketFor(count, each));
+    }
+    line->length = count;
+    line->finished = true;
+    lines_.push_back(std::move(line));
+    fitAll();
+    return lineCount() - 1;
+}
+
+std::vector<BandStation> Plot::drawBand(int line, const ColumnGrid& grid) const
+{
+    const Line& held = at(line);
+    std::vector<BandStation> out;
+    if (held.kind != LineKind::Band || !held.finished || held.pyramid.empty() || grid.count <= 0) {
+        return out;
+    }
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const std::vector<double>* time = timeOf(held);
+    long long count = held.length;
+    bool ascending = stepOf(held) > 0.0;
+    const auto sample = [&](long long i) {
+        BandStation station;
+        station.x = xOfElement(held, i);
+        station.element = i;
+        if (held.pyramid.baseBucket() == 1 && held.upper.baseBucket() == 1) {
+            station.low = held.pyramid.levels.front().values[static_cast<std::size_t>(i)];
+            station.high = held.upper.levels.front().values[static_cast<std::size_t>(i)];
+        }
+        else {
+            // Below the base, the bucket it is in.
+            const Extremes low = extremesOver(held.pyramid, i, i + 1);
+            const Extremes high = extremesOver(held.upper, i, i + 1);
+            station.low = low.found() ? low.lowest : nan;
+            station.high = high.found() ? high.highest : nan;
+        }
+        return station;
+    };
+    if (time != nullptr) {
+        count = std::min<long long>(held.length, static_cast<long long>(time->size()));
+        // A time base that doubles back has no column a run of samples could
+        // be: every sample, in its order.
+        if (!(time == &held.time ? held.timeSorted : timeSorted_)) {
+            out.reserve(static_cast<std::size_t>(count));
+            for (long long i = 0; i < count; ++i) {
+                out.push_back(sample(i));
+            }
+            return out;
+        }
+        ascending = time == &held.time ? held.timeAscending : timeAscending_;
+    }
+    // The element an edge falls before, as drawColumns() has it.
+    const auto elementAt = [&](long long k) {
+        const double x = grid.edge(k);
+        if (time != nullptr) {
+            return before(*time, count, ascending, x);
+        }
+        const double position = std::ceil((x - startOf(held)) / stepOf(held));
+        return static_cast<long long>(std::clamp(position, 0.0, static_cast<double>(count)));
+    };
+    // Along x, whichever way the samples run: a column's samples are the run
+    // between its two edges, and the sample past either end is beside it.
+    long long edge = elementAt(grid.first);
+    const long long ahead = ascending ? edge - 1 : edge;
+    if (ahead >= 0 && ahead < count) {
+        out.push_back(sample(ahead));
+    }
+    for (int k = 0; k < grid.count; ++k) {
+        const long long next = elementAt(grid.first + k + 1);
+        const long long from = std::min(edge, next);
+        const long long to = std::max(edge, next);
+        edge = next;
+        // A sample or two is drawn where it is, and more as the column's fold:
+        // a pixel can show no more of them.
+        if (to - from <= 2) {
+            for (long long j = 0; j < to - from; ++j) {
+                out.push_back(sample(ascending ? from + j : to - 1 - j));
+            }
+            continue;
+        }
+        const Extremes low = extremesOver(held.pyramid, from, to);
+        const Extremes high = extremesOver(held.upper, from, to);
+        const double left = grid.edge(grid.first + k);
+        const double right = grid.edge(grid.first + k + 1);
+        BandStation station;
+        station.x = grid.logarithmic && left > 0.0 && right > 0.0 ? std::sqrt(left * right)
+                                                                  : (left + right) / 2.0;
+        station.low = low.found() ? low.lowest : nan;
+        station.high = high.found() ? high.highest : nan;
+        out.push_back(station);
+    }
+    const long long behind = ascending ? edge : edge - 1;
+    if (behind >= 0 && behind < count) {
+        out.push_back(sample(behind));
+    }
+    return out;
+}
+
+std::optional<BinCounts> Plot::drawBins(int line) const
+{
+    const Line& held = at(line);
+    if (held.kind != LineKind::Bins) {
+        return std::nullopt;
+    }
+    return BinCounts{held.binEdges, held.binCounts};
+}
+
+namespace {
+
+/// Whether `count` nodes from `nodes` are finite and ascending.
+bool ascendingNodes(const double* nodes, long long count)
+{
+    for (long long i = 0; i < count; ++i) {
+        if (!std::isfinite(nodes[i]) || (i > 0 && !(nodes[i] > nodes[i - 1]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+void Plot::setGrid(int line, const double* x, long long xCount, const double* y, long long yCount,
+                   const double* values)
+{
+    Line& held = at(line);
+    if (held.kind != LineKind::Grid) {
+        throw std::logic_error("plotcore::Plot: only a map is a grid of values");
+    }
+    if (xCount < 0 || yCount < 0) {
+        throw std::invalid_argument("plotcore::Plot: a map has no fewer than no nodes");
+    }
+    const long long count = xCount * yCount;
+    if ((xCount > 0 && x == nullptr) || (yCount > 0 && y == nullptr) ||
+        (count > 0 && values == nullptr)) {
+        throw std::invalid_argument("plotcore::Plot: a map needs its nodes and its values");
+    }
+    if (!ascendingNodes(x, xCount) || !ascendingNodes(y, yCount)) {
+        throw std::invalid_argument("plotcore::Plot: a map's nodes are finite and ascending");
+    }
+    held.gridX.assign(x, x + xCount);
+    held.gridY.assign(y, y + yCount);
+    held.gridValues.assign(values, values + count);
+    if (held.gridMask.size() != held.gridValues.size()) {
+        held.gridMask.clear();
+    }
+    held.length = count;
+    // What the nodes span, and not the tiles round them, which reach half a
+    // step past the outer ones. A map over a model's inputs has its outer
+    // nodes on the inputs' bounds, which are what its axes are to span; and
+    // a finer map over the same inputs spans the same, so it replaces a
+    // coarser one in the same view -- the view is held as a share of what the
+    // lines span, and a map's tiles would have moved it by half the coarser
+    // step. A host that wants every tile whole fits them in (fitXLow, ...).
+    held.pointY = count > 0 ? extentOf(held.gridY) : LineExtent{};
+    held.pointX = count > 0 ? Span{x[0], x[xCount - 1]} : Span{0.0, 0.0};
+    held.pointXPositive = 0.0;
+    for (long long i = 0; count > 0 && i < xCount; ++i) {
+        if (x[i] > 0.0) {
+            held.pointXPositive = x[i];
+            break;
+        }
+    }
+    held.values = extentOf(held.gridValues);
+    held.finished = true;
+    held.forget();
+}
+
+int Plot::addGrid(const double* x, long long xCount, const double* y, long long yCount,
+                  const double* values, std::string name)
+{
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Grid;
+    lines_.push_back(std::move(line));
+    try {
+        setGrid(lineCount() - 1, x, xCount, y, yCount, values);
+    }
+    catch (...) {
+        lines_.pop_back();
+        throw;
+    }
+    fitAll();
+    return lineCount() - 1;
+}
+
+void Plot::setGridMask(int line, const std::uint8_t* mask, long long count, Rgba colour, bool hatch)
+{
+    Line& held = at(line);
+    if (held.kind != LineKind::Grid) {
+        throw std::logic_error("plotcore::Plot: only a map's tiles are masked");
+    }
+    if (mask == nullptr || count <= 0) {
+        held.gridMask.clear();
+        return;
+    }
+    if (count != static_cast<long long>(held.gridValues.size())) {
+        throw std::invalid_argument("plotcore::Plot: a mask is a flag a value of the map");
+    }
+    held.gridMask.assign(mask, mask + count);
+    held.gridMaskColour = colour;
+    held.gridHatch = hatch;
+}
+
+std::optional<GridValues> Plot::drawGrid(int line) const
+{
+    const Line& held = at(line);
+    if (held.kind != LineKind::Grid) {
+        return std::nullopt;
+    }
+    return GridValues{held.gridX,    held.gridY,          held.gridValues,
+                      held.gridMask, held.gridMaskColour, held.gridHatch};
+}
+
 LineKind Plot::kind(int line) const
 {
     return at(line).kind;
@@ -450,6 +792,9 @@ LineExtent Plot::valueExtent(int line) const
     // Points that carry colours of their own are not coloured by their values,
     // and run no colour axis over them.
     const Line& held = at(line);
+    if (held.kind == LineKind::Grid) {
+        return held.values;
+    }
     return held.kind == LineKind::Points && !held.points.values.empty() && held.points.rgba.empty()
                ? held.values
                : LineExtent{};
@@ -520,8 +865,8 @@ void Plot::setTime(const double* values, long long count)
 void Plot::setLineTime(int line, const double* values, long long count)
 {
     Line& held = at(line);
-    if (held.kind == LineKind::Points) {
-        throw std::logic_error("plotcore::Plot: a scatter's x is its own");
+    if (held.pointed()) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
     }
     held.time.assign(values, values + std::max<long long>(values == nullptr ? 0 : count, 0));
     orderOf(held.time, held.timeSorted, held.timeAscending);
@@ -532,8 +877,8 @@ void Plot::setLineTime(int line, const double* values, long long count)
 void Plot::setLineIndexAxis(int line, double start, double step)
 {
     Line& held = at(line);
-    if (held.kind == LineKind::Points) {
-        throw std::logic_error("plotcore::Plot: a scatter's x is its own");
+    if (held.pointed()) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
     }
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         throw std::invalid_argument("plotcore::Plot: an index axis is a finite start and step");
@@ -558,6 +903,12 @@ void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
     Line& held = at(line);
     if (held.kind == LineKind::Points) {
         throw std::logic_error("plotcore::Plot: a scatter's points join nothing to dash");
+    }
+    // A stretch is kept as a span of x, which a path that turns back has no
+    // use for: a path takes a dash whole, as LineSettings::dash.
+    if (held.kind != LineKind::Line) {
+        throw std::logic_error("plotcore::Plot: a path or bins are dashed whole, by the setting, "
+                               "and a band is not stroked");
     }
     if (count != 0 && (flags == nullptr || count != held.length)) {
         throw std::invalid_argument("plotcore::Plot: a flag an element, as many as the line has");
@@ -601,6 +952,41 @@ std::optional<Point> Plot::sampleAt(int line, long long element) const
             }
         }
         return std::nullopt;
+    }
+    if (held.kind == LineKind::Path) {
+        const auto at = static_cast<std::size_t>(element);
+        const double x = held.pathX[at];
+        const double y = held.pathY[at];
+        return std::isfinite(x) && std::isfinite(y) ? std::optional<Point>(Point(x, y))
+                                                    : std::nullopt;
+    }
+    if (held.kind == LineKind::Band) {
+        // Between its two curves, where a ring round it is drawn.
+        if (held.pyramid.baseBucket() != 1 || held.upper.baseBucket() != 1) {
+            return std::nullopt;
+        }
+        const auto at = static_cast<std::size_t>(element);
+        const double low = held.pyramid.levels.front().values[at];
+        const double high = held.upper.levels.front().values[at];
+        const double x = xOfElement(held, element);
+        return std::isfinite(low) && std::isfinite(high) && std::isfinite(x)
+                   ? std::optional<Point>(Point(x, (low + high) / 2.0))
+                   : std::nullopt;
+    }
+    if (held.kind == LineKind::Grid) {
+        // Its node, the middle of its tile.
+        const auto across = static_cast<long long>(held.gridX.size());
+        return Point(held.gridX[static_cast<std::size_t>(element % across)],
+                     held.gridY[static_cast<std::size_t>(element / across)]);
+    }
+    if (held.kind == LineKind::Bins) {
+        // The middle of the bin's top, as its edges' mean: where a ring round
+        // it is drawn on a linear x, and inside the bin on any.
+        const auto at = static_cast<std::size_t>(element);
+        const double count = held.binCounts[at];
+        return std::isfinite(count) ? std::optional<Point>(Point(
+                                          (held.binEdges[at] + held.binEdges[at + 1]) / 2.0, count))
+                                    : std::nullopt;
     }
     double value = std::numeric_limits<double>::quiet_NaN();
     if (held.pyramid.baseBucket() == 1) {
@@ -699,7 +1085,7 @@ void Plot::setView(double xLow, double xHigh, bool xLog)
 LineExtent Plot::extent(int line) const
 {
     const Line& held = at(line);
-    if (held.kind == LineKind::Points) {
+    if (held.pointed()) {
         return held.finished ? held.pointY : LineExtent{};
     }
     LineExtent found;
@@ -715,6 +1101,21 @@ LineExtent Plot::extent(int line) const
     found.minimum = all.lowest;
     found.maximum = all.highest;
     found.positive = smallestPositive(held.pyramid, found.positiveMinimum);
+    if (held.kind == LineKind::Band) {
+        // From the least of the low curve to the greatest of the high one.
+        const Extremes up = extremesOver(held.upper, 0, held.upper.length);
+        if (up.found()) {
+            found.minimum = found.finite ? std::min(found.minimum, up.lowest) : up.lowest;
+            found.maximum = found.finite ? std::max(found.maximum, up.highest) : up.highest;
+            found.finite = true;
+        }
+        double positive = 0.0;
+        if (smallestPositive(held.upper, positive) &&
+            (!found.positive || positive < found.positiveMinimum)) {
+            found.positive = true;
+            found.positiveMinimum = positive;
+        }
+    }
     held.extent = found;
     return found;
 }
@@ -722,7 +1123,7 @@ LineExtent Plot::extent(int line) const
 Span Plot::xExtent(int line) const
 {
     const Line& held = at(line);
-    if (held.kind == LineKind::Points) {
+    if (held.pointed()) {
         return held.pointX;
     }
     const long long count = held.length;
@@ -753,7 +1154,7 @@ Span Plot::xExtent(int line) const
 double Plot::xPositiveMinimum(int line) const
 {
     const Line& held = at(line);
-    if (held.kind == LineKind::Points) {
+    if (held.pointed()) {
         return held.pointXPositive;
     }
     if (const std::vector<double>* time = timeOf(held)) {

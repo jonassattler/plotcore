@@ -89,6 +89,45 @@ public:
     /// A label a point, in the order they were handed over, drawn beside it
     /// (FigureSettings::pointLabels); none clears them.
     void setPointLabels(int line, std::vector<std::string> labels);
+    /// A path: `count` points given by an x and a y each, copied in and drawn
+    /// as a stroke in the order given -- turning back, crossing itself and
+    /// closing on itself as it goes, as a contour does. NaN in either breaks
+    /// it. Numbered, named and set as any line.
+    int addPath(const double* x, const double* y, long long count, std::string name = {});
+    [[nodiscard]] std::optional<PathPoints> drawPath(int line) const override;
+    /// A histogram: `count` bins, each a count between two of `count + 1`
+    /// edges, copied in. The edges are finite and ascending; a count that is
+    /// NaN is a bin with nothing drawn. Drawn as bars from zero, filled, with
+    /// their outline, and read as the bin and its count.
+    int addBins(const double* edges, const double* counts, long long count, std::string name = {});
+    [[nodiscard]] std::optional<BinCounts> drawBins(int line) const override;
+    /// A band: the area between `low` and `high`, `count` samples each,
+    /// copied in, on the x a line has -- the index axis, the shared time base,
+    /// or its own (setLineTime, setLineIndexAxis). NaN in either breaks it.
+    /// Drawn under the lines, folded into the pane's columns, and read as the
+    /// two curves at the pointer.
+    int addBand(const double* low, const double* high, long long count, std::string name = {});
+    [[nodiscard]] std::vector<BandStation> drawBand(int line,
+                                                    const ColumnGrid& grid) const override;
+    /// A map: a value a node of `xCount` nodes along x by `yCount` along y,
+    /// copied in -- the nodes finite and ascending, each axis's as the
+    /// parameter's scale spaces them, and the values along x first (see
+    /// GridValues), NaN for none. Drawn as an image of tiles, each round its
+    /// node, coloured through the colour axis, and read as the value under the
+    /// pointer.
+    int addGrid(const double* x, long long xCount, const double* y, long long yCount,
+                const double* values, std::string name = {});
+    /// The map `line` in place: other nodes and values, the line's number,
+    /// name and settings kept -- a finer map replacing a coarser one. A mask
+    /// that no longer fits is dropped.
+    void setGrid(int line, const double* x, long long xCount, const double* y, long long yCount,
+                 const double* values);
+    /// Veil the tiles of the map `line` that `mask` marks, a flag a value, in
+    /// `colour` -- or hatch them in it -- as where a model extrapolates is
+    /// veiled; none clears it.
+    void setGridMask(int line, const std::uint8_t* mask, long long count, Rgba colour,
+                     bool hatch = false);
+    [[nodiscard]] std::optional<GridValues> drawGrid(int line) const override;
     [[nodiscard]] const std::vector<std::string>* pointLabels(int line) const override;
     [[nodiscard]] LineKind kind(int line) const override;
     void removeLine(int line);
@@ -192,7 +231,8 @@ private:
     [[nodiscard]] long long share() const;
     /// Lines that are not scatters: what the budget's share is divided by.
     [[nodiscard]] int lineKindCount() const;
-    /// Doubles the scatters hold, which the lines' share is taken after.
+    /// Doubles the scatters and paths hold, which the lines' share is taken
+    /// after.
     [[nodiscard]] long long pointDoubles() const;
     /// Doubles the lines may hold between them: the budget, less what the
     /// scatters hold.

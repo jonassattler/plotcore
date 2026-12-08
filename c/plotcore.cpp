@@ -21,6 +21,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace plotcore;
@@ -49,6 +50,9 @@ struct plotcore_scene
         std::vector<double> markerColours;
         std::vector<int64_t> markerElements;
         std::vector<double> markerValues;
+        std::vector<double> area;
+        std::vector<std::vector<double>> rings;
+        std::vector<std::vector<double>> ringValues;
     };
     std::vector<Line> lines;
 };
@@ -162,6 +166,28 @@ bool isPoints(const plotcore_figure* figure, int32_t line)
     return figure->figure.plot().kind(line) == LineKind::Points;
 }
 
+/// Whether it is a line in the first sense: elements along the figure's x,
+/// which is what a reader and dashed stretches are of.
+bool isLine(const plotcore_figure* figure, int32_t line)
+{
+    return figure->figure.plot().kind(line) == LineKind::Line;
+}
+
+/// Whether its elements lie along the figure's x, a line's or a band's: what a
+/// time base and an index axis are of.
+bool isAlongX(const plotcore_figure* figure, int32_t line)
+{
+    const LineKind kind = figure->figure.plot().kind(line);
+    return kind == LineKind::Line || kind == LineKind::Band;
+}
+
+static_assert(static_cast<int>(LineKind::Line) == PLOTCORE_LINE &&
+              static_cast<int>(LineKind::Points) == PLOTCORE_POINTS &&
+              static_cast<int>(LineKind::Path) == PLOTCORE_PATH &&
+              static_cast<int>(LineKind::Bins) == PLOTCORE_BINS &&
+              static_cast<int>(LineKind::Band) == PLOTCORE_BAND &&
+              static_cast<int>(LineKind::Grid) == PLOTCORE_GRID);
+
 bool isRamp(std::string_view name)
 {
     const auto& ramps = rampNames();
@@ -254,6 +280,7 @@ const Field<bool LineSettings::*> kLineBools[] = {
     {"legend", &LineSettings::legend},
     {"emphasised", &LineSettings::emphasised},
     {"markerFilled", &LineSettings::markerFilled},
+    {"colourByValue", &LineSettings::colourByValue},
 };
 
 const Field<double LineSettings::*> kLineNumbers[] = {
@@ -261,6 +288,7 @@ const Field<double LineSettings::*> kLineNumbers[] = {
     {"shift", &LineSettings::shift},
     {"width", &LineSettings::width},
     {"markerSize", &LineSettings::markerSize},
+    {"colourValue", &LineSettings::colourValue},
 };
 
 const Field<std::string LineSettings::*> kLineTexts[] = {
@@ -297,6 +325,8 @@ const Field<double FigureStyle::*> kStyle[] = {
     {"dashLength", &FigureStyle::dashLength},
     {"dashGap", &FigureStyle::dashGap},
     {"dotGap", &FigureStyle::dotGap},
+    {"binFill", &FigureStyle::binFill},
+    {"bandFill", &FigureStyle::bandFill},
     {"legendWidth", &FigureStyle::legendWidth},
     {"legendHeight", &FigureStyle::legendHeight},
     {"radius", &FigureStyle::radius},
@@ -443,6 +473,23 @@ int32_t plotcore_palette(const char* name, int32_t on_dark, plotcore_rgba* out, 
     return static_cast<int32_t>(stops->size());
 }
 
+plotcore_status plotcore_ramp_colour(const char* name, double position, int32_t reversed,
+                                     plotcore_rgba* out)
+{
+    if (name == nullptr || std::isnan(position)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a map's colour is asked by its name and a position");
+    }
+    const std::optional<Rgba> colour = rampColour(name, position, reversed != 0);
+    if (!colour.has_value()) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no map named ") + name);
+    }
+    if (out != nullptr) {
+        *out = rgbaOf(*colour);
+    }
+    lastError.clear();
+    return PLOTCORE_OK;
+}
+
 // --- a figure ---------------------------------------------------------------------------
 
 plotcore_figure* plotcore_figure_new(void)
@@ -545,11 +592,11 @@ plotcore_status plotcore_set_line_reader(plotcore_figure* figure, int32_t line,
                                          plotcore_free_context release)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (isPoints(figure, line)) {
+    if (!isLine(figure, line)) {
         if (release != nullptr) {
             release(context);
         }
-        return fail(PLOTCORE_ERROR_STATE, "a scatter is held whole and reads nothing");
+        return fail(PLOTCORE_ERROR_STATE, "only a line reads: every other kind is held whole");
     }
     return guarded([&] {
         if (reader == nullptr) {
@@ -675,7 +722,7 @@ int32_t plotcore_line_kind(const plotcore_figure* figure, int32_t line)
     if (figure == nullptr || !hasLine(figure, line)) {
         return -1;
     }
-    return isPoints(figure, line) ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    return static_cast<int32_t>(figure->figure.plot().kind(line));
 }
 
 // --- points -------------------------------------------------------------------------------------
@@ -695,6 +742,139 @@ plotcore_status plotcore_add_points(plotcore_figure* figure, const double* x, co
         if (line != nullptr) {
             *line = index;
         }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_path(plotcore_figure* figure, const double* x, const double* y,
+                                  int64_t count, const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || ((x == nullptr || y == nullptr) && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a path's points need an x and a y each");
+    }
+    return guarded([&] {
+        const int index = figure->figure.plot().addPath(x, y, count, name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_bins(plotcore_figure* figure, const double* edges,
+                                  const double* counts, int64_t count, const char* name,
+                                  int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || ((edges == nullptr || counts == nullptr) && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "bins need their edges and their counts");
+    }
+    for (int64_t i = 0; count > 0 && i <= count; ++i) {
+        if (!std::isfinite(edges[i]) || (i > 0 && !(edges[i] > edges[i - 1]))) {
+            return fail(PLOTCORE_ERROR_ARGUMENT, "a histogram's edges are finite and ascending");
+        }
+    }
+    return guarded([&] {
+        const int index =
+            figure->figure.plot().addBins(edges, counts, count, name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low, const double* high,
+                                  int64_t count, const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || ((low == nullptr || high == nullptr) && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a band needs its low and its high curve");
+    }
+    return guarded([&] {
+        const int index =
+            figure->figure.plot().addBand(low, high, count, name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+namespace {
+
+/// Why a map's nodes and values will not do, or nothing when they will.
+const char* gridFault(const double* x, int64_t xCount, const double* y, int64_t yCount,
+                      const double* values)
+{
+    if (xCount < 0 || yCount < 0 || (xCount > 0 && x == nullptr) || (yCount > 0 && y == nullptr) ||
+        (xCount > 0 && yCount > 0 && values == nullptr)) {
+        return "a map needs its nodes and its values";
+    }
+    if (yCount > 0 && xCount > std::numeric_limits<int64_t>::max() / yCount) {
+        return "a map of more values than can be counted";
+    }
+    for (const auto& [nodes, count] : {std::pair{x, xCount}, std::pair{y, yCount}}) {
+        for (int64_t i = 0; i < count; ++i) {
+            if (!std::isfinite(nodes[i]) || (i > 0 && !(nodes[i] > nodes[i - 1]))) {
+                return "a map's nodes are finite and ascending";
+            }
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+plotcore_status plotcore_add_grid(plotcore_figure* figure, const double* x, int64_t x_count,
+                                  const double* y, int64_t y_count, const double* values,
+                                  const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (const char* fault = gridFault(x, x_count, y, y_count, values)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, fault);
+    }
+    return guarded([&] {
+        const int index = figure->figure.plot().addGrid(x, x_count, y, y_count, values,
+                                                        name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_grid(plotcore_figure* figure, int32_t line, const double* x,
+                                  int64_t x_count, const double* y, int64_t y_count,
+                                  const double* values)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (figure->figure.plot().kind(line) != LineKind::Grid) {
+        return fail(PLOTCORE_ERROR_STATE, "only a map is a grid of values");
+    }
+    if (const char* fault = gridFault(x, x_count, y, y_count, values)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, fault);
+    }
+    return guarded([&] {
+        figure->figure.plot().setGrid(line, x, x_count, y, y_count, values);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_grid_mask(plotcore_figure* figure, int32_t line, const uint8_t* mask,
+                                       int64_t count, plotcore_rgba colour, int32_t hatch)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (figure->figure.plot().kind(line) != LineKind::Grid) {
+        return fail(PLOTCORE_ERROR_STATE, "only a map's tiles are masked");
+    }
+    if (mask != nullptr && count > 0 && count != figure->figure.plot().length(line)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a mask is a flag a value of the map");
+    }
+    return guarded([&] {
+        figure->figure.plot().setGridMask(line, mask, mask != nullptr ? count : 0, colourOf(colour),
+                                          hatch != 0);
         return PLOTCORE_OK;
     });
 }
@@ -919,8 +1099,8 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     if (count < 0 || (values == nullptr && count > 0)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no times");
     }
-    if (isPoints(figure, line)) {
-        return fail(PLOTCORE_ERROR_STATE, "a scatter's x is its own");
+    if (!isAlongX(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's, a path's or bins' x is their own");
     }
     return guarded([&] {
         figure->figure.plot().setLineTime(line, values, count);
@@ -935,8 +1115,8 @@ plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t li
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "an index axis is a finite start and step");
     }
-    if (isPoints(figure, line)) {
-        return fail(PLOTCORE_ERROR_STATE, "a scatter's x is its own");
+    if (!isAlongX(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE, "a scatter's, a path's or bins' x is their own");
     }
     return guarded([&] {
         figure->figure.plot().setLineIndexAxis(line, start, step);
@@ -953,6 +1133,10 @@ plotcore_status plotcore_set_line_dashed(plotcore_figure* figure, int32_t line,
     }
     if (isPoints(figure, line)) {
         return fail(PLOTCORE_ERROR_STATE, "a scatter's points join nothing to dash");
+    }
+    if (!isLine(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE,
+                    "a path or bins are dashed whole, by the setting, and a band is not stroked");
     }
     if (count != 0 && count != figure->figure.plot().length(line)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a flag an element, as many as the line has");
@@ -1158,6 +1342,13 @@ plotcore_status plotcore_set_colour(plotcore_figure* figure, const char* name, p
     PLOTCORE_NEED(figure)
     return guarded([&] {
         FigureSettings settings = figure->figure.settings();
+        if (name != nullptr && std::string_view(name) == "colourMissing") {
+            // A negative alpha is none: the faint ink.
+            settings.colourMissing =
+                value.alpha < 0.0 ? std::nullopt : std::optional<Rgba>(colourOf(value));
+            figure->figure.setSettings(settings);
+            return PLOTCORE_OK;
+        }
         const auto* field = find(kColours, name);
         if (field == nullptr) {
             return noSetting(name);
@@ -1297,6 +1488,13 @@ plotcore_status plotcore_get_colour(const plotcore_figure* figure, const char* n
                                     plotcore_rgba* value)
 {
     PLOTCORE_NEED(figure)
+    if (name != nullptr && std::string_view(name) == "colourMissing") {
+        if (value != nullptr) {
+            const std::optional<Rgba>& missing = figure->figure.settings().colourMissing;
+            *value = missing.has_value() ? rgbaOf(*missing) : plotcore_rgba{0.0, 0.0, 0.0, -1.0};
+        }
+        return PLOTCORE_OK;
+    }
     const auto* field = find(kColours, name);
     if (field == nullptr) {
         return noSetting(name);
@@ -1329,7 +1527,11 @@ plotcore_status plotcore_set_line_number(plotcore_figure* figure, int32_t line, 
                                          double value)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (!std::isfinite(value)) {
+    // A line's value on the colour axis is missing as NaN, which colourMissing
+    // draws; every other number is a number.
+    const bool missing =
+        name != nullptr && std::string_view(name) == "colourValue" && std::isnan(value);
+    if (!std::isfinite(value) && !missing) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a setting is a finite number");
     }
     const auto* field = find(kLineNumbers, name);
@@ -2112,6 +2314,13 @@ plotcore_scene* snapshot(plotcore_figure* figure, const SceneRequest& request)
             }
             flattened.markerElements.assign(line.markerElements.begin(), line.markerElements.end());
             flattened.markerValues = flat(line.markerValues);
+            flattened.area = flat(line.area);
+            for (const std::vector<Point>& ring : line.rings) {
+                flattened.rings.push_back(flat(ring));
+            }
+            for (const std::vector<Point>& ring : line.ringValues) {
+                flattened.ringValues.push_back(flat(ring));
+            }
             out->lines.push_back(std::move(flattened));
         }
         return out.release();
@@ -2145,6 +2354,7 @@ plotcore_scene* plotcore_scene_request_new(plotcore_figure* figure,
     asked.geometry.values = (request->forms & PLOTCORE_FORM_VALUES) != 0;
     asked.geometry.bars = (request->forms & PLOTCORE_FORM_BARS) != 0;
     asked.geometry.images = (request->forms & PLOTCORE_FORM_IMAGE) != 0;
+    asked.geometry.areas = (request->forms & PLOTCORE_FORM_AREAS) != 0;
     asked.picture = request->picture != 0;
     asked.width = request->width;
     asked.height = request->height;
@@ -2256,7 +2466,7 @@ plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,
     out->y_log = line.yLogarithmic ? 1 : 0;
     out->own = line.own ? 1 : 0;
     out->numbered = line.numbered ? 1 : 0;
-    out->kind = line.kind == LineKind::Points ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    out->kind = static_cast<int32_t>(line.kind);
     out->coloured = line.markerColours.empty() ? 0 : 1;
     out->image_width = line.image.has_value() ? line.image->width : 0;
     out->image_height = line.image.has_value() ? line.image->height : 0;
@@ -2265,6 +2475,9 @@ plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,
     out->marker_shape = static_cast<int32_t>(line.markerShape);
     out->marker_filled = line.markerFilled ? 1 : 0;
     out->marker_edge = line.markerEdge;
+    out->fill = rgbaOf(line.fill);
+    out->area_points = static_cast<int64_t>(line.area.size());
+    out->ring_count = static_cast<int64_t>(std::max(line.rings.size(), line.ringValues.size()));
     return PLOTCORE_OK;
 }
 
@@ -2300,6 +2513,52 @@ const double* plotcore_scene_line_run_values(const plotcore_scene* scene, int64_
     return run >= 0 && static_cast<std::size_t>(run) < values.size()
                ? values[static_cast<std::size_t>(run)].data()
                : nullptr;
+}
+
+const double* plotcore_scene_line_area(const plotcore_scene* scene, int64_t index)
+{
+    return hasDrawn(scene, index) ? scene->lines[static_cast<std::size_t>(index)].area.data()
+                                  : nullptr;
+}
+
+namespace {
+
+/// A ring of a drawn line, or null.
+const std::vector<double>* ringOf(const plotcore_scene* scene, int64_t index, int64_t ring,
+                                  bool values)
+{
+    if (!hasDrawn(scene, index)) {
+        return nullptr;
+    }
+    const plotcore_scene::Line& line = scene->lines[static_cast<std::size_t>(index)];
+    const auto& rings = values ? line.ringValues : line.rings;
+    return ring >= 0 && static_cast<std::size_t>(ring) < rings.size()
+               ? &rings[static_cast<std::size_t>(ring)]
+               : nullptr;
+}
+
+} // namespace
+
+int64_t plotcore_scene_line_ring_length(const plotcore_scene* scene, int64_t index, int64_t ring)
+{
+    const std::vector<double>* found = ringOf(scene, index, ring, false);
+    if (found == nullptr) {
+        found = ringOf(scene, index, ring, true);
+    }
+    return found != nullptr ? static_cast<int64_t>(found->size() / 2) : 0;
+}
+
+const double* plotcore_scene_line_ring(const plotcore_scene* scene, int64_t index, int64_t ring)
+{
+    const std::vector<double>* found = ringOf(scene, index, ring, false);
+    return found != nullptr ? found->data() : nullptr;
+}
+
+const double* plotcore_scene_line_ring_values(const plotcore_scene* scene, int64_t index,
+                                              int64_t ring)
+{
+    const std::vector<double>* found = ringOf(scene, index, ring, true);
+    return found != nullptr ? found->data() : nullptr;
 }
 
 int64_t plotcore_scene_line_strip_length(const plotcore_scene* scene, int64_t index, int64_t run)
@@ -2449,7 +2708,7 @@ plotcore_status plotcore_scene_legend(const plotcore_scene* scene, int64_t index
     out->text_x = entry.textAt.x();
     out->text_y = entry.textAt.y();
     out->name = entry.name.c_str();
-    out->kind = entry.kind == LineKind::Points ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    out->kind = static_cast<int32_t>(entry.kind);
     out->marker_shape = static_cast<int32_t>(entry.marker);
     out->marker_filled = entry.markerFilled ? 1 : 0;
     return PLOTCORE_OK;

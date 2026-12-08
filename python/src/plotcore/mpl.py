@@ -38,7 +38,7 @@ try:
     from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
     from matplotlib.lines import Line2D
     from matplotlib.markers import MarkerStyle
-    from matplotlib.patches import Rectangle
+    from matplotlib.patches import Patch, Rectangle
     from matplotlib.path import Path
     from matplotlib.ticker import MultipleLocator, NullLocator
 except ImportError as error:  # pragma: no cover
@@ -47,6 +47,7 @@ except ImportError as error:  # pragma: no cover
 from . import palette
 from .figure import Button, Figure, Modifiers
 from .scene import (
+    FORM_AREAS,
     FORM_BARS,
     FORM_IMAGE,
     FORM_RUNS,
@@ -61,9 +62,10 @@ from .scene import (
     TextRole,
 )
 
-# What a scene is asked for here: values to draw at, and the scatter's image,
-# which is drawn as it is rather than as dots matplotlib would draw again.
-_FORMS = FORM_RUNS | FORM_VALUES | FORM_BARS | FORM_IMAGE
+# What a scene is asked for here: values to draw at, the scatter's image, which
+# is drawn as it is rather than as dots matplotlib would draw again, and a
+# histogram's area as rings of values to fill.
+_FORMS = FORM_RUNS | FORM_VALUES | FORM_BARS | FORM_IMAGE | FORM_AREAS
 
 # How far apart the spines of axes of their own sit, in points.
 _SPINE = 48
@@ -164,6 +166,18 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
     points = 72.0 / ax.figure.dpi
     area = scene.area
     for line in scene.lines:
+        if line.kind == LineKind.GRID:
+            # Its image, as a dense scatter's is painted; a map is never
+            # anything else. It is the ground, under every area -- a
+            # collection, at 1 -- and every line. Its swatch is the middle of
+            # the colour axis's map.
+            _points(scene, line, ax, area, points, flipped, zorder=0.9)
+            if line.line in entries:
+                stops = palette(figure.settings["colourMap"]) or palette("viridis")
+                swatch = Patch(facecolor=stops[len(stops) // 2], edgecolor="none",
+                               label=names[line.line])
+                handles.append(swatch)
+            continue
         if line.kind == LineKind.POINTS:
             _points(scene, line, ax, area, points, flipped)
             if line.line in entries:
@@ -202,6 +216,15 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
             target = twin
         else:
             target = ax
+        if line.ring_values and line.fill[3] > 0.0:
+            # Under every line, as a collection is below matplotlib's lines;
+            # each stretch one ring, so no seam shows between its bars.
+            rings = [ring[:, ::-1] if flipped else ring for ring in line.ring_values]
+            target.add_collection(
+                PolyCollection(rings, facecolors=[line.fill[:3]], alpha=line.fill[3],
+                               edgecolors="none"),
+                autolim=False,
+            )
         marker, across, stroked = _marker(line.marker_shape, line.marker_filled,
                                           line.marker_radius, line.marker_edge)
         drawn, = target.plot(
@@ -239,6 +262,14 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                 handle = Line2D([], [], color=line.colour[:3], alpha=line.colour[3],
                                 linewidth=line.width,
                                 linestyle=":" if own.settings["dash"] == "dotted" else "--")
+            if line.kind == LineKind.BINS:
+                # A bar, as the scene's own swatch is: filled as the bars are,
+                # edged as their outline is.
+                handle = Patch(facecolor=line.fill, edgecolor=line.colour,
+                               linewidth=line.width)
+            elif line.kind == LineKind.BAND:
+                # A piece of the band, filled as it is and edged by nothing.
+                handle = Patch(facecolor=line.fill, edgecolor="none")
             handle.set_label(names[line.line])
             handles.append(handle)
 
@@ -293,7 +324,7 @@ def _scattered(ax, xs, ys, line, colours, points: float, **more):
                       edgecolors="none", **more)
 
 
-def _points(scene: Scene, line, ax, area, points: float, flipped: bool):
+def _points(scene: Scene, line, ax, area, points: float, flipped: bool, zorder: float = 2):
     """A scatter onto `ax`: its image in the axes' own box, which is the pane, or
     its dots at their values, each in its colour -- the collection, for the
     legend, or None."""
@@ -309,7 +340,7 @@ def _points(scene: Scene, line, ax, area, points: float, flipped: bool):
         top = 1.0 - (r.y - area.y) / area.height
         bottom = 1.0 - (r.y + r.height - area.y) / area.height
         ax.imshow(np.clip(rgba, 0.0, 1.0), extent=(left, right, bottom, top),
-                  transform=ax.transAxes, interpolation="nearest", aspect="auto", zorder=2)
+                  transform=ax.transAxes, interpolation="nearest", aspect="auto", zorder=zorder)
         return None
     if not len(line.markers) or not len(line.marker_values):
         return None

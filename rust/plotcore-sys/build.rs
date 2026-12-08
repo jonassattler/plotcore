@@ -11,6 +11,7 @@ const SOURCES: &[&str] = &[
     "cpp/src/Budget.cpp",
     "cpp/src/Camera.cpp",
     "cpp/src/Figure.cpp",
+    "cpp/src/FigureKinds.cpp",
     "cpp/src/Format.cpp",
     "cpp/src/Json.cpp",
     "cpp/src/Levels.cpp",
@@ -79,7 +80,8 @@ fn main() {
     println!("cargo:rerun-if-changed={}", sizes.display());
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     build.file(sizes);
-    for header in ["cpp/include/plotcore", "c"] {
+    // cpp/src for its private headers, which no source above names.
+    for header in ["cpp/include/plotcore", "cpp/src", "c"] {
         println!("cargo:rerun-if-changed={}", root.join(header).display());
     }
     build.compile("plotcore");

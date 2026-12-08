@@ -322,6 +322,40 @@ void PlotWidget::paintScene(QPainter& painter, const Scene& scene) const
     painter.save();
     painter.setClipRect(area);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    // A map's image is the ground, under every area and every line.
+    const auto blit = [&painter](const PaneImage& image) {
+        // Painted by plotcore into the pane's own device pixels: blitted onto
+        // them, and nothing about it decided here.
+        const QImage pixels(image.rgba.data(), image.width, image.height, 4 * image.width,
+                            QImage::Format_RGBA8888_Premultiplied);
+        painter.drawImage(QRectF(image.at.x, image.at.y, image.at.width, image.at.height), pixels,
+                          QRectF(0, 0, image.width, image.height));
+    };
+    for (const DrawnLine& line : scene.lines) {
+        if (line.kind == LineKind::Grid && line.image.has_value() && !line.image->rgba.empty()) {
+            blit(*line.image);
+        }
+    }
+    // Every line's area before any line, so a line drawn over a histogram
+    // reads through it: each stretch one ring, filled whole, so no seam shows
+    // between its bars.
+    for (const DrawnLine& line : scene.lines) {
+        if (line.rings.empty() || line.fill.alpha <= 0.0) {
+            continue;
+        }
+        QPainterPath path;
+        path.setFillRule(Qt::WindingFill);
+        for (const std::vector<Point>& ring : line.rings) {
+            QPolygonF polygon;
+            polygon.reserve(static_cast<qsizetype>(ring.size()));
+            for (const Point& point : ring) {
+                polygon.append(qpoint(point));
+            }
+            path.addPolygon(polygon);
+            path.closeSubpath();
+        }
+        painter.fillPath(path, qcolor(line.fill));
+    }
     for (const DrawnLine& line : scene.lines) {
         // Antialiased, which on a bar's two ends is what the fraction of a pixel
         // they carry is for; its sides are on device pixels, so they stay sharp
@@ -354,14 +388,9 @@ void PlotWidget::paintScene(QPainter& painter, const Scene& scene) const
             }
             painter.drawPolyline(polygon);
         }
-        if (line.image.has_value() && !line.image->rgba.empty()) {
-            // A dense scatter, painted by plotcore into the pane's own device
-            // pixels: blitted onto them, and nothing about it decided here.
-            const PaneImage& image = *line.image;
-            const QImage pixels(image.rgba.data(), image.width, image.height, 4 * image.width,
-                                QImage::Format_RGBA8888_Premultiplied);
-            painter.drawImage(QRectF(image.at.x, image.at.y, image.at.width, image.at.height),
-                              pixels, QRectF(0, 0, image.width, image.height));
+        if (line.kind != LineKind::Grid && line.image.has_value() && !line.image->rgba.empty()) {
+            // A dense scatter, in its place among the lines.
+            blit(*line.image);
         }
         if (!line.markers.empty()) {
             // A scatter's markers each in a colour of their own, when they have

@@ -59,6 +59,35 @@ def test_bars_are_filled_on_matplotlib_s_axes_in_the_data_s_units():
         assert len(ax.collections) == 0
 
 
+def test_bins_are_filled_under_their_outline_and_named_by_a_bar():
+    with plotcore.Figure() as figure:
+        figure.add_bins([0.0, 1.0, 2.0, 3.0], [2.0, 5.0, 3.0], "counts")
+        fig = MplFigure(figsize=(8, 5), dpi=100)
+        ax = fig.add_subplot(111)
+        mpl.draw(figure, ax)
+        assert len(ax.collections) == 1
+        ring = ax.collections[0].get_paths()[0].vertices
+        assert ring[:, 1].max() == pytest.approx(5.0)
+        assert ring[:, 1].min() == pytest.approx(0.0)
+        outline = ax.get_lines()[0]
+        assert np.nanmax(outline.get_ydata()) == pytest.approx(5.0)
+        handles = ax.get_legend().legend_handles
+        assert isinstance(handles[0], matplotlib.patches.Patch)
+
+
+def test_a_map_is_its_image_on_matplotlib_s_axes_and_named_by_a_tile():
+    with plotcore.Figure() as figure:
+        figure.add_grid(np.arange(40.0), np.arange(30.0), np.arange(1200.0).reshape(30, 40),
+                        "map")
+        fig = MplFigure(figsize=(8, 5), dpi=100)
+        ax = fig.add_subplot(111)
+        mpl.draw(figure, ax)
+        assert len(ax.images) == 1
+        assert ax.images[0].get_array().shape[2] == 4
+        handles = ax.get_legend().legend_handles
+        assert isinstance(handles[0], matplotlib.patches.Patch)
+
+
 def test_matplotlib_takes_the_scales_the_figure_has():
     figure = plotcore.Figure()
     figure.add_line(10.0 ** np.linspace(-3, 3, 10_000), "decades")

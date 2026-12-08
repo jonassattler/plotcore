@@ -4,6 +4,8 @@
 
 #include "plotcore/Figure.hpp"
 
+#include "FigureLayout.hpp"
+
 #include "Json.hpp"
 #include "References.hpp"
 #include "plotcore/Format.hpp"
@@ -268,73 +270,6 @@ std::vector<Mark> Scene::marks(Mark::Kind kind, bool underLines) const
     return found;
 }
 
-// --- one line's own y ---------------------------------------------------------
-
-/// The window a line is drawn in, when it is not the common one: in the
-/// values, and on which scale.
-struct Figure::LineWindow
-{
-    bool own = false;
-    /// Whether it is numbered beside the pane: a line asked onto an axis of
-    /// its own, or stacked. A moved or scaled line is not -- see Figure.hpp.
-    bool axis = false;
-    double low = 0.0;
-    double high = 1.0;
-    bool logarithmic = false;
-    bool fixed = false;
-    /// The window the line's scale and shift are measured against, in the
-    /// axis's positions: the common axis's whole, the line's own padded
-    /// extent, or its band.
-    double baseLow = 0.0;
-    double baseHigh = 1.0;
-};
-
-/// Everything the frame is laid out from.
-struct Figure::Layout
-{
-    PaneRect area;
-    TickSet leftTicks;
-    TickSet footTicks;
-    TickSet xTicks;
-    TickSet yTicks;
-    bool common = true;
-    double tickHeight = 0.0;
-    double minorHeight = 0.0;
-    double nameHeight = 0.0;
-    double titleHeight = 0.0;
-    double sideWidth = 0.0;
-    double commonWidth = 0.0;
-    double footHeight = 0.0;
-    /// Whether the side left of the pane and the foot are numbered, and what
-    /// each is named: by what is common, what is flipped, and which axes
-    /// the frame draws.
-    bool leftNumbered = false;
-    bool footNumbered = false;
-    std::string leftName;
-    std::string footName;
-
-    /// The colour axis, while its bar is drawn: what it runs between, its
-    /// numbers, and how wide the column right of the pane is that holds it.
-    bool colourBar = false;
-    double colourLow = 0.0;
-    double colourHigh = 1.0;
-    TickSet colourTicks;
-    double colourWidest = 0.0;
-
-    struct Side
-    {
-        int line = -1;
-        LineWindow window;
-        Rgba colour;
-        std::string label;
-        TickSet ticks;
-        double at = 0.0;
-        double extent = 0.0;
-        double widest = 0.0;
-    };
-    std::vector<Side> sides;
-};
-
 Figure::Figure()
 {
     measure_ = style_.approximateMeasure();
@@ -482,6 +417,13 @@ void Figure::setXView(double x0, double x1)
             }
             continue;
         }
+        if (shaped(drawn_[k].kind)) {
+            if (const std::optional<Span> found = shapeYWithin(static_cast<int>(k), low, high)) {
+                take(found->low);
+                take(found->high);
+            }
+            continue;
+        }
         const PlotLine line = lines.drawLine(index);
         const PlotAxis axis = lines.drawAxis(index);
         for (long long i = 0; i < line.count; ++i) {
@@ -612,9 +554,17 @@ void Figure::refresh()
         }
         longest = std::max(longest, length);
         const LineKind kind = lines.kind(i);
-        drawn_.push_back(Drawn{i, lines.extent(i), lines.xExtent(i), lines.xPositiveMinimum(i),
-                               kind,
-                               kind == LineKind::Points ? lines.valueExtent(i) : LineExtent{}});
+        // A line on the colour axis is one value, and runs it as a scatter's
+        // values do.
+        const bool valued = kind == LineKind::Points || kind == LineKind::Grid;
+        LineExtent values = valued ? lines.valueExtent(i) : LineExtent{};
+        if (const LineSettings own = lineSettings(i);
+            !valued && own.colourByValue && std::isfinite(own.colourValue)) {
+            values = LineExtent{true, own.colourValue, own.colourValue, own.colourValue > 0.0,
+                                own.colourValue > 0.0 ? own.colourValue : 0.0};
+        }
+        drawn_.push_back(
+            Drawn{i, lines.extent(i), lines.xExtent(i), lines.xPositiveMinimum(i), kind, values});
     }
 
     double xMin = kInfinity;
@@ -883,8 +833,7 @@ Figure::Layout Figure::layout() const
         Layout::Side side;
         side.line = line;
         side.window = window;
-        side.colour = seriesColor(settings_.colours, source().series(line), k, count,
-                                  settings_.paper, settings_.dark, lineSettings(line).colour);
+        side.colour = lineColour(line, k);
         side.label = lineSettings(line).axisLabel;
         lay.sides.push_back(side);
     }
@@ -1379,10 +1328,6 @@ bool Figure::barsOf(int index, const PlotLine& line, const PlotView& view, bool 
 
 // --- scatters ---------------------------------------------------------------------
 
-namespace {
-
-/// The colour axis's map: the ramp named, or viridis for a name that is not
-/// one, its stops turned round when it is reversed.
 std::vector<Rgba> colourStops(const FigureSettings& settings)
 {
     std::vector<Rgba> stops =
@@ -1392,6 +1337,8 @@ std::vector<Rgba> colourStops(const FigureSettings& settings)
     }
     return stops;
 }
+
+namespace {
 
 /// `each(k)` for every `k` below `count`, spread over the pool in pieces: what a
 /// frame works out of every point it draws -- where it is and what colour --
@@ -1430,14 +1377,14 @@ long long bitsIn(const std::vector<std::uint64_t>& bits)
 
 bool Figure::colourWindow(double& low, double& high) const
 {
-    // Run over the values of every drawn scatter coloured by them, as the y
-    // axis runs over every line's extent -- or over the window chosen.
+    // Run over the values of every drawn scatter and line coloured by them, as
+    // the y axis runs over every line's extent -- or over the window chosen.
     bool any = false;
     double least = kInfinity;
     double most = -kInfinity;
     double positive = 0.0;
     for (const Drawn& line : drawn_) {
-        if (line.kind != LineKind::Points || !line.values.finite) {
+        if (!line.values.finite) {
             continue;
         }
         any = true;
@@ -1476,6 +1423,31 @@ bool Figure::colourWindow(double& low, double& high) const
     low = least;
     high = most;
     return true;
+}
+
+Rgba Figure::valueColour(double value) const
+{
+    double low = 0.0;
+    double high = 1.0;
+    if (colourWindow(low, high)) {
+        const AxisMapping map =
+            mappingOver(low, high, settings_.colourLog, settings_.colourLogBase);
+        if (map.usable && map.draws(value)) {
+            return rampColor(colourStops(settings_), std::clamp(map.fractionOf(value), 0.0, 1.0));
+        }
+    }
+    return settings_.colourMissing.value_or(chromeFor(settings_.dark, settings_.paper).faint);
+}
+
+Rgba Figure::lineColour(int line, int position) const
+{
+    const LineSettings own = lineSettings(line);
+    if (own.colourByValue) {
+        return valueColour(own.colourValue);
+    }
+    return seriesColor(settings_.colours, source().series(line), position,
+                       static_cast<int>(drawn_.size()), settings_.paper, settings_.dark,
+                       own.colour);
 }
 
 Marker Figure::markerOf(int line, int series) const
@@ -1528,8 +1500,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     const FigureStyle& s = style_;
     const SceneOptions& want = request.geometry;
     const PlotView view = viewOf(upright, window);
-    const Rgba colour = seriesColor(settings_.colours, series, position, count, settings_.paper,
-                                    settings_.dark, lineSettings(index).colour);
+    const Rgba colour = lineColour(index, position);
     // At part strength a scatter shows where its points are and not how many:
     // a cell draws its last point, and what is under it is not composited
     // through. Showing how many is a colouring of its own -- by density --
@@ -1627,7 +1598,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
                 const double value = tree->values[slot];
                 c = axis && cMap.usable && cMap.draws(value)
                         ? rampColor(stops, std::clamp(cMap.fractionOf(value), 0.0, 1.0))
-                        : chrome.faint;
+                        : settings_.colourMissing.value_or(chrome.faint);
             }
             c.alpha *= opacity;
             if (dims && !chosen->has(slot)) {
@@ -2095,8 +2066,7 @@ Scene Figure::compose(const SceneRequest& request)
             entry.line = index;
             entry.kind = LineKind::Points;
             entry.name = source().name(index);
-            entry.colour = seriesColor(settings_.colours, series, k, count, settings_.paper,
-                                       settings_.dark, lineSettings(index).colour);
+            entry.colour = lineColour(index, k);
             entry.marker = dots.markerShape;
             entry.markerFilled = dots.markerFilled;
             if (std::find(inked_.begin(), inked_.end(), index) != inked_.end()) {
@@ -2109,9 +2079,27 @@ Scene Figure::compose(const SceneRequest& request)
             scene.legend.push_back(std::move(entry));
             continue;
         }
+        if (shaped(drawn_[static_cast<std::size_t>(k)].kind)) {
+            // A path and the kinds after it: drawn, read and picked by what
+            // they are (FigureKinds.cpp), and nothing in the vectors the
+            // lines' crosshair reads.
+            const LineWindow window = windowOf(k);
+            projected.emplace_back();
+            axes.emplace_back();
+            windows.push_back(window);
+            DrawnLine shape;
+            drawShape(k, upright, pane, window, lay, request, shape);
+            LegendEntry entry;
+            entry.line = index;
+            entry.kind = shape.kind;
+            entry.name = source().name(index);
+            entry.colour = lineColour(index, k);
+            scene.lines.push_back(std::move(shape));
+            scene.legend.push_back(std::move(entry));
+            continue;
+        }
         PlotLine line = source().drawLine(index);
-        const Rgba colour = seriesColor(settings_.colours, series, k, count, settings_.paper,
-                                        settings_.dark, lineSettings(index).colour);
+        const Rgba colour = lineColour(index, k);
         line.colour = colour;
         // A line on paper is drawn solid, whatever is highlighted and however
         // many there are -- PlotPicture's one deliberate departure from the
@@ -2825,6 +2813,10 @@ Scene Figure::compose(const SceneRequest& request)
         double py = 0.0;
         long long element = -1;
         double value = std::numeric_limits<double>::quiet_NaN();
+        /// A bin's edges, which it is read as in place of its x, and a band's
+        /// curves, in place of its y.
+        std::optional<Span> xRange = std::nullopt;
+        std::optional<Span> yRange = std::nullopt;
     };
     std::optional<Taken> taken;
     if (!request.picture && settings_.cursor && pointer_.has_value() && !banding_ &&
@@ -2863,6 +2855,24 @@ Scene Figure::compose(const SceneRequest& request)
                                       tree->rgba.empty() && !tree->values.empty()
                                           ? tree->values[slot]
                                           : std::numeric_limits<double>::quiet_NaN()};
+                    }
+                    continue;
+                }
+                if (shaped(drawn_[k].kind)) {
+                    const std::optional<ShapePick> pick =
+                        pickShape(static_cast<int>(k), pane, px, py);
+                    // Off the pane is not on screen to read, as a line's clip
+                    // neighbour is not.
+                    if (!pick.has_value() || pick->px < 0.0 || pick->py < 0.0 ||
+                        pick->px > a.width || pick->py > a.height) {
+                        continue;
+                    }
+                    const double distance = pick->covers ? 0.0 : pick->distance * pick->distance;
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        taken = Taken{
+                            static_cast<int>(k), pick->x,     pick->y,      pick->px,    pick->py,
+                            pick->element,       pick->value, pick->xRange, pick->yRange};
                     }
                     continue;
                 }
@@ -2915,9 +2925,19 @@ Scene Figure::compose(const SceneRequest& request)
         reading.x = taken->x;
         reading.y = taken->y;
         reading.at = Point(a.x + taken->px, a.y + taken->py);
-        reading.xText = readingText(taken->x);
-        reading.yText = readingText(taken->y);
+        reading.xText = taken->xRange.has_value()
+                            ? readingText(taken->xRange->low) + "\xE2\x80\x93" +
+                                  readingText(taken->xRange->high)
+                            : readingText(taken->x);
+        reading.yText = taken->yRange.has_value()
+                            ? readingText(taken->yRange->low) + "\xE2\x80\x93" +
+                                  readingText(taken->yRange->high)
+                            : readingText(taken->y);
         reading.element = taken->element;
+        if (const LineSettings own = lineSettings(reading.line); own.colourByValue) {
+            // A line on the colour axis reads as its value, wherever on it.
+            taken->value = own.colourValue;
+        }
         if (std::isfinite(taken->value)) {
             // Written as the colour bar writes its numbers, to the decimals its
             // span asks for.
@@ -3040,6 +3060,32 @@ Scene Figure::compose(const SceneRequest& request)
                 }
                 scene.over.push_back(dot);
             }
+            else if (entry.kind == LineKind::Grid) {
+                // A map is its colours: the ramp's, low, middle and high, as
+                // three tiles.
+                const std::vector<Rgba> stops = colourStops(settings_);
+                const double tall = std::round(row * 0.6);
+                const double third = s.legendSwatch / 3.0;
+                for (int k = 0; k < 3; ++k) {
+                    Rgba tile = rampColor(stops, static_cast<double>(k) / 2.0);
+                    tile.alpha *= entry.colour.alpha;
+                    scene.over.push_back(boxed(PaneRect{left + third * static_cast<double>(k),
+                                                        middle - tall / 2.0, third, tall},
+                                               tile, clear, 0.0, Mark::Layer::Frame, 0.0));
+                }
+            }
+            else if (entry.kind == LineKind::Bins || entry.kind == LineKind::Band) {
+                // A bar: filled as the bars are, and edged in the line's
+                // colour as their outline is; a band's piece of area, filled
+                // as it is and edged by nothing, as it is not.
+                const bool bins = entry.kind == LineKind::Bins;
+                const double tall = std::round(row * 0.6);
+                Rgba filled = entry.colour;
+                filled.alpha *= bins ? s.binFill : s.bandFill;
+                scene.over.push_back(boxed(
+                    PaneRect{left, middle - tall / 2.0, s.legendSwatch, tall}, filled,
+                    bins ? entry.colour : clear, bins ? hairline : 0.0, Mark::Layer::Frame, 0.0));
+            }
             else {
                 // As heavy as the line where it is heavier than the accent,
                 // and cut as the line is: into as many dashes, or dots, as fit
@@ -3096,8 +3142,14 @@ Scene Figure::compose(const SceneRequest& request)
     // on, and in their face.
     if (scene.reading.valid && settings_.readout) {
         TextItem said;
+        // A path is read by its name: a contour is named for its level, and
+        // its x and y say only where on it the pointer is.
+        const int read = positionOf(scene.reading.line);
+        const bool named =
+            read >= 0 && drawn_[static_cast<std::size_t>(read)].kind == LineKind::Path;
         said.text = said.base =
-            "x " + scene.reading.xText + "   y " + scene.reading.yText +
+            (named ? source().name(scene.reading.line) + "   " : std::string()) + "x " +
+            scene.reading.xText + "   y " + scene.reading.yText +
             (scene.reading.valueText.empty() ? std::string() : "   c " + scene.reading.valueText);
         said.role = TextRole::Tick;
         said.colour = chrome.text;
@@ -3649,6 +3701,19 @@ std::optional<Picked> Figure::pointAt(double px, double py, double reach, bool p
         if (pointsOnly || covered) {
             continue;
         }
+        if (shaped(drawn_[k].kind)) {
+            const std::optional<ShapePick> pick = pickShape(static_cast<int>(k), pane, x, y);
+            if (!pick.has_value()) {
+                continue;
+            }
+            const double distance = pick->distance * pick->distance;
+            if (pick->covers || distance <= bestDistance) {
+                covered = pick->covers;
+                bestDistance = pick->covers ? 0.0 : distance;
+                best = Picked{index, pick->element, pick->x, pick->y};
+            }
+            continue;
+        }
         PlotLine line = source().drawLine(index);
         const LineWindow window = windowOf(static_cast<int>(k));
         if (window.own) {
@@ -3989,6 +4054,8 @@ std::string Figure::state(bool withLines) const
             .set("marker", Value::of(std::string(markerShapeName(line.marker))))
             .set("markerFilled", Value::of(line.markerFilled))
             .set("markerSize", Value::of(line.markerSize))
+            .set("colourByValue", Value::of(line.colourByValue))
+            .set("colourValue", Value::of(line.colourValue))
             .set("width", Value::of(line.width))
             .set("dash", Value::of(std::string(dashName(line.dash))))
             .set("legend", Value::of(line.legend))
@@ -4043,6 +4110,9 @@ std::string Figure::state(bool withLines) const
         .set("fitYHigh", Value::of(settings_.fitYHigh))
         .set("colourLabel", Value::of(settings_.colourLabel))
         .set("colourBar", Value::of(settings_.colourBar))
+        .set("colourMissing", settings_.colourMissing.has_value()
+                                  ? Value::of(hexOf(*settings_.colourMissing))
+                                  : Value{})
         .set("title", Value::of(settings_.title))
         .set("xLabel", Value::of(settings_.xLabel))
         .set("yLabel", Value::of(settings_.yLabel))
@@ -4121,6 +4191,11 @@ bool Figure::restore(const std::string& text)
     }
     next.colourLabel = root.textOr("colourLabel", next.colourLabel);
     next.colourBar = root.boolOr("colourBar", next.colourBar);
+    if (const json::Value* missing = root.find("colourMissing"); missing != nullptr) {
+        next.colourMissing = missing->kind == json::Value::Kind::String
+                                 ? std::optional<Rgba>(colourOf(missing->text))
+                                 : std::nullopt;
+    }
     next.title = root.textOr("title", next.title);
     next.xLabel = root.textOr("xLabel", next.xLabel);
     next.yLabel = root.textOr("yLabel", next.yLabel);
@@ -4186,6 +4261,12 @@ bool Figure::restore(const std::string& text)
             (void)markerShapeOf(one.textOr("marker", markerShapeName(line.marker)), line.marker);
             line.markerFilled = one.boolOr("markerFilled", line.markerFilled);
             line.markerSize = std::max(0.0, one.numberOr("markerSize", line.markerSize));
+            line.colourByValue = one.boolOr("colourByValue", line.colourByValue);
+            if (const json::Value* value = one.find("colourValue"); value != nullptr) {
+                line.colourValue = value->kind == json::Value::Kind::Number
+                                       ? value->number
+                                       : std::numeric_limits<double>::quiet_NaN();
+            }
             line.width = std::max(0.0, one.numberOr("width", line.width));
             (void)dashOf(one.textOr("dash", dashName(line.dash)), line.dash);
             line.legend = one.boolOr("legend", line.legend);
