@@ -934,6 +934,15 @@ PLOTCORE_API void plotcore_scene_view(const plotcore_scene* scene, double* x0, d
 PLOTCORE_API const char* plotcore_scene_message(const plotcore_scene* scene);
 PLOTCORE_API const char* plotcore_scene_message_title(const plotcore_scene* scene);
 
+/* The scene as an SVG document, copied as plotcore_get_text copies (a second
+ * call for a longer buffer writes nothing again): what a host paints, element
+ * for element, with its text set in `family` -- a CSS font-family, null or
+ * empty for "sans-serif" -- at the figure's sizes. It draws the forms the
+ * scene carries, so ask for one with its runs; a picture
+ * (plotcore_scene_request's `picture`) is the pane laid out at a file's size. */
+PLOTCORE_API plotcore_status plotcore_scene_svg(const plotcore_scene* scene, const char* family,
+                                                char* buffer, int64_t capacity, int64_t* length);
+
 /* The lines generation the scene's lines are of, and whether they were left
  * out because they are the ones the request said it holds: then the scene has
  * no lines, and the host paints the ones it kept. */

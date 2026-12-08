@@ -6,6 +6,7 @@
 #include "Signals.hpp"
 
 #include "plotcore/Palettes.hpp"
+#include "plotcore/Svg.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -32,11 +33,13 @@
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QXmlStreamReader>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numbers>
 
 namespace demo {
@@ -1083,7 +1086,12 @@ QWidget* DemoWindow::viewPanel()
     form->addRow(QStringLiteral("Picture"), size);
     auto* picture = new QPushButton(QStringLiteral("Export PNG…"));
     connect(picture, &QPushButton::clicked, this, &DemoWindow::exportPicture);
-    form->addRow(QString(), picture);
+    auto* svg = new QPushButton(QStringLiteral("Export SVG…"));
+    connect(svg, &QPushButton::clicked, this, &DemoWindow::exportSvg);
+    auto* exports = new QHBoxLayout;
+    exports->addWidget(picture);
+    exports->addWidget(svg);
+    form->addRow(QString(), exports);
     return panel;
 }
 
@@ -1765,6 +1773,39 @@ void DemoWindow::exportPicture()
     }
 }
 
+std::string DemoWindow::svgPicture(double width, double height) const
+{
+    plotcore::SceneRequest request;
+    request.picture = true;
+    request.width = width;
+    request.height = height;
+    request.pixelRatio = 1.0;
+    plotcore::SvgOptions options = plotcore::SvgOptions::of(plot_->figure().style());
+    options.family = "'" + plot_->font().family().toStdString() + "', sans-serif";
+    return plotcore::svgOf(plot_->figure().scene(request), options);
+}
+
+void DemoWindow::exportSvg()
+{
+    const QString path =
+        QFileDialog::getSaveFileName(this, QStringLiteral("Export SVG"), QStringLiteral("plot.svg"),
+                                     QStringLiteral("SVG (*.svg)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    // The size the picture is laid out at, in the pane's pixels: a file has
+    // no pixels of its own, so the scale the PNG is written at is not one.
+    const std::string svg = svgPicture(exportWidth_->value() / exportScale_->value(),
+                                       exportHeight_->value() / exportScale_->value());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) ||
+        file.write(svg.data(), static_cast<qint64>(svg.size())) !=
+            static_cast<qint64>(svg.size())) {
+        QMessageBox::warning(this, QStringLiteral("Cannot export"),
+                             QStringLiteral("Could not write %1.").arg(path));
+    }
+}
+
 // --- the self-test ------------------------------------------------------------------------------
 
 int DemoWindow::selfTest(const QString& picture)
@@ -2387,6 +2428,43 @@ int DemoWindow::selfTest(const QString& picture)
     if (!picture.isEmpty()) {
         check(image.save(picture), "...written to a file");
     }
+
+    // The same picture as a file: a document that reads, the size it was
+    // laid out at, a stroke for each run and its text in the widget's font.
+    const std::string svg = svgPicture(800, 500);
+    QXmlStreamReader xml(QByteArray::fromStdString(svg));
+    std::map<QString, int> elements;
+    QString root;
+    QString width;
+    QString family;
+    while (!xml.atEnd()) {
+        if (xml.readNext() == QXmlStreamReader::StartElement) {
+            const QString name = xml.name().toString();
+            if (root.isEmpty()) {
+                root = name;
+                width = xml.attributes().value(QStringLiteral("width")).toString();
+            }
+            if (name == QStringLiteral("text") && family.isEmpty()) {
+                family = xml.attributes().value(QStringLiteral("font-family")).toString();
+            }
+            ++elements[name];
+        }
+    }
+    check(!xml.hasError() && root == QStringLiteral("svg") && width == QStringLiteral("800"),
+          "the picture as SVG, a document that reads");
+    int runs = 0;
+    int images = 0;
+    for (const plotcore::DrawnLine& line : plot_->figure().scene().lines) {
+        for (const auto& run : line.runs) {
+            runs += run.size() >= 2 ? 1 : 0;
+        }
+        images += line.image.has_value() ? 1 : 0;
+    }
+    check(elements[QStringLiteral("polyline")] == runs &&
+              elements[QStringLiteral("image")] == images && runs + images > 0 &&
+              elements[QStringLiteral("text")] > 5,
+          "...a stroke a run, an image a dense scatter, and the frame's text");
+    check(family.contains(plot_->font().family()), "...set in the widget's font");
 
     QTextStream(stdout) << (failed == 0 ? "all checks passed\n" : "checks failed\n");
     return failed;

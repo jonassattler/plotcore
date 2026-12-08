@@ -1251,6 +1251,50 @@ static int markerAt(plotcore_scene* last, int line, int64_t k, double* x, double
     return 0;
 }
 
+/* The figure as a file: a scene in the forms a file draws, written as SVG,
+ * and how many of each element it has. Counts rather than the text, which
+ * holds every coordinate to a thousandth of a pixel: the scenes' digests hold
+ * the coordinates, and this holds that the writer drew each of them. */
+static const char* const kSvgElements[] = {"<polyline", "<path",    "<circle",
+                                           "<rect",     "<line ",   "<text",
+                                           "<image",    "<polygon", "<linearGradient"};
+
+static size_t occurrences(const char* text, const char* what)
+{
+    size_t count = 0;
+    for (const char* at = strstr(text, what); at != NULL; at = strstr(at + strlen(what), what)) {
+        ++count;
+    }
+    return count;
+}
+
+static plotcore_status svgCounts(Out* out, plotcore_figure* figure)
+{
+    plotcore_scene_request request = {0};
+    request.forms =
+        PLOTCORE_FORM_RUNS | PLOTCORE_FORM_BARS | PLOTCORE_FORM_IMAGE | PLOTCORE_FORM_AREAS;
+    plotcore_scene* scene = plotcore_scene_request_new(figure, &request);
+    if (scene == NULL) {
+        return PLOTCORE_ERROR_INTERNAL;
+    }
+    int64_t length = 0;
+    plotcore_status status = plotcore_scene_svg(scene, NULL, NULL, 0, &length);
+    char* svg = (char*)malloc((size_t)length + 1);
+    if (status == PLOTCORE_OK) {
+        status = plotcore_scene_svg(scene, NULL, svg, length + 1, NULL);
+    }
+    if (status == PLOTCORE_OK) {
+        put(out, "svg");
+        for (size_t k = 0; k < sizeof kSvgElements / sizeof kSvgElements[0]; ++k) {
+            put(out, " %zu", occurrences(svg, kSvgElements[k]));
+        }
+        put(out, "\n");
+    }
+    free(svg);
+    plotcore_scene_free(scene);
+    return status;
+}
+
 /* Where sample `sample` of drawn line `line`'s first run is, in `last`. */
 static int sampleAt(plotcore_scene* last, int line, int64_t sample, double* x, double* y)
 {
@@ -1741,6 +1785,9 @@ static int runScript(const char* path, Out* out)
         else if (strcmp(command, "restore") == 0) {
             status = kept != NULL ? plotcore_restore(figure, kept) : PLOTCORE_ERROR_STATE;
         }
+        else if (strcmp(command, "svg") == 0) {
+            status = svgCounts(out, figure);
+        }
         else if (strcmp(command, "scene") == 0) {
             plotcore_scene_free(last);
             last = plotcore_scene_new(figure);
@@ -1957,11 +2004,49 @@ static void generations(void)
     plotcore_figure_free(figure);
 }
 
+/* --- a scene as a file ----------------------------------------------------------- */
+
+static void svgFile(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    double values[500];
+    for (int i = 0; i < 500; ++i) {
+        values[i] = (double)(i % 50);
+    }
+    CHECK(plotcore_add_line(figure, values, 500, "saw & <tooth>", NULL) == PLOTCORE_OK);
+    CHECK(plotcore_set_text(figure, "title", "A file") == PLOTCORE_OK);
+    plotcore_scene* scene = plotcore_scene_new(figure);
+    CHECK(scene != NULL);
+    int64_t length = 0;
+    CHECK(plotcore_scene_svg(scene, NULL, NULL, 0, &length) == PLOTCORE_OK && length > 1000);
+    char* svg = (char*)malloc((size_t)length + 1);
+    CHECK(plotcore_scene_svg(scene, NULL, svg, length + 1, NULL) == PLOTCORE_OK);
+    CHECK(strncmp(svg, "<?xml", 5) == 0 && strstr(svg, "</svg>\n") == svg + length - 7);
+    CHECK(strstr(svg, "<polyline") != NULL);
+    CHECK(strstr(svg, ">saw &amp; &lt;tooth&gt;</text>") != NULL);
+    CHECK(strstr(svg, ">A file</text>") != NULL);
+    CHECK(strstr(svg, "font-family=\"sans-serif\"") != NULL);
+    free(svg);
+    /* Another family is a file written again. */
+    CHECK(plotcore_scene_svg(scene, "monospace", NULL, 0, &length) == PLOTCORE_OK);
+    svg = (char*)malloc((size_t)length + 1);
+    CHECK(plotcore_scene_svg(scene, "monospace", svg, length + 1, NULL) == PLOTCORE_OK);
+    CHECK(strstr(svg, "font-family=\"monospace\"") != NULL);
+    CHECK(strstr(svg, "font-family=\"sans-serif\"") == NULL);
+    free(svg);
+    CHECK(plotcore_scene_svg(NULL, NULL, NULL, 0, &length) == PLOTCORE_ERROR_ARGUMENT);
+    plotcore_scene_free(scene);
+    plotcore_figure_free(figure);
+}
+
 int main(int argc, char** argv)
 {
     contract();
     arriving();
     generations();
+    svgFile();
     if (argc >= 3) {
         Out out = {NULL, 0, 0};
         put(&out, "%s", "");

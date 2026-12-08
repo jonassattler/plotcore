@@ -107,6 +107,58 @@ def test_a_scene_leaves_out_the_lines_a_host_holds_until_they_change():
     assert figure.lines_drawn == 2
 
 
+def test_a_figure_written_as_svg_parses_and_its_image_is_its_pixels():
+    import base64
+    import struct
+    import xml.etree.ElementTree as ElementTree
+    import zlib
+
+    t = np.arange(20000) * 0.01
+    figure = Figure()
+    figure.add_points(np.cos(t) * (1 + 0.1 * np.sin(7 * t)), np.sin(t), "cloud & co")
+    figure.set_size(800, 500)
+    figure.settings["pointDrawing"] = "image"
+    figure.settings["title"] = "A <file>"
+    image = figure.scene().lines[0].image
+    svg = figure.svg(family="monospace")
+
+    root = ElementTree.fromstring(svg)
+    svg_ns = "{http://www.w3.org/2000/svg}"
+    assert root.tag == svg_ns + "svg"
+    assert (root.get("width"), root.get("height")) == ("800", "500")
+    texts = ["".join(text.itertext()) for text in root.iter(svg_ns + "text")]
+    assert "A <file>" in texts and "cloud & co" in texts
+    assert {text.get("font-family") for text in root.iter(svg_ns + "text")} == {"monospace"}
+
+    (element,) = root.iter(svg_ns + "image")
+    href = element.get("{http://www.w3.org/1999/xlink}href")
+    assert href.startswith("data:image/png;base64,")
+    png = base64.b64decode(href.split(",", 1)[1])
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    at, stream, size = 8, b"", None
+    while at < len(png):
+        (length,) = struct.unpack(">I", png[at:at + 4])
+        kind, body = png[at + 4:at + 8], png[at + 8:at + 8 + length]
+        (crc,) = struct.unpack(">I", png[at + 8 + length:at + 12 + length])
+        assert crc == zlib.crc32(kind + body)
+        if kind == b"IHDR":
+            size = struct.unpack(">II", body[:8])
+        elif kind == b"IDAT":
+            stream += body
+        at += 12 + length
+    height, width = image.pixels.shape[:2]
+    assert size == (width, height)
+    rows = np.frombuffer(zlib.decompress(stream), dtype=np.uint8).reshape(height, 1 + 4 * width)
+    assert (rows[:, 0] == 1).all()
+    # Undo the Sub filter: each byte is itself plus the pixel to its left.
+    straight = np.cumsum(rows[:, 1:].reshape(height, width, 4).astype(np.uint32), axis=1) % 256
+    alpha = straight[:, :, 3:4]
+    premultiplied = (straight[:, :, :3] * alpha + 127) // 255
+    assert (alpha[:, :, 0] == image.pixels[:, :, 3]).all()
+    assert (premultiplied == image.pixels[:, :, :3]).all()
+    assert len(png) * 10 < image.pixels.size
+
+
 def test_settings_are_named_and_read_back_as_written():
     figure = figure_of(np.arange(10.0))
     figure.settings["xLog"] = True

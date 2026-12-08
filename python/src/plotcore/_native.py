@@ -325,6 +325,7 @@ _DECLARATIONS = {
     "plotcore_lines_drawn": (c_int64, [_figure]),
     "plotcore_scene_lines_generation": (c_uint64, [_scene]),
     "plotcore_scene_lines_left_out": (c_int32, [_scene]),
+    "plotcore_scene_svg": (_status, [_scene, c_char_p, c_char_p, c_int64, POINTER(c_int64)]),
     "plotcore_scene_free": (None, [_scene]),
     "plotcore_scene_size": (None, [_scene, _doubles, _doubles]),
     "plotcore_scene_ground": (Rgba, [_scene]),

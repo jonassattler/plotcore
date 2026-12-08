@@ -90,6 +90,10 @@ private:
     void saveView();
     void loadView();
     void exportPicture();
+    void exportSvg();
+    /// The plot laid out at `width` by `height` as an SVG document, its text
+    /// in the widget's font.
+    [[nodiscard]] std::string svgPicture(double width, double height) const;
     /// Choose one of the three colours, pinning the other two at what they
     /// are drawn as -- the swatch's click without its dialog.
     void chooseColour(plotcore::Rgba& colour, plotcore::Rgba chosen);

@@ -9,7 +9,21 @@ use std::path::PathBuf;
 
 use plotcore::{
     Axis, Button, Figure, Layer, LineKind, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
+    SceneRequest,
 };
+
+/// What the `svg` command counts, in the order test_capi prints them.
+const SVG_ELEMENTS: [&str; 9] = [
+    "<polyline",
+    "<path",
+    "<circle",
+    "<rect",
+    "<line ",
+    "<text",
+    "<image",
+    "<polygon",
+    "<linearGradient",
+];
 
 fn golden() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden")
@@ -750,6 +764,13 @@ fn run(script: &str) -> Vec<String> {
                 Ok(())
             }
             "restore" => figure.restore(kept.as_deref().unwrap_or("")),
+            "svg" => figure.svg(&SceneRequest::default(), None).map(|svg| {
+                let counts: Vec<String> = SVG_ELEMENTS
+                    .iter()
+                    .map(|element| svg.matches(element).count().to_string())
+                    .collect();
+                out.push(format!("svg {}", counts.join(" ")));
+            }),
             "scene" => {
                 let scene = figure.scene().unwrap();
                 digest(&figure, &scene, scenes, &mut out);

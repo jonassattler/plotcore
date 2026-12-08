@@ -21,7 +21,18 @@ from typing import Callable, Dict, Iterator, Optional, Sequence, Tuple
 import numpy as np
 
 from . import _native
-from .scene import FORM_ALL, Colour, LineKind, Scene, TextRole, copy_scene
+from .scene import (
+    FORM_ALL,
+    FORM_AREAS,
+    FORM_BARS,
+    FORM_IMAGE,
+    FORM_RUNS,
+    Colour,
+    LineKind,
+    Scene,
+    TextRole,
+    copy_scene,
+)
 
 _lib = _native.lib
 
@@ -942,6 +953,38 @@ class Figure:
         the caller kept. While the lines are still at it, and the forms are
         the same, the scene leaves them out (`lines_left_out`) and lays out
         everything else as it would with them."""
+        handle = self._scene_handle(
+            forms, picture, pixel_ratio, paper, transparent, reading, lines_held
+        )
+        try:
+            return copy_scene(handle)
+        finally:
+            _lib.plotcore_scene_free(handle)
+
+    def svg(
+        self,
+        *,
+        picture: Optional[Tuple[float, float]] = None,
+        pixel_ratio: float = 0.0,
+        paper: bool = False,
+        transparent: bool = False,
+        reading: Optional[Tuple[int, float, float]] = None,
+        family: Optional[str] = None,
+    ) -> str:
+        """The picture as an SVG document: what a host paints, element for
+        element, its text set in `family` (a CSS font-family; "sans-serif"
+        when none) at the figure's sizes. `picture`, `paper`, `transparent`
+        and `reading` are scene()'s: a `picture` of (width, height) lays the
+        pane out at a file's size."""
+        forms = FORM_RUNS | FORM_BARS | FORM_IMAGE | FORM_AREAS
+        handle = self._scene_handle(forms, picture, pixel_ratio, paper, transparent, reading, 0)
+        try:
+            named = _encode(family) if family else None
+            return _copied(lambda b, c, n: _lib.plotcore_scene_svg(handle, named, b, c, n))
+        finally:
+            _lib.plotcore_scene_free(handle)
+
+    def _scene_handle(self, forms, picture, pixel_ratio, paper, transparent, reading, lines_held):
         request = _native.SceneRequest()
         request.forms = int(forms)
         request.paper = int(paper)
@@ -959,8 +1002,5 @@ class Figure:
         if not handle:
             message = _lib.plotcore_last_error() or b""
             raise Error(4, message.decode("utf-8", "replace"))
-        try:
-            return copy_scene(handle)
-        finally:
-            _lib.plotcore_scene_free(handle)
+        return handle
 

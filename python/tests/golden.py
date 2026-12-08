@@ -20,6 +20,9 @@ import plotcore
 from plotcore import Button, Figure, Layer, LineKind, MarkKind, Modifiers, Reference
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden"
+# What the `svg` command counts, in the order test_capi prints them.
+SVG_ELEMENTS = ("<polyline", "<path", "<circle", "<rect", "<line ", "<text", "<image", "<polygon",
+                "<linearGradient")
 
 
 def _grid_of(words: List[str]):
@@ -462,6 +465,9 @@ def run(script: Path) -> List[str]:
             out.append(f"{command} |{kept}")
         elif command == "restore":
             figure.restore(kept or "")
+        elif command == "svg":
+            svg = figure.svg()
+            out.append("svg " + " ".join(str(svg.count(e)) for e in SVG_ELEMENTS))
         elif command == "scene":
             last = figure.scene()
             out.extend(digest(figure, last, scenes))

@@ -609,8 +609,10 @@ line_text 4 marker plus
 line_number 4 markerSize 9
 set_text pointDrawing markers
 scene
+svg
 set_text pointDrawing image
 scene
+svg
 line ramp 20 0 0.05 marked
 line_index 5 0 0.05
 line_text 5 markers on
@@ -719,6 +721,7 @@ bins 0 0.25 holes 40 10 counts
 line quadratic 40 0.02 density
 line_index 1 0 0.25
 scene
+svg
 hover 520 300
 scene
 hover 331 292
@@ -803,6 +806,7 @@ scene
 line ramp 40 -4 0.05 over
 line_index 1 0 0.5
 scene
+svg
 hover 400 230
 scene
 hover 395 333

@@ -72,6 +72,7 @@ title, a mode) is the rest of the line.
 | `data_at PX PY LINE` / `pixel_at X Y LINE` | write down the value under a pixel, or the pixel of a value, through line `LINE`'s window (`-1` for the common axes) |
 | `takes_wheel MODS` | write down whether the figure takes a wheel with these keys |
 | `restore` | restore the state that was kept |
+| `svg` | write a scene in a file's forms (runs, bars, images and areas) as SVG, and write down `svg` and how many of each element it has: `<polyline`, `<path`, `<circle`, `<rect`, `<line `, `<text`, `<image`, `<polygon` and `<linearGradient`, in that order |
 | `scene` | digest a scene |
 
 `MODS` is `none` or names joined by `|`: `shift`, `control` and `alt`.

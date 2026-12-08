@@ -2068,8 +2068,44 @@ impl Figure {
     /// or a picture -- the pane laid out again at another size, from what the
     /// lines hold for the pane, with a crosshair only where one is pinned.
     pub fn scene_for(&mut self, request: &SceneRequest) -> Result<Scene> {
+        let raw = self.scene_handle(request, request.forms)?;
+        // SAFETY: the scene is live until it is freed here, after it is copied
+        // out whole.
+        unsafe {
+            let scene = copy_scene(raw);
+            sys::plotcore_scene_free(raw);
+            Ok(scene)
+        }
+    }
+
+    /// The picture as an SVG document: what a host paints, element for
+    /// element, its text set in `family` (a CSS font-family; "sans-serif" for
+    /// none) at the figure's sizes. The request's picture, paper, transparency
+    /// and reading are a scene's; its forms are a file's -- runs, bars, images
+    /// and areas -- whatever it says, and no lines are held.
+    pub fn svg(&mut self, request: &SceneRequest, family: Option<&str>) -> Result<String> {
+        let family = family.map(c_string).transpose()?;
+        let forms = FORM_RUNS | FORM_BARS | FORM_IMAGE | FORM_AREAS;
+        let file = SceneRequest { lines_held: 0, ..*request };
+        let raw = self.scene_handle(&file, forms)?;
+        let named = family.as_ref().map_or(std::ptr::null(), |name| name.as_ptr());
+        // SAFETY: the scene is live until it is freed here, and the buffer is
+        // the length copied asks for.
+        let svg = copied(|buffer, capacity, length| unsafe {
+            sys::plotcore_scene_svg(raw, named, buffer, capacity, length)
+        });
+        // SAFETY: made above and freed once.
+        unsafe { sys::plotcore_scene_free(raw) };
+        svg
+    }
+
+    fn scene_handle(
+        &mut self,
+        request: &SceneRequest,
+        forms: i32,
+    ) -> Result<*mut sys::plotcore_scene> {
         let mut raw_request = sys::plotcore_scene_request {
-            forms: request.forms,
+            forms,
             paper: request.paper as i32,
             transparent: request.transparent as i32,
             lines_held: request.lines_held,
@@ -2087,16 +2123,12 @@ impl Figure {
             raw_request.reading_x = x;
             raw_request.reading_y = y;
         }
-        // SAFETY: the scene is copied out whole and freed before returning.
-        unsafe {
-            let raw = sys::plotcore_scene_request_new(self.raw(), &raw_request);
-            if raw.is_null() {
-                return Err(Error { status: Status::Internal, message: last_error() });
-            }
-            let scene = copy_scene(raw);
-            sys::plotcore_scene_free(raw);
-            Ok(scene)
+        // SAFETY: plain arguments; the caller frees what is made.
+        let raw = unsafe { sys::plotcore_scene_request_new(self.raw(), &raw_request) };
+        if raw.is_null() {
+            return Err(Error { status: Status::Internal, message: last_error() });
         }
+        Ok(raw)
     }
 }
 
@@ -2272,6 +2304,23 @@ mod tests {
         figure.set_text("wheelZoom", "control").unwrap();
         assert!(!figure.takes_wheel(Modifiers::NONE) && figure.takes_wheel(Modifiers::CONTROL));
         assert!(figure.set_text("wheelZoom", "sometimes").is_err());
+    }
+
+    #[test]
+    fn a_figure_is_written_as_svg_in_the_family_asked_for() {
+        let mut figure = Figure::new();
+        figure.set_size(600.0, 300.0, 1.0).unwrap();
+        figure.add_line(&ramp(500, 0.0, 0.5), "rising & <named>").unwrap();
+        let svg = figure.svg(&SceneRequest::default(), None).unwrap();
+        assert!(svg.starts_with("<?xml") && svg.ends_with("</svg>\n"));
+        assert_eq!(svg.matches("<polyline").count(), 1);
+        assert!(svg.contains(">rising &amp; &lt;named&gt;</text>"));
+        assert!(svg.contains("font-family=\"sans-serif\""));
+        let picture = SceneRequest { picture: Some((300.0, 200.0)), ..SceneRequest::default() };
+        let small = figure.svg(&picture, Some("monospace")).unwrap();
+        assert!(small.contains(" width=\"300\" height=\"200\""));
+        assert!(small.contains("font-family=\"monospace\"") && !small.contains("sans-serif"));
+        assert!(figure.svg(&picture, Some("a\0b")).is_err());
     }
 
     #[test]

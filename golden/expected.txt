@@ -7240,6 +7240,7 @@ legend_marker 4 1
 legend_rect 58 359 92 97
 reading 0 -1 0 0 0 0 ||
 band 0 0 0 0 0
+svg 0 601 301 319 0 18 0 299 0
 scene 129
 size 800 500
 area 50 29 726 435
@@ -7323,6 +7324,7 @@ legend_marker 4 1
 legend_rect 58 359 92 97
 reading 0 -1 0 0 0 0 ||
 band 0 0 0 0 0
+svg 0 2 1 19 0 18 5 1 0
 scene 130
 size 800 500
 area 50 29 726 435
@@ -8492,6 +8494,7 @@ legend 1 0.80000000000000004 0.47450980392156861 0.65490196078431373 1 66 441.5 
 legend_rect 58 410 85 46
 reading 0 -1 0 0 0 0 ||
 band 0 0 0 0 0
+svg 5 1 0 22 0 16 0 0 0
 scene 146
 size 800 500
 area 50 29 726 435
@@ -9943,6 +9946,7 @@ legend_rect 64 410 63 46
 reading 0 -1 0 0 0 0 ||
 colour_axis 0 16 0 724 29 12 435
 band 0 0 0 0 0
+svg 1 0 0 38 0 27 1 0 4
 scene 169
 size 800 500
 area 56 29 660 435

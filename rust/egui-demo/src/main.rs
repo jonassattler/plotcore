@@ -21,7 +21,7 @@ mod signals;
 use std::f64::consts::E;
 
 use egui::{Color32, ComboBox, DragValue, Ui};
-use plotcore::{Appetite, Axis, Figure, LineKind, Rgba};
+use plotcore::{Appetite, Axis, Figure, LineKind, Rgba, SceneRequest};
 use plotcore_egui::{PlotView, Strokes};
 
 const GRIDS: [&str; 4] = ["none", "loose", "dense", "custom"];
@@ -56,6 +56,7 @@ pub struct DemoApp {
     open_path: String,
     view_path: String,
     picture_path: String,
+    svg_path: String,
     status: String,
     plot_rect: egui::Rect,
     /// What a fit takes in beside the lines, as typed.
@@ -206,6 +207,7 @@ impl DemoApp {
             open_path: String::new(),
             view_path: "view.json".into(),
             picture_path: "plot.png".into(),
+            svg_path: "plot.svg".into(),
             status: String::new(),
             plot_rect: egui::Rect::NOTHING,
             fit: Default::default(),
@@ -1097,6 +1099,31 @@ impl DemoApp {
                 self.status = format!("writing {}", self.picture_path);
             }
         });
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut self.svg_path);
+            if ui.button("Export SVG").clicked() {
+                // Laid out at the size the plot has on the screen, in points:
+                // a file has no pixels of its own.
+                let (width, height) = (self.plot_rect.width(), self.plot_rect.height());
+                self.status = match self.svg_picture(f64::from(width), f64::from(height)) {
+                    Ok(svg) => match std::fs::write(&self.svg_path, svg) {
+                        Ok(()) => format!("wrote {}", self.svg_path),
+                        Err(error) => error.to_string(),
+                    },
+                    Err(error) => error.to_string(),
+                };
+            }
+        });
+    }
+
+    /// The plot laid out at `width` by `height` as an SVG document.
+    fn svg_picture(&mut self, width: f64, height: f64) -> plotcore::Result<String> {
+        let request = SceneRequest {
+            picture: Some((width.max(64.0), height.max(64.0))),
+            pixel_ratio: 1.0,
+            ..SceneRequest::default()
+        };
+        self.view.figure.svg(&request, None)
     }
 
     fn status_line(&self) -> String {
@@ -1918,6 +1945,31 @@ mod self_test {
         let removed = walk.frame(vec![]);
         walk.check(removed.lines.len() == before_kinds.lines.len(), "...and the kinds gone again");
         walk.app.view.figure.reset_view().unwrap();
+
+        // The picture as a file: a document of the size it was laid out at,
+        // a stroke a run, an image a dense scatter, and the frame's text.
+        let svg = walk.app.svg_picture(800.0, 500.0).unwrap_or_default();
+        let picture = SceneRequest {
+            picture: Some((800.0, 500.0)),
+            pixel_ratio: 1.0,
+            ..SceneRequest::default()
+        };
+        let drawn = walk.app.view.figure.scene_for(&picture).unwrap_or_default();
+        let runs = drawn.lines.iter().flat_map(|l| &l.runs).filter(|r| r.len() >= 2).count();
+        let images = drawn.lines.iter().filter(|l| l.image.is_some()).count();
+        walk.check(
+            svg.starts_with("<?xml")
+                && svg.ends_with("</svg>\n")
+                && svg.contains(" width=\"800\" height=\"500\""),
+            "the picture as SVG, a document of its size",
+        );
+        walk.check(
+            svg.matches("<polyline").count() == runs
+                && svg.matches("<image").count() == images
+                && runs + images > 0
+                && svg.matches("<text").count() > 5,
+            "...a stroke a run, an image a dense scatter, and the frame's text",
+        );
 
         println!("{}", if walk.failed == 0 { "all checks passed" } else { "checks failed" });
         walk.failed

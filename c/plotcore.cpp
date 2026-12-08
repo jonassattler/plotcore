@@ -11,6 +11,7 @@
 
 #include "plotcore/Figure.hpp"
 #include "plotcore/Palettes.hpp"
+#include "plotcore/Svg.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,13 @@ struct plotcore_scene
         std::vector<std::vector<double>> ringValues;
     };
     std::vector<Line> lines;
+    /// The figure's text sizes when the scene was made, which a file of it is
+    /// set at; and the file last written, for the second call of a host that
+    /// asked how long it is.
+    SvgOptions svg;
+    mutable std::string written;
+    mutable std::string writtenFamily;
+    mutable bool hasWritten = false;
 };
 
 namespace {
@@ -2312,6 +2320,7 @@ plotcore_scene* snapshot(plotcore_figure* figure, const SceneRequest& request)
     try {
         auto out = std::make_unique<plotcore_scene>();
         out->scene = figure->figure.scene(request);
+        out->svg = SvgOptions::of(figure->figure.style());
         const Scene& scene = out->scene;
         out->under.reserve(scene.under.size());
         for (const Mark& mark : scene.under) {
@@ -2496,6 +2505,28 @@ const char* plotcore_scene_message(const plotcore_scene* scene)
 const char* plotcore_scene_message_title(const plotcore_scene* scene)
 {
     return scene != nullptr ? scene->scene.messageTitle.c_str() : "";
+}
+
+plotcore_status plotcore_scene_svg(const plotcore_scene* scene, const char* family, char* buffer,
+                                   int64_t capacity, int64_t* length)
+{
+    lastError.clear();
+    if (scene == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no scene");
+    }
+    return guarded([&] {
+        const std::string named = family != nullptr ? family : "";
+        if (!scene->hasWritten || scene->writtenFamily != named) {
+            SvgOptions options = scene->svg;
+            if (!named.empty()) {
+                options.family = named;
+            }
+            scene->written = svgOf(scene->scene, options);
+            scene->writtenFamily = named;
+            scene->hasWritten = true;
+        }
+        return copyText(scene->written, buffer, capacity, length);
+    });
 }
 
 int64_t plotcore_scene_line_count(const plotcore_scene* scene)

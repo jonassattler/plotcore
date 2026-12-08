@@ -760,7 +760,12 @@ class DemoWindow(QMainWindow):
         form.addRow("Picture", size)
         export = QPushButton("Export PNG…")
         export.clicked.connect(self.export_picture)
-        form.addRow("", export)
+        export_svg = QPushButton("Export SVG…")
+        export_svg.clicked.connect(self.export_svg)
+        exports = QHBoxLayout()
+        exports.addWidget(export)
+        exports.addWidget(export_svg)
+        form.addRow("", exports)
         matplotlib_button = QPushButton("Open in matplotlib")
         matplotlib_button.clicked.connect(self.open_in_matplotlib)
         form.addRow("", matplotlib_button)
@@ -1269,6 +1274,26 @@ class DemoWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Export picture", "plot.png", "PNG (*.png)")
         if path and not self.picture().save(path):
             QMessageBox.warning(self, "Cannot export", f"Could not write {path}.")
+
+    def svg_picture(self, width: float, height: float) -> str:
+        """The plot laid out at `width` by `height` as an SVG document, its
+        text in the widget's font."""
+        return self.figure.svg(picture=(width, height), pixel_ratio=1.0,
+                               family=f"'{self.plot.font().family()}', sans-serif")
+
+    def export_svg(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export SVG", "plot.svg", "SVG (*.svg)")
+        if not path:
+            return
+        # Laid out in the pane's pixels: a file has none of its own, so the
+        # scale a PNG is written at is not one.
+        scale = self.export_scale.value()
+        svg = self.svg_picture(self.export_width.value() / scale,
+                               self.export_height.value() / scale)
+        try:
+            Path(path).write_text(svg, encoding="utf-8")
+        except OSError as error:
+            QMessageBox.warning(self, "Cannot export", f"Could not write {path}: {error}.")
 
     def open_in_matplotlib(self) -> None:
         """The same figure on matplotlib's axes, live: a gesture there moves
@@ -1804,6 +1829,29 @@ class DemoWindow(QMainWindow):
         check(image.width() == 1600 and image.height() == 1000, "a picture at twice the pixels")
         if picture:
             check(image.save(picture), "...written to a file")
+
+        # The same picture as a file: a document that reads, the size it was
+        # laid out at, a stroke a run, an image a dense scatter, and its text
+        # in the widget's font.
+        import xml.etree.ElementTree as ElementTree
+
+        svg_ns = "{http://www.w3.org/2000/svg}"
+        root = ElementTree.fromstring(self.svg_picture(800, 500))
+        check(root.tag == svg_ns + "svg" and root.get("width") == "800",
+              "the picture as SVG, a document that reads")
+        drawn = self.figure.scene(picture=(800, 500), pixel_ratio=1.0)
+        runs = sum(1 for line in drawn.lines for run in line.runs if len(run) >= 2)
+        images = sum(1 for line in drawn.lines if line.image is not None)
+
+        def count(tag: str) -> int:
+            return sum(1 for _ in root.iter(svg_ns + tag))
+
+        check(count("polyline") == runs and count("image") == images and runs + images > 0
+              and count("text") > 5,
+              "...a stroke a run, an image a dense scatter, and the frame's text")
+        families = {text.get("font-family") for text in root.iter(svg_ns + "text")}
+        check(families == {f"'{self.plot.font().family()}', sans-serif"},
+              "...set in the widget's font")
         print("all checks passed" if failed == 0 else "checks failed")
         return failed
 

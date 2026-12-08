@@ -51,6 +51,13 @@ add_executable(test_plotfigure test_plotfigure.cpp)
 target_link_libraries(test_plotfigure PRIVATE plotcore::core Catch2::Catch2WithMain)
 catch_discover_tests(test_plotfigure)
 
+# --- the plot as a file -----------------------------------------------------
+# A scene written as SVG and read back: its elements against the scene, and its
+# images inflated by a decoder of the test's own against the scene's pixels.
+add_executable(test_plotsvg test_plotsvg.cpp)
+target_link_libraries(test_plotsvg PRIVATE plotcore::core Catch2::Catch2WithMain)
+catch_discover_tests(test_plotsvg)
+
 # --- the axes, as the viewer held them -------------------------------------
 # Which ticks over which window, how many figures a label carries, when a power
 # is cut up and what a base is: the rules the viewer's suite asked of its QML

@@ -822,6 +822,13 @@ unsafe extern "C" {
     pub fn plotcore_lines_drawn(figure: *const plotcore_figure) -> i64;
     pub fn plotcore_scene_lines_generation(scene: *const plotcore_scene) -> u64;
     pub fn plotcore_scene_lines_left_out(scene: *const plotcore_scene) -> i32;
+    pub fn plotcore_scene_svg(
+        scene: *const plotcore_scene,
+        family: *const c_char,
+        buffer: *mut c_char,
+        capacity: i64,
+        length: *mut i64,
+    ) -> plotcore_status;
     pub fn plotcore_scene_request_new(
         figure: *mut plotcore_figure,
         request: *const plotcore_scene_request,
