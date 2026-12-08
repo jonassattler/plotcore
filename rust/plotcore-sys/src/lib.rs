@@ -403,6 +403,21 @@ unsafe extern "C" {
         name: *const c_char,
         line: *mut i32,
     ) -> plotcore_status;
+    pub fn plotcore_add_envelope(
+        figure: *mut plotcore_figure,
+        lines: *const i32,
+        count: i64,
+        name: *const c_char,
+        mean: i32,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_envelope_lines(
+        figure: *const plotcore_figure,
+        line: i32,
+        lines: *mut i32,
+        capacity: i64,
+        count: *mut i64,
+    ) -> plotcore_status;
     pub fn plotcore_add_grid(
         figure: *mut plotcore_figure,
         x: *const c_double,

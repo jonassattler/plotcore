@@ -333,7 +333,14 @@ zero, merged where narrower than a device column by their tallest, and read
 as the bin, `from–to`. A **band** (`Plot::addBand`, `drawBand`) is two curves
 on a line's x, held as two pyramids and folded onto the pane's `ColumnGrid` --
 a column of more than two samples one station, its least low and greatest
-high -- and read as both curves. A **map** (`Plot::addGrid`, `drawGrid`,
+high -- and read as both curves. An **envelope** (`Plot::addEnvelope`) is a
+band to everything that asks, folded out of its member lines' folds on the
+same columns (`Plot::foldEnvelope`): each member's extremes there, the stroke
+out of them included as a fold has it, and its stroke where it crosses either
+edge, so the band holds every member's stroke at any zoom and on any x, with
+nothing resampled; with `mean`, and every member held whole, a stroke through
+the mean of each member's mean in the column (`BandStation::mean`), read
+after the two curves. A member removed leaves it. A **map** (`Plot::addGrid`, `drawGrid`,
 `setGrid`, `setGridMask`) is a value a node of a grid, its tiles round the
 nodes and meeting half way as the axis places them; it is an image of the
 pane's device pixels, each the tile its middle is in, coloured through the

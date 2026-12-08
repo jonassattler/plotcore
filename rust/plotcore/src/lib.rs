@@ -1244,6 +1244,53 @@ impl Figure {
         Ok(line)
     }
 
+    /// An envelope of `lines`: a band from the least to the greatest they have
+    /// in each of the pane's columns -- the fold of their folds, exact at any
+    /// zoom with nothing resampled, whatever x each is on -- and, with `mean`
+    /// and every one of them held whole, a stroke through the mean of what
+    /// each has there: a picture of the mean, not the mean of series
+    /// resampled onto one axis. It holds nothing of its own, is a band to
+    /// everything that asks, and is read as the two curves and the mean. Only
+    /// lines may be members; a member removed leaves it. Its index, among the
+    /// lines.
+    pub fn add_envelope(&mut self, lines: &[i32], name: &str, mean: bool) -> Result<i32> {
+        let name = c_string(name)?;
+        let mut line = -1;
+        // SAFETY: the slice is as long as the count, and copied in the call.
+        check(unsafe {
+            sys::plotcore_add_envelope(
+                self.raw(),
+                lines.as_ptr(),
+                lines.len() as i64,
+                name.as_ptr(),
+                i32::from(mean),
+                &mut line,
+            )
+        })?;
+        Ok(line)
+    }
+
+    /// The lines an envelope is of, as they are numbered now; none for a line
+    /// that is no envelope.
+    pub fn envelope_of(&self, line: i32) -> Result<Vec<i32>> {
+        let mut count = 0i64;
+        // SAFETY: asked its length first, then into a buffer that long.
+        check(unsafe {
+            sys::plotcore_envelope_lines(self.raw(), line, std::ptr::null_mut(), 0, &mut count)
+        })?;
+        let mut out = vec![0i32; count.max(0) as usize];
+        check(unsafe {
+            sys::plotcore_envelope_lines(
+                self.raw(),
+                line,
+                out.as_mut_ptr(),
+                out.len() as i64,
+                std::ptr::null_mut(),
+            )
+        })?;
+        Ok(out)
+    }
+
     /// Copy a map in: a value a node of the grid `x` by `y`, each axis's nodes
     /// finite and ascending, and the values along x first -- the value at
     /// (x[i], y[j]) is values[j * x.len() + i], a row a y -- NaN for none.
@@ -2402,6 +2449,25 @@ mod tests {
         );
         assert_eq!(refused.unwrap_err().status, Status::State);
         assert_eq!(dropped.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn an_envelope_is_a_band_of_its_lines_with_their_mean_through_it() {
+        let a: Vec<f64> = (0..300).map(|i| f64::from(i % 17)).collect();
+        let b: Vec<f64> = (0..200).map(|i| f64::from(i % 23) - 5.0).collect();
+        let mut figure = figure_of(&[a, b]);
+        figure.set_line_index_axis(1, 50.0, 0.5).unwrap();
+        let envelope = figure.add_envelope(&[0, 1], "spread", true).unwrap();
+        assert_eq!(figure.line_kind(envelope), LineKind::Band);
+        let scene = figure.scene().unwrap();
+        let drawn = &scene.lines[envelope as usize];
+        assert!(!drawn.area.is_empty() && !drawn.rings.is_empty());
+        assert_eq!(drawn.runs.len(), 1, "its mean");
+        assert_eq!(figure.envelope_of(envelope).unwrap(), vec![0, 1]);
+        assert!(figure.envelope_of(0).unwrap().is_empty());
+        let bare = figure.add_envelope(&[0, 1], "bare", false).unwrap();
+        assert!(figure.scene().unwrap().lines[bare as usize].runs.is_empty());
+        assert_eq!(figure.add_envelope(&[0, 9], "", false).unwrap_err().status, Status::Range);
     }
 
     #[test]

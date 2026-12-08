@@ -298,6 +298,10 @@ def run(script: Path) -> List[str]:
             spread = float(w[1])
             low, used = generate(w[2:])
             figure.add_band(low, low + spread, _rest(line, 2 + used))
+        elif command == "envelope":
+            members = int(w[2])
+            figure.add_envelope([int(v) for v in w[3:3 + members]], _rest(line, 3 + members),
+                                w[1] == "1")
         elif command in ("grid", "grid_set"):
             at = 2 if command == "grid_set" else 1
             xs, ys, values = _grid_of(w[at:at + 6])

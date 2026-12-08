@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -135,6 +136,20 @@ public:
     /// Drawn under the lines, folded into the pane's columns, and read as the
     /// two curves at the pointer.
     int addBand(const double* low, const double* high, long long count, std::string name = {});
+    /// An envelope of `lines`: a band from the least to the greatest the
+    /// lines have in each of the pane's columns -- the fold of their folds,
+    /// exact at any zoom and with nothing resampled, whatever x each line is
+    /// on -- and through the mean of what each has there, when `mean` asks
+    /// and every one of them is held whole. It holds nothing of its own, and
+    /// is a band to a figure: drawn, read and picked as one, the mean as a
+    /// stroke through it. Where a line has no sample in a column, its stroke
+    /// across the column is what it has there; a line on a time base that
+    /// doubles back has no columns, and is left out. Only lines may be
+    /// members; a member that goes leaves the envelope, which an envelope of
+    /// none is drawn as nothing.
+    int addEnvelope(std::span<const int> lines, std::string name = {}, bool mean = false);
+    /// The lines an envelope is of; none for anything else.
+    [[nodiscard]] std::vector<int> envelopeOf(int line) const;
     [[nodiscard]] std::vector<BandStation> drawBand(int line,
                                                     const ColumnGrid& grid) const override;
     /// A map: a value a node of `xCount` nodes along x by `yCount` along y,
@@ -322,6 +337,8 @@ private:
     void foldSummary(Line& line) const;
     void foldCloser(Line& line) const;
     [[nodiscard]] bool foldLog(Line& line) const;
+    [[nodiscard]] std::vector<BandStation> foldEnvelope(const Line& line,
+                                                        const ColumnGrid& grid) const;
 
     std::vector<std::unique_ptr<Line>> lines_;
     double indexStart_ = 0.0;

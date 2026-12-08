@@ -551,7 +551,8 @@ impl DemoApp {
         let _ = figure.set_ticks(Axis::X, &values, &NAMED);
     }
 
-    /// A contour, a histogram, a band or a map, placed in the view.
+    /// A contour, a histogram, a band, a map or an envelope, placed in the
+    /// view.
     fn add_kind(&mut self, which: usize) {
         let [x0, x1, y0, y1] = self.view.figure.view();
         let (w, h) = (x1 - x0, y1 - y0);
@@ -601,6 +602,32 @@ impl DemoApp {
                     let _ = figure.set_line_index_axis(line, x0, w / (n - 1) as f64);
                 }
             }
+            4 => {
+                // Five runs of a damped wave, each on an index axis of its
+                // own across the view, and their envelope: the least and the
+                // greatest they have in each column, whatever x each is on,
+                // and their mean through it.
+                let n = 600usize;
+                let mut members = Vec::new();
+                for run in 0..5 {
+                    let values: Vec<f64> = (0..n)
+                        .map(|i| {
+                            let u = i as f64 / (n - 1) as f64;
+                            my + 0.3
+                                * h
+                                * (-2.0 * u).exp()
+                                * (turn * (3.0 + 0.2 * f64::from(run)) * u).sin()
+                        })
+                        .collect();
+                    if let Ok(line) = figure.add_line(&values, &format!("run {}", run + 1)) {
+                        let step = w * (0.8 + 0.03 * f64::from(run)) / (n - 1) as f64;
+                        let _ = figure.set_line_index_axis(line, x0 + 0.05 * w, step);
+                        members.push(line);
+                    }
+                }
+                let _ = figure.add_envelope(&members, "envelope", true);
+                self.line_times.extend([0; 5]);
+            }
             _ => {
                 // A model's value over two inputs on 40 by 30 nodes, over most
                 // of the view.
@@ -644,8 +671,18 @@ impl DemoApp {
 
     fn remove_kinds(&mut self) {
         let figure = &mut self.view.figure;
+        // Every kind but a line and a scatter, and the runs an envelope was
+        // added with.
+        let mut going: Vec<bool> = (0..figure.line_count())
+            .map(|line| !matches!(figure.line_kind(line), LineKind::Line | LineKind::Points))
+            .collect();
+        for line in 0..figure.line_count() {
+            for member in figure.envelope_of(line).unwrap_or_default() {
+                going[member as usize] = true;
+            }
+        }
         for line in (0..figure.line_count()).rev() {
-            if !matches!(figure.line_kind(line), LineKind::Line | LineKind::Points)
+            if going[line as usize]
                 && figure.remove_line(line).is_ok()
                 && (line as usize) < self.line_times.len()
             {
@@ -677,7 +714,8 @@ impl DemoApp {
         }
         ui.horizontal(|ui| {
             ui.label("Placed in the view");
-            for (which, name) in ["A contour", "A histogram", "A band", "A map"].iter().enumerate()
+            for (which, name) in
+                ["A contour", "A histogram", "A band", "A map", "An envelope"].iter().enumerate()
             {
                 if ui.button(*name).clicked() {
                     self.add_kind(which);
@@ -1935,6 +1973,15 @@ mod self_test {
         walk.check(
             kind_of(LineKind::Band).is_some_and(|l| !l.area.is_empty() && l.runs.is_empty()),
             "a band filled between its curves",
+        );
+        walk.app.add_kind(4);
+        let enveloped = walk.frame(vec![]);
+        walk.check(
+            enveloped.lines.len() == placed.lines.len() + 6
+                && enveloped.lines.last().is_some_and(|l| {
+                    l.kind == LineKind::Band && !l.area.is_empty() && !l.runs.is_empty()
+                }),
+            "an envelope of the lines, their mean through it",
         );
         walk.check(
             kind_of(LineKind::Grid).is_some_and(|l| l.image.is_some())

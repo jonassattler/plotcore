@@ -1336,6 +1336,8 @@ private:
         /// bin's edges, a band's two curves.
         std::optional<Span> xRange;
         std::optional<Span> yRange;
+        /// An envelope's mean there, read after its two curves.
+        double mean = std::numeric_limits<double>::quiet_NaN();
     };
     [[nodiscard]] std::optional<ShapePick> pickShape(int position, const PlotView& pane, double px,
                                                      double py) const;

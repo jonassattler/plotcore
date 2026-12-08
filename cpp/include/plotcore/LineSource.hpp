@@ -47,6 +47,7 @@
 #include "plotcore/Scatter.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -133,6 +134,9 @@ struct BandStation
     double low = 0.0;
     double high = 0.0;
     long long element = -1;
+    /// An envelope's mean there (Plot::addEnvelope), drawn as a stroke
+    /// through the band and read beside its two curves; NaN for none.
+    double mean = std::numeric_limits<double>::quiet_NaN();
 };
 
 class LineSource

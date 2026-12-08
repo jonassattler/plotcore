@@ -543,6 +543,11 @@ fn run(script: &str) -> Vec<String> {
                 let high: Vec<f64> = low.iter().map(|v| v + spread).collect();
                 figure.add_band(&low, &high, rest(line, 2 + used)).map(|_| ())
             }
+            "envelope" => {
+                let members: usize = w[2].parse().unwrap();
+                let lines: Vec<i32> = w[3..3 + members].iter().map(|v| index(v)).collect();
+                figure.add_envelope(&lines, rest(line, 3 + members), w[1] == "1").map(|_| ())
+            }
             "grid" => {
                 let (xs, ys, values) = grid_of(&w[1..7]);
                 figure.add_grid(&xs, &ys, &values, rest(line, 7)).map(|_| ())

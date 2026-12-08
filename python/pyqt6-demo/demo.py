@@ -497,7 +497,8 @@ class DemoWindow(QMainWindow):
         self.lines_by_value.toggled.connect(self.colour_lines_by_value)
         form.addRow("Lines on the colour axis", self.lines_by_value)
         row = QHBoxLayout()
-        for which, name in enumerate(["A contour", "A histogram", "A band", "A map"]):
+        for which, name in enumerate(["A contour", "A histogram", "A band", "A map",
+                                      "An envelope"]):
             button = QPushButton(name)
             button.clicked.connect(lambda _=False, w=which: self.add_kind(w))
             row.addWidget(button)
@@ -530,7 +531,8 @@ class DemoWindow(QMainWindow):
         return x, y, values, uu * uu + vv * vv > 0.8
 
     def add_kind(self, which: int) -> None:
-        """A contour, a histogram, a band or a map, placed in the view."""
+        """A contour, a histogram, a band, a map or an envelope, placed in the
+        view."""
         x0, x1, y0, y1 = self.figure.view
         w, h = x1 - x0, y1 - y0
         mx, my = (x0 + x1) / 2, (y0 + y1) / 2
@@ -558,6 +560,21 @@ class DemoWindow(QMainWindow):
             low[n * 6 // 10:n * 62 // 100] = np.nan
             line = self.figure.add_band(low, centre + spread, "band")
             self.figure.set_line_index_axis(line, x0, w / (n - 1))
+        elif which == 4:
+            # Five runs of a damped wave, each on an index axis of its own
+            # across the view, and their envelope: the least and the greatest
+            # they have in each column, whatever x each is on, and their mean
+            # through it.
+            n = 600
+            u = np.arange(n) / (n - 1)
+            members = []
+            for run in range(5):
+                wave = np.sin(2.0 * math.pi * (3.0 + 0.2 * run) * u)
+                line = self.figure.add_line(my + 0.3 * h * np.exp(-2.0 * u) * wave, f"run {run + 1}")
+                self.figure.set_line_index_axis(line, x0 + 0.05 * w,
+                                                w * (0.8 + 0.03 * run) / (n - 1))
+                members.append(line)
+            self.figure.add_envelope(members, "envelope", mean=True)
         else:
             # A model's value over two inputs on 40 by 30 nodes, over most of
             # the view.
@@ -606,10 +623,15 @@ class DemoWindow(QMainWindow):
         self.plot.update()
 
     def remove_kinds(self) -> None:
-        for index in reversed(range(len(self.figure))):
-            if self.figure.line(index).kind not in (plotcore.LineKind.LINE,
-                                                     plotcore.LineKind.POINTS):
-                self.figure.remove_line(index)
+        # Every kind but a line and a scatter, and the runs an envelope was
+        # added with.
+        going = {index for index in range(len(self.figure))
+                 if self.figure.line(index).kind not in (plotcore.LineKind.LINE,
+                                                         plotcore.LineKind.POINTS)}
+        for index in range(len(self.figure)):
+            going.update(int(member) for member in self.figure.envelope_of(index))
+        for index in sorted(going, reverse=True):
+            self.figure.remove_line(index)
         self.map_line = -1
         self.refresh_lines()
         self.plot.update()
@@ -1799,6 +1821,12 @@ class DemoWindow(QMainWindow):
               "a histogram filled under its outline")
         check(band is not None and len(band.area) > 0 and not band.runs,
               "a band filled between its curves")
+        press("An envelope")
+        enveloped = frame()
+        check(len(enveloped.lines) == len(placed.lines) + 6
+              and enveloped.lines[-1].kind == plotcore.LineKind.BAND
+              and len(enveloped.lines[-1].area) > 0 and len(enveloped.lines[-1].runs) > 0,
+              "an envelope of the lines, their mean through it")
         check(grid is not None and grid.image is not None and placed.colour_axis is not None,
               "a map as an image of tiles, on the colour axis")
 

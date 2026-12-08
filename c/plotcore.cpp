@@ -842,6 +842,49 @@ plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low, co
     });
 }
 
+plotcore_status plotcore_add_envelope(plotcore_figure* figure, const int32_t* lines, int64_t count,
+                                      const char* name, int32_t mean, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || (lines == nullptr && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "an envelope needs its lines");
+    }
+    std::vector<int> members(lines, lines + count);
+    for (const int member : members) {
+        if (!hasLine(figure, member)) {
+            return noLine(member);
+        }
+        if (!isLine(figure, member)) {
+            return fail(PLOTCORE_ERROR_STATE, "an envelope is of lines");
+        }
+    }
+    return guarded([&] {
+        const int index =
+            figure->figure.plot().addEnvelope(members, name != nullptr ? name : "", mean != 0);
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_envelope_lines(const plotcore_figure* figure, int32_t line, int32_t* lines,
+                                        int64_t capacity, int64_t* count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    return guarded([&] {
+        const std::vector<int> members = figure->figure.plot().envelopeOf(line);
+        if (count != nullptr) {
+            *count = static_cast<int64_t>(members.size());
+        }
+        for (std::size_t i = 0;
+             lines != nullptr && static_cast<int64_t>(i) < capacity && i < members.size(); ++i) {
+            lines[i] = members[i];
+        }
+        return PLOTCORE_OK;
+    });
+}
+
 namespace {
 
 /// Why a map's nodes and values will not do, or nothing when they will.

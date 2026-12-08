@@ -2925,6 +2925,7 @@ Scene Figure::compose(const SceneRequest& request)
         /// curves, in place of its y.
         std::optional<Span> xRange = std::nullopt;
         std::optional<Span> yRange = std::nullopt;
+        double mean = std::numeric_limits<double>::quiet_NaN();
     };
     std::optional<Taken> taken;
     if (!request.picture && settings_.cursor && pointer_.has_value() && !banding_ &&
@@ -2978,9 +2979,16 @@ Scene Figure::compose(const SceneRequest& request)
                     const double distance = pick->covers ? 0.0 : pick->distance * pick->distance;
                     if (distance < bestDistance) {
                         bestDistance = distance;
-                        taken = Taken{
-                            static_cast<int>(k), pick->x,     pick->y,      pick->px,    pick->py,
-                            pick->element,       pick->value, pick->xRange, pick->yRange};
+                        taken = Taken{static_cast<int>(k),
+                                      pick->x,
+                                      pick->y,
+                                      pick->px,
+                                      pick->py,
+                                      pick->element,
+                                      pick->value,
+                                      pick->xRange,
+                                      pick->yRange,
+                                      pick->mean};
                     }
                     continue;
                 }
@@ -3041,6 +3049,9 @@ Scene Figure::compose(const SceneRequest& request)
                             ? readingText(taken->yRange->low) + "\xE2\x80\x93" +
                                   readingText(taken->yRange->high)
                             : readingText(taken->y);
+        if (std::isfinite(taken->mean)) {
+            reading.yText += " (mean " + readingText(taken->mean) + ")";
+        }
         reading.element = taken->element;
         if (const LineSettings own = lineSettings(reading.line); own.colourByValue) {
             // A line on the colour axis reads as its value, wherever on it.

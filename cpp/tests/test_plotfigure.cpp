@@ -6555,6 +6555,241 @@ std::array<int, 4> bytesOf(const Rgba& colour)
 
 } // namespace
 
+// --- envelopes ----------------------------------------------------------------------
+
+namespace {
+
+/// The least and greatest of a stroke through (`xs`, `vs`) over [`left`,
+/// `right`), as a fold has it: its vertices there and the one after them,
+/// where the stroke out of them ends, and where it crosses either end --
+/// worked out by walking every vertex, which the envelope does not.
+struct Stroked
+{
+    double low = std::numeric_limits<double>::infinity();
+    double high = -std::numeric_limits<double>::infinity();
+    double sum = 0.0;
+    int inside = 0;
+    double middle = std::numeric_limits<double>::quiet_NaN();
+};
+
+double crossing(const std::vector<double>& xs, const std::vector<double>& vs, double at,
+                bool logarithmic)
+{
+    // Straight on the pane, which on a logarithmic axis is in log x.
+    const auto along = [&](double x) { return logarithmic ? std::log(x) : x; };
+    for (std::size_t i = 1; i < xs.size(); ++i) {
+        if (xs[i - 1] < at && at <= xs[i]) {
+            const double t = std::clamp(
+                (along(at) - along(xs[i - 1])) / (along(xs[i]) - along(xs[i - 1])), 0.0, 1.0);
+            return vs[i - 1] + t * (vs[i] - vs[i - 1]);
+        }
+    }
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
+Stroked strokeOver(const std::vector<double>& xs, const std::vector<double>& vs, double left,
+                   double right, bool logarithmic)
+{
+    Stroked out;
+    const auto take = [&](double v) {
+        if (std::isfinite(v)) {
+            out.low = std::min(out.low, v);
+            out.high = std::max(out.high, v);
+        }
+    };
+    std::size_t after = xs.size();
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (xs[i] >= left && xs[i] < right) {
+            take(vs[i]);
+            out.sum += vs[i];
+            ++out.inside;
+            after = i + 1;
+        }
+    }
+    if (out.inside > 0 && after < xs.size()) {
+        take(vs[after]);
+    }
+    take(crossing(xs, vs, left, logarithmic));
+    take(crossing(xs, vs, right, logarithmic));
+    out.middle =
+        crossing(xs, vs, logarithmic ? std::sqrt(left * right) : (left + right) / 2.0, logarithmic);
+    return out;
+}
+
+/// Three lines on three x: the index axis, an index axis of its own, and an
+/// uneven time of its own.
+struct Members
+{
+    std::vector<std::vector<double>> xs;
+    std::vector<std::vector<double>> vs;
+};
+
+Members membersOf(Plot& plot)
+{
+    Members members;
+    const int lengths[] = {5000, 9000, 4000};
+    for (int m = 0; m < 3; ++m) {
+        std::vector<double> xs(static_cast<std::size_t>(lengths[m]));
+        std::vector<double> vs(xs.size());
+        double at = 3.0;
+        for (std::size_t i = 0; i < xs.size(); ++i) {
+            const double k = static_cast<double>(i);
+            xs[i] = m == 0 ? k : m == 1 ? 100.0 + 0.37 * k : at;
+            at += 0.5 + 0.75 * std::abs(std::sin(k * 0.3));
+            vs[i] = std::sin(k * (0.01 + 0.004 * m)) * (1.0 + m) + 0.2 * std::cos(k * 1.7);
+        }
+        plot.addLine(vs.data(), static_cast<long long>(vs.size()), "member");
+        if (m == 1) {
+            plot.setLineIndexAxis(m, 100.0, 0.37);
+        }
+        if (m == 2) {
+            plot.setLineTime(m, xs.data(), static_cast<long long>(xs.size()));
+        }
+        members.xs.push_back(std::move(xs));
+        members.vs.push_back(std::move(vs));
+    }
+    return members;
+}
+
+} // namespace
+
+TEST_CASE("an envelope is the least and greatest its lines' strokes have in each column, and "
+          "their mean",
+          "[envelope]")
+{
+    Plot plot;
+    const Members members = membersOf(plot);
+    const long long held = plot.heldDoubles();
+    const int lines[] = {0, 1, 2};
+    const int envelope = plot.addEnvelope(lines, "spread", true);
+    CHECK(plot.kind(envelope) == LineKind::Band);
+    CHECK(plot.envelopeOf(envelope) == std::vector<int>{0, 1, 2});
+    CHECK(plot.heldDoubles() == held);
+    CHECK(plot.xExtent(envelope).low == 0.0);
+    CHECK(plot.xExtent(envelope).high ==
+          std::max({members.xs[0].back(), members.xs[1].back(), members.xs[2].back()}));
+    CHECK(plot.length(envelope) == 9000);
+
+    // Wide, where a column holds dozens of a member's samples; narrow, where
+    // most hold none and the strokes crossing them are what there is.
+    struct View
+    {
+        double low;
+        double high;
+        bool logarithmic;
+    };
+    for (const View view : {View{50.0, 3500.0, false}, View{1000.0, 1012.0, false},
+                            View{50.0, 3500.0, true}, View{1000.0, 1012.0, true}}) {
+        const auto [low, high, logarithmic] = view;
+        plot.setView(low, high, logarithmic);
+        const std::optional<ColumnGrid> grid = columnGridFor(low, high, logarithmic, 10.0, 800.0);
+        REQUIRE(grid.has_value());
+        const std::vector<BandStation> stations = plot.drawBand(envelope, *grid);
+        REQUIRE(stations.size() == static_cast<std::size_t>(grid->count) + 2);
+        long long wrong = 0;
+        long long meanWrong = 0;
+        long long meaned = 0;
+        for (int k = 0; k < grid->count; ++k) {
+            const BandStation& station = stations[static_cast<std::size_t>(k) + 1];
+            const double left = grid->edge(grid->first + k);
+            const double right = grid->edge(grid->first + k + 1);
+            double least = std::numeric_limits<double>::infinity();
+            double most = -least;
+            double sum = 0.0;
+            int count = 0;
+            for (std::size_t m = 0; m < 3; ++m) {
+                const Stroked own =
+                    strokeOver(members.xs[m], members.vs[m], left, right, logarithmic);
+                least = std::min(least, own.low);
+                most = std::max(most, own.high);
+                const double mean = own.inside > 0 ? own.sum / own.inside : own.middle;
+                if (std::isfinite(mean)) {
+                    sum += mean;
+                    ++count;
+                }
+            }
+            if (least <= most) {
+                wrong += station.low == Approx(least).margin(1e-12) &&
+                                 station.high == Approx(most).margin(1e-12)
+                             ? 0
+                             : 1;
+            }
+            else {
+                wrong += std::isnan(station.low) && std::isnan(station.high) ? 0 : 1;
+            }
+            if (count > 0) {
+                ++meaned;
+                meanWrong += station.mean == Approx(sum / count).margin(1e-12) ? 0 : 1;
+            }
+        }
+        CHECK(wrong == 0);
+        CHECK(meaned == grid->count);
+        CHECK(meanWrong == 0);
+        // Its ends reach the grid's outer edges.
+        CHECK(stations.front().x == grid->edge(grid->first));
+        CHECK(stations.back().x == grid->edge(grid->first + grid->count));
+    }
+}
+
+TEST_CASE("an envelope is drawn as a band with its mean through it, read as both, and leaves "
+          "a line that goes",
+          "[envelope][figure]")
+{
+    Figure figure;
+    figure.setSize(800.0, 500.0);
+    (void)membersOf(figure.plot());
+    const int lines[] = {0, 1, 2};
+    const int envelope = figure.plot().addEnvelope(lines, "spread", true);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.lines.size() == 4);
+    const DrawnLine& band = scene.lines.back();
+    CHECK(band.kind == LineKind::Band);
+    CHECK_FALSE(band.area.empty());
+    CHECK_FALSE(band.rings.empty());
+    CHECK(band.runs.size() == 1); // the mean
+    // The fit is the members': the envelope adds nothing to it.
+    const Scene alone = [&] {
+        Figure without;
+        without.setSize(800.0, 500.0);
+        (void)membersOf(without.plot());
+        return without.scene();
+    }();
+    CHECK(scene.x.low == alone.x.low);
+    CHECK(scene.x.high == alone.x.high);
+    CHECK(scene.y.low == alone.y.low);
+    CHECK(scene.y.high == alone.y.high);
+
+    // Read as its two curves and its mean, where only it is under the pointer.
+    LineSettings hidden;
+    hidden.visible = false;
+    for (const int line : lines) {
+        figure.setLineSettings(line, hidden);
+    }
+    (void)figure.scene();
+    const Point inside = figure.pixelAt(2000.0, 0.0).value();
+    figure.hover(inside.x(), inside.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.line == envelope);
+    CHECK(read.reading.yText.find("\xE2\x80\x93") != std::string::npos);
+    CHECK(read.reading.yText.find(" (mean ") != std::string::npos);
+
+    // Without its mean, a band alone; without its lines, nothing.
+    const int bare = figure.plot().addEnvelope(lines, "bare", false);
+    figure.leave();
+    const Scene two = figure.scene();
+    CHECK(two.lines.back().runs.empty());
+    CHECK_FALSE(two.lines.back().area.empty());
+    figure.removeLine(1);
+    CHECK(figure.plot().envelopeOf(envelope - 1) == std::vector<int>{0, 1});
+    CHECK(figure.plot().envelopeOf(bare - 1) == std::vector<int>{0, 1});
+    CHECK_THROWS_AS(figure.plot().setLineTime(envelope - 1, nullptr, 0), std::logic_error);
+    const int points = figure.plot().addPoints(std::vector<double>{1.0}.data(),
+                                               std::vector<double>{1.0}.data(), 1, "p");
+    const int withPoints[] = {0, points};
+    CHECK_THROWS_AS(figure.plot().addEnvelope(withPoints), std::logic_error);
+}
+
 TEST_CASE("a map is an image of tiles round its nodes, coloured through the colour axis",
           "[grid][figure]")
 {
@@ -6919,8 +7154,8 @@ TEST_CASE("a scene leaves out the lines the host holds, and lays out the rest as
 
     // The pointer moved: read off the lines held, as it is off the lines
     // drawn -- on the walk and on the cloud.
-    for (const auto& [px, py] : std::vector<std::pair<double, double>>{
-             {300.0, 200.0}, {500.0, 120.0}, {650.0, 300.0}}) {
+    for (const auto& [px, py] :
+         std::vector<std::pair<double, double>>{{300.0, 200.0}, {500.0, 120.0}, {650.0, 300.0}}) {
         INFO("at " << px << ", " << py);
         figure.hover(px, py);
         const Scene readHeld = figure.scene(held);

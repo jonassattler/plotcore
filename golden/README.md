@@ -56,6 +56,7 @@ title, a mode) is the rest of the line.
 | `path cloud N SEED NAME` | add a path through `N` points made by `cloud`, in the order made, named `NAME` |
 | `bins FROM STEP GEN ARGS... NAME` | add a histogram of the counts made by `GEN`, the `k`th edge `FROM + STEP * k`, named `NAME` |
 | `band SPREAD GEN ARGS... NAME` | add a band from the values made by `GEN` to each plus `SPREAD`, named `NAME` |
+| `envelope MEAN N I... NAME` | add an envelope of the `N` lines `I...`, with its mean when `MEAN` is 1, named `NAME` |
 | `grid X0 DX NX Y0 DY NY NAME` | add a map of `NX` by `NY` nodes, the `i`th along x at `X0 + DX * i` and the `j`th along y at `Y0 + DY * j`, the value at node `(i, j)` NaN where `i * j % 19` is 5 and `(7 * i + 13 * j) % 17` elsewhere, named `NAME` |
 | `grid_set LINE X0 DX NX Y0 DY NY` | replace the map `LINE` in place by such a map |
 | `grid_mask LINE COUNT STEP R G B A HATCH` | mark every `STEP`th of the `COUNT` values of the map `LINE`, from the first, veiled in the colour, or hatched in it where `HATCH` is not 0 |

@@ -222,6 +222,14 @@ _DECLARATIONS = {
         _status,
         [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
     ),
+    "plotcore_add_envelope": (
+        _status,
+        [_figure, POINTER(c_int32), c_int64, c_char_p, c_int32, POINTER(c_int32)],
+    ),
+    "plotcore_envelope_lines": (
+        _status,
+        [_figure, c_int32, POINTER(c_int32), c_int64, POINTER(c_int64)],
+    ),
     "plotcore_add_grid": (
         _status,
         [_figure, _doubles, c_int64, _doubles, c_int64, _doubles, c_char_p, POINTER(c_int32)],

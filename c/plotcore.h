@@ -569,6 +569,25 @@ PLOTCORE_API plotcore_status plotcore_add_bins(plotcore_figure* figure, const do
 PLOTCORE_API plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low,
                                                const double* high, int64_t count, const char* name,
                                                int32_t* line);
+/* An envelope of the `count` lines in `lines`: a band from the least to the
+ * greatest they have in each of the pane's columns -- the fold of their folds,
+ * exact at any zoom with nothing resampled, whatever x each is on -- and, when
+ * `mean` is nonzero and every one of them is held whole, a stroke through the
+ * mean of what each has there: a picture of the mean, not the mean of series
+ * resampled onto one axis. It holds nothing of its own, is a band
+ * (PLOTCORE_BAND) to everything that asks, and is read as the two curves and
+ * the mean. Only lines may be members (PLOTCORE_ERROR_STATE otherwise); a
+ * member removed leaves it. Named `name` (UTF-8, or null); its index is
+ * written to `line`. */
+PLOTCORE_API plotcore_status plotcore_add_envelope(plotcore_figure* figure, const int32_t* lines,
+                                                   int64_t count, const char* name, int32_t mean,
+                                                   int32_t* line);
+/* The lines an envelope is of, as they are numbered now: up to `capacity` of
+ * them copied to `lines`, and how many there are written to `count` -- none
+ * for a line that is no envelope. */
+PLOTCORE_API plotcore_status plotcore_envelope_lines(const plotcore_figure* figure, int32_t line,
+                                                     int32_t* lines, int64_t capacity,
+                                                     int64_t* count);
 
 /* --- maps ------------------------------------------------------------------------- */
 

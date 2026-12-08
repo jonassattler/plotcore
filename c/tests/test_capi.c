@@ -1443,6 +1443,17 @@ static int runScript(const char* path, Out* out)
             free(high);
             free(low);
         }
+        else if (strcmp(command, "envelope") == 0) {
+            const int members = atoi(words[2]);
+            int32_t lines[16];
+            for (int k = 0; k < members && k < 16; ++k) {
+                lines[k] = atoi(words[3 + k]);
+            }
+            status = members < 0 || members > 16
+                         ? PLOTCORE_ERROR_ARGUMENT
+                         : plotcore_add_envelope(figure, lines, members, rest(line, 3 + members),
+                                                 atoi(words[1]), NULL);
+        }
         else if (strcmp(command, "grid") == 0 || strcmp(command, "grid_set") == 0) {
             const int set = strcmp(command, "grid_set") == 0;
             const int at = set ? 2 : 1;
@@ -2167,6 +2178,52 @@ static void timeRead(void)
     free(values);
 }
 
+/* --- an envelope ------------------------------------------------------------------- */
+
+static void envelope(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL && plotcore_set_size(figure, 800, 400, 1) == PLOTCORE_OK);
+    double a[300];
+    double b[200];
+    for (int i = 0; i < 300; ++i) {
+        a[i] = (double)(i % 17);
+        b[i % 200] = (double)(i % 23) - 5.0;
+    }
+    CHECK(plotcore_add_line(figure, a, 300, "a", NULL) == PLOTCORE_OK);
+    CHECK(plotcore_add_line(figure, b, 200, "b", NULL) == PLOTCORE_OK);
+    CHECK(plotcore_set_line_index_axis(figure, 1, 50.0, 0.5) == PLOTCORE_OK);
+    const int32_t members[2] = {0, 1};
+    int32_t line = -1;
+    CHECK(plotcore_add_envelope(figure, members, 2, "spread", 1, &line) == PLOTCORE_OK);
+    CHECK(line == 2 && plotcore_line_kind(figure, line) == PLOTCORE_BAND);
+    plotcore_scene_request request = {0};
+    request.forms = PLOTCORE_FORM_ALL;
+    plotcore_scene* scene = plotcore_scene_request_new(figure, &request);
+    plotcore_line_info info;
+    CHECK(scene != NULL && plotcore_scene_line(scene, 2, &info) == PLOTCORE_OK);
+    CHECK(info.kind == PLOTCORE_BAND && info.area_points > 0 && info.ring_count > 0);
+    CHECK(info.run_count == 1); /* its mean */
+    plotcore_scene_free(scene);
+    int64_t count = 0;
+    int32_t found[4] = {-1, -1, -1, -1};
+    CHECK(plotcore_envelope_lines(figure, line, NULL, 0, &count) == PLOTCORE_OK && count == 2);
+    CHECK(plotcore_envelope_lines(figure, line, found, 4, NULL) == PLOTCORE_OK);
+    CHECK(found[0] == 0 && found[1] == 1 && found[2] == -1);
+    CHECK(plotcore_envelope_lines(figure, 0, NULL, 0, &count) == PLOTCORE_OK && count == 0);
+
+    /* Of lines only, and of lines there are. */
+    const double xs[2] = {1.0, 2.0};
+    CHECK(plotcore_add_points(figure, xs, xs, 2, NULL, NULL) == PLOTCORE_OK);
+    const int32_t withPoints[2] = {0, 3};
+    CHECK(plotcore_add_envelope(figure, withPoints, 2, NULL, 0, NULL) == PLOTCORE_ERROR_STATE);
+    const int32_t missing[1] = {9};
+    CHECK(plotcore_add_envelope(figure, missing, 1, NULL, 0, NULL) == PLOTCORE_ERROR_RANGE);
+    CHECK(plotcore_add_envelope(figure, NULL, 1, NULL, 0, NULL) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_time(figure, line, a, 300) == PLOTCORE_ERROR_INTERNAL);
+    plotcore_figure_free(figure);
+}
+
 /* --- a scene as a file ----------------------------------------------------------- */
 
 static void svgFile(void)
@@ -2210,6 +2267,7 @@ int main(int argc, char** argv)
     arriving();
     generations();
     timeRead();
+    envelope();
     svgFile();
     if (argc >= 3) {
         Out out = {NULL, 0, 0};

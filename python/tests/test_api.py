@@ -292,6 +292,22 @@ def test_a_time_base_read_through_a_reader_is_drawn_as_the_whole_one():
     assert len(_readers) == held, "a reader that fails is let go"
 
 
+def test_an_envelope_is_a_band_of_its_lines_with_their_mean_through_it():
+    figure = figure_of(np.arange(300.0) % 17, (np.arange(200.0) % 23) - 5.0)
+    figure.set_line_index_axis(1, 50.0, 0.5)
+    envelope = figure.add_envelope([0, 1], "spread", mean=True)
+    assert figure.line(envelope).kind == plotcore.LineKind.BAND
+    drawn = figure.scene().lines[envelope]
+    assert drawn.area.size and len(drawn.rings) > 0
+    assert len(drawn.runs) == 1, "its mean"
+    assert list(figure.envelope_of(envelope)) == [0, 1]
+    assert len(figure.envelope_of(0)) == 0
+    bare = figure.add_envelope([0, 1], "bare")
+    assert len(figure.scene().lines[bare].runs) == 0
+    with pytest.raises(plotcore.Error):
+        figure.add_envelope([0, 9])
+
+
 def test_the_host_s_measure_lays_the_frame_out():
     figure = figure_of(np.arange(1000.0))
     measured = []

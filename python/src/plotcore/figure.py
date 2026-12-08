@@ -451,6 +451,36 @@ class Figure:
                                       _encode(name), ctypes.byref(index)))
         return index.value
 
+    def add_envelope(self, lines: Sequence[int], name: str = "", mean: bool = False) -> int:
+        """An envelope of `lines`: a band from the least to the greatest they
+        have in each of the pane's columns -- the fold of their folds, exact at
+        any zoom with nothing resampled, whatever x each is on -- and, with
+        `mean` and every one of them held whole, a stroke through the mean of
+        what each has there: a picture of the mean, not the mean of series
+        resampled onto one axis. It holds nothing of its own, is a band to
+        everything that asks, and is read as the two curves and the mean.
+        Only lines may be members; a member removed leaves it. Its index,
+        among the lines."""
+        members = np.ascontiguousarray(np.asarray(lines, dtype=np.int32).ravel())
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_envelope(
+            self._handle, members.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), members.size,
+            _encode(name), 1 if mean else 0, ctypes.byref(index)))
+        return index.value
+
+    def envelope_of(self, line: int) -> np.ndarray:
+        """The lines an envelope is of, as they are numbered now; none for a
+        line that is no envelope."""
+        count = ctypes.c_int64()
+        _check(_lib.plotcore_envelope_lines(self._handle, int(line), None, 0,
+                                            ctypes.byref(count)))
+        out = np.zeros(count.value, dtype=np.int32)
+        if count.value:
+            _check(_lib.plotcore_envelope_lines(
+                self._handle, int(line), out.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+                count.value, None))
+        return out
+
     def add_grid(self, x, y, values, name: str = "") -> int:
         """Copy a map in: a value a node of the grid `x` by `y`, each axis's
         nodes finite and ascending, and `values` an array of shape

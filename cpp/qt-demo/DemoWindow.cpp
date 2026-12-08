@@ -760,8 +760,8 @@ QWidget* DemoWindow::kindsPanel()
     connect(linesByValue_, &QCheckBox::toggled, this, &DemoWindow::colourLinesByValue);
     form->addRow(QStringLiteral("Lines on the colour axis"), linesByValue_);
     auto* add = new QHBoxLayout;
-    const char* const kinds[] = {"A contour", "A histogram", "A band", "A map"};
-    for (int which = 0; which < 4; ++which) {
+    const char* const kinds[] = {"A contour", "A histogram", "A band", "A map", "An envelope"};
+    for (int which = 0; which < 5; ++which) {
         auto* button = new QPushButton(QString::fromUtf8(kinds[which]));
         connect(button, &QPushButton::clicked, this, [this, which] { addKind(which); });
         add->addWidget(button);
@@ -844,6 +844,25 @@ void DemoWindow::addKind(int which)
         const int line = plot.addBand(low.data(), high.data(), n, "band");
         plot.setLineIndexAxis(line, x0, w / (n - 1));
     }
+    else if (which == 4) {
+        // Five runs of a damped wave, each on an index axis of its own across
+        // the view, and their envelope: the least and the greatest they have
+        // in each column, whatever x each is on, and their mean through it.
+        constexpr int n = 600;
+        std::vector<int> members;
+        for (int run = 0; run < 5; ++run) {
+            std::vector<double> values(n);
+            for (int i = 0; i < n; ++i) {
+                const double u = static_cast<double>(i) / (n - 1);
+                values[static_cast<std::size_t>(i)] =
+                    my + 0.3 * h * std::exp(-2.0 * u) * std::sin(turn * (3.0 + 0.2 * run) * u);
+            }
+            const int line = plot.addLine(values.data(), n, "run " + std::to_string(run + 1));
+            plot.setLineIndexAxis(line, x0 + 0.05 * w, w * (0.8 + 0.03 * run) / (n - 1));
+            members.push_back(line);
+        }
+        plot.addEnvelope(members, "envelope", true);
+    }
     else {
         // A model's value over two inputs on 40 by 30 nodes, over most of
         // the view.
@@ -897,9 +916,20 @@ void DemoWindow::finerMap()
 void DemoWindow::removeKinds()
 {
     plotcore::Figure& figure = plot_->figure();
-    for (int i = figure.plot().lineCount() - 1; i >= 0; --i) {
+    // Every kind but a line and a scatter, and the runs an envelope was added
+    // with.
+    std::vector<bool> going(static_cast<std::size_t>(figure.plot().lineCount()));
+    for (int i = 0; i < figure.plot().lineCount(); ++i) {
         const plotcore::LineKind kind = figure.plot().kind(i);
         if (kind != plotcore::LineKind::Line && kind != plotcore::LineKind::Points) {
+            going[static_cast<std::size_t>(i)] = true;
+        }
+        for (const int member : figure.plot().envelopeOf(i)) {
+            going[static_cast<std::size_t>(member)] = true;
+        }
+    }
+    for (int i = figure.plot().lineCount() - 1; i >= 0; --i) {
+        if (going[static_cast<std::size_t>(i)]) {
             figure.removeLine(i);
         }
     }
@@ -2407,6 +2437,12 @@ int DemoWindow::selfTest(const QString& picture)
           "a histogram filled under its outline");
     check(band != nullptr && !band->area.empty() && band->runs.empty(),
           "a band filled between its curves");
+    press(QStringLiteral("An envelope"));
+    const plotcore::Scene enveloped = frame();
+    check(enveloped.lines.size() == kinds.lines.size() + 6 &&
+              enveloped.lines.back().kind == plotcore::LineKind::Band &&
+              !enveloped.lines.back().area.empty() && !enveloped.lines.back().runs.empty(),
+          "an envelope of the lines, their mean through it");
     check(map != nullptr && map->image.has_value() && kinds.colourAxis.has_value(),
           "a map as an image of tiles, on the colour axis");
     const auto mapPixels = [&]() -> std::vector<std::uint8_t> {

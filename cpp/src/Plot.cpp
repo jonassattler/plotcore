@@ -174,6 +174,14 @@ struct Plot::Line
     bool gridHatch = false;
     /// A band's high curve; its low one is `pyramid`.
     LinePyramid upper;
+    /// An envelope's lines (addEnvelope), and whether it draws their mean;
+    /// it is a band with neither curve, and what it was last folded for.
+    std::vector<int> members;
+    bool envelope = false;
+    bool envelopeMean = false;
+    mutable std::optional<ColumnGrid> envelopeGrid;
+    mutable std::uint64_t envelopeGeneration = 0;
+    mutable std::vector<BandStation> envelopeStations;
 
     /// Whether its elements lie along the x the plot gives them -- a line's,
     /// and a band's -- or it is held whole and spans what it was given, which
@@ -243,7 +251,9 @@ int Plot::lineKindCount() const
     int count = 0;
     for (const std::unique_ptr<Line>& line : lines_) {
         // A band holds two pyramids, and takes two shares.
-        count += line->kind == LineKind::Line ? 1 : line->kind == LineKind::Band ? 2 : 0;
+        count += line->kind == LineKind::Line                      ? 1
+                 : line->kind == LineKind::Band && !line->envelope ? 2
+                                                                   : 0;
     }
     return count;
 }
@@ -669,10 +679,221 @@ int Plot::addBand(const double* low, const double* high, long long count, std::s
     return lineCount() - 1;
 }
 
+int Plot::addEnvelope(std::span<const int> lines, std::string name, bool mean)
+{
+    for (const int member : lines) {
+        if (at(member).kind != LineKind::Line) {
+            throw std::logic_error("plotcore::Plot: an envelope is of lines");
+        }
+    }
+    ++generation_;
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Band;
+    line->envelope = true;
+    line->envelopeMean = mean;
+    line->members.assign(lines.begin(), lines.end());
+    line->finished = true;
+    lines_.push_back(std::move(line));
+    return lineCount() - 1;
+}
+
+std::vector<int> Plot::envelopeOf(int line) const
+{
+    return at(line).members;
+}
+
+std::vector<BandStation> Plot::foldEnvelope(const Line& held, const ColumnGrid& grid) const
+{
+    // The fold of the folds: for each column, what each member has in it --
+    // its fold there, as its bars have it, the extremes of its elements
+    // between the column's edges and of the stroke out of them to the next
+    // one; and its stroke where it crosses either edge -- and the least and
+    // greatest of that across the members. A stroke across an edge is a
+    // straight line between the two elements either side, in axis positions,
+    // which on a logarithmic axis is the logarithm of x; where the member is
+    // held coarser than its elements, it is the buckets of the two, whole. So
+    // the band holds every member's stroke, all of it, in a column of a
+    // thousand elements a member and in one between two of its samples alike.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto columns = static_cast<std::size_t>(grid.count);
+    std::vector<double> lows(columns + 2, std::numeric_limits<double>::infinity());
+    std::vector<double> highs(columns + 2, -std::numeric_limits<double>::infinity());
+    std::vector<double> sums(columns, 0.0);
+    std::vector<int> summed(columns, 0);
+    bool meaned = held.envelopeMean;
+    const auto positionOf = [&](double x) {
+        return grid.logarithmic ? (x > 0.0 ? std::log(x) : nan) : x;
+    };
+    // A station at each end of the grid, at its outer edges, so that the band
+    // reaches the pane's sides; slot 0 and slot columns + 1.
+    const auto take = [&](std::size_t slot, double low, double high) {
+        if (std::isfinite(low)) {
+            lows[slot] = std::min(lows[slot], low);
+        }
+        if (std::isfinite(high)) {
+            highs[slot] = std::max(highs[slot], high);
+        }
+    };
+    for (const int index : held.members) {
+        const Line& member = at(index);
+        if (!drawable(member) || drawnOf(member).empty()) {
+            continue;
+        }
+        const LinePyramid& drawn = drawnOf(member);
+        meaned = meaned && drawn.baseBucket() == 1;
+        const TimeBase* time = timeOf(member);
+        // Either way it runs: a column's elements are the run between its
+        // edges, and the elements an edge falls between are the same two.
+        long long count = drawn.length;
+        if (time != nullptr) {
+            if (!timeSorted(member, *time)) {
+                continue;
+            }
+            count = std::min<long long>(count, timeCount(member, *time));
+        }
+        if (count <= 0) {
+            continue;
+        }
+        const auto elementAt = [&](long long k) {
+            const double x = grid.edge(k);
+            if (time != nullptr) {
+                return timeBefore(member, *time, count, x, false);
+            }
+            const double position = std::ceil((x - startOf(member)) / stepOf(member));
+            return static_cast<long long>(std::clamp(position, 0.0, static_cast<double>(count)));
+        };
+        const auto xAt = [&](long long i) {
+            return time != nullptr ? timeAt(member, *time, i, false)
+                                   : startOf(member) + static_cast<double>(i) * stepOf(member);
+        };
+        const double* raw = drawn.baseBucket() == 1 ? drawn.levels.front().values.data() : nullptr;
+        // The stroke between elements e - 1 and e at x, as a low and a high.
+        const auto across = [&](long long e, double x) -> std::optional<std::pair<double, double>> {
+            if (e <= 0 || e >= count) {
+                return std::nullopt;
+            }
+            if (raw == nullptr) {
+                // Buckets: the two, and the stroke between them, whole.
+                const Extremes both = extremesOver(drawn, e - 1, e);
+                return both.found() ? std::optional(std::pair{both.lowest, both.highest})
+                                    : std::nullopt;
+            }
+            const double a = raw[e - 1];
+            const double b = raw[e];
+            const double pa = positionOf(xAt(e - 1));
+            const double pb = positionOf(xAt(e));
+            const double p = positionOf(x);
+            if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(pa) ||
+                !std::isfinite(pb) || !std::isfinite(p)) {
+                return std::nullopt;
+            }
+            const double t = pb != pa ? std::clamp((p - pa) / (pb - pa), 0.0, 1.0) : 0.5;
+            const double v = a + t * (b - a);
+            return std::pair{v, v};
+        };
+        std::vector<long long> edges(columns + 1);
+        for (std::size_t k = 0; k <= columns; ++k) {
+            edges[k] = elementAt(grid.first + static_cast<long long>(k));
+        }
+        std::vector<std::optional<std::pair<double, double>>> crossing(columns + 1);
+        for (std::size_t k = 0; k <= columns; ++k) {
+            crossing[k] = across(edges[k], grid.edge(grid.first + static_cast<long long>(k)));
+        }
+        if (crossing.front()) {
+            take(0, crossing.front()->first, crossing.front()->second);
+        }
+        if (crossing.back()) {
+            take(columns + 1, crossing.back()->first, crossing.back()->second);
+        }
+        for (std::size_t k = 0; k < columns; ++k) {
+            const long long from = std::min(edges[k], edges[k + 1]);
+            const long long to = std::max(edges[k], edges[k + 1]);
+            for (const std::size_t edge : {k, k + 1}) {
+                if (crossing[edge]) {
+                    take(k + 1, crossing[edge]->first, crossing[edge]->second);
+                }
+            }
+            if (to > from) {
+                const Extremes inside = extremesOver(drawn, from, to);
+                if (inside.found()) {
+                    take(k + 1, inside.lowest, inside.highest);
+                }
+            }
+            if (!meaned || raw == nullptr) {
+                continue;
+            }
+            // The mean of what it has in the column; between two samples, its
+            // stroke at the column's middle.
+            double sum = 0.0;
+            int finite = 0;
+            for (long long i = from; i < to; ++i) {
+                if (std::isfinite(raw[i])) {
+                    sum += raw[i];
+                    ++finite;
+                }
+            }
+            double own = finite > 0 ? sum / finite : nan;
+            if (finite == 0 && to == from) {
+                const double left = grid.edge(grid.first + static_cast<long long>(k));
+                const double right = grid.edge(grid.first + static_cast<long long>(k) + 1);
+                const double middle = grid.logarithmic && left > 0.0 && right > 0.0
+                                          ? std::sqrt(left * right)
+                                          : (left + right) / 2.0;
+                if (const auto at = across(from, middle)) {
+                    own = at->first;
+                }
+            }
+            if (std::isfinite(own)) {
+                sums[k] += own;
+                ++summed[k];
+            }
+        }
+    }
+    std::vector<BandStation> out;
+    out.reserve(columns + 2);
+    for (std::size_t slot = 0; slot < columns + 2; ++slot) {
+        BandStation station;
+        if (slot == 0 || slot == columns + 1) {
+            station.x = grid.edge(grid.first + (slot == 0 ? 0 : static_cast<long long>(columns)));
+        }
+        else {
+            const double left = grid.edge(grid.first + static_cast<long long>(slot) - 1);
+            const double right = grid.edge(grid.first + static_cast<long long>(slot));
+            station.x = grid.logarithmic && left > 0.0 && right > 0.0 ? std::sqrt(left * right)
+                                                                      : (left + right) / 2.0;
+            if (meaned && summed[slot - 1] > 0) {
+                station.mean = sums[slot - 1] / summed[slot - 1];
+            }
+        }
+        const bool found = lows[slot] <= highs[slot];
+        station.low = found ? lows[slot] : nan;
+        station.high = found ? highs[slot] : nan;
+        if ((slot == 0 || slot == columns + 1) && !found) {
+            continue; // no member reaches the grid's end
+        }
+        out.push_back(station);
+    }
+    return out;
+}
+
 std::vector<BandStation> Plot::drawBand(int line, const ColumnGrid& grid) const
 {
     const Line& held = at(line);
     std::vector<BandStation> out;
+    if (held.envelope) {
+        if (grid.count <= 0) {
+            return out;
+        }
+        // Asked again for the same columns by the reading and the pick in a
+        // frame; folded again when anything held changes.
+        if (held.envelopeGrid != grid || held.envelopeGeneration != generation_) {
+            held.envelopeStations = foldEnvelope(held, grid);
+            held.envelopeGrid = grid;
+            held.envelopeGeneration = generation_;
+        }
+        return held.envelopeStations;
+    }
     if (held.kind != LineKind::Band || !held.finished || held.pyramid.empty() || grid.count <= 0) {
         return out;
     }
@@ -909,6 +1130,13 @@ void Plot::removeLine(int line)
     ++generation_;
     (void)at(line);
     lines_.erase(lines_.begin() + line);
+    // An envelope's members after it move down one, and it leaves them.
+    for (const std::unique_ptr<Line>& held : lines_) {
+        std::erase(held->members, line);
+        for (int& member : held->members) {
+            member -= member > line ? 1 : 0;
+        }
+    }
 }
 
 void Plot::clear()
@@ -930,7 +1158,17 @@ void Plot::setName(int line, std::string name)
 
 long long Plot::length(int line) const
 {
-    return at(line).length;
+    const Line& held = at(line);
+    if (held.envelope) {
+        // As long as its longest line that can be drawn: one with none is
+        // nothing to draw.
+        long long longest = 0;
+        for (const int member : held.members) {
+            longest = std::max(longest, drawable(at(member)) ? at(member).length : 0);
+        }
+        return longest;
+    }
+    return held.length;
 }
 
 bool Plot::finished(int line) const
@@ -975,8 +1213,9 @@ void Plot::setLineTime(int line, const double* values, long long count)
 {
     ++generation_;
     Line& held = at(line);
-    if (held.pointed()) {
-        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
+    if (held.pointed() || held.envelope) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own, and an "
+                               "envelope's its lines'");
     }
     held.time = TimeBase(values, count);
     held.readTime.reset();
@@ -1199,8 +1438,9 @@ void Plot::setLineIndexAxis(int line, double start, double step)
 {
     ++generation_;
     Line& held = at(line);
-    if (held.pointed()) {
-        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
+    if (held.pointed() || held.envelope) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own, and an "
+                               "envelope's its lines'");
     }
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         throw std::invalid_argument("plotcore::Plot: an index axis is a finite start and step");
@@ -1416,6 +1656,23 @@ LineExtent Plot::extent(int line) const
     if (held.pointed()) {
         return held.finished ? held.pointY : LineExtent{};
     }
+    if (held.envelope) {
+        // Its members', together: it spans what they do.
+        LineExtent found;
+        for (const int member : held.members) {
+            const LineExtent own = extent(member);
+            if (own.finite) {
+                found.minimum = found.finite ? std::min(found.minimum, own.minimum) : own.minimum;
+                found.maximum = found.finite ? std::max(found.maximum, own.maximum) : own.maximum;
+                found.finite = true;
+            }
+            if (own.positive && (!found.positive || own.positiveMinimum < found.positiveMinimum)) {
+                found.positive = true;
+                found.positiveMinimum = own.positiveMinimum;
+            }
+        }
+        return found;
+    }
     LineExtent found;
     if (!drawable(held) || drawnOf(held).empty()) {
         return found;
@@ -1454,6 +1711,18 @@ Span Plot::xExtent(int line) const
     if (held.pointed()) {
         return held.pointX;
     }
+    if (held.envelope) {
+        std::optional<Span> found;
+        for (const int member : held.members) {
+            if (!drawable(at(member)) || at(member).length == 0) {
+                continue;
+            }
+            const Span own = xExtent(member);
+            found =
+                found ? Span{std::min(found->low, own.low), std::max(found->high, own.high)} : own;
+        }
+        return found.value_or(Span{0.0, 0.0});
+    }
     const long long count = held.length;
     if (const TimeBase* time = timeOf(held)) {
         if (held.timeSpan.has_value()) {
@@ -1481,6 +1750,14 @@ double Plot::xPositiveMinimum(int line) const
     const Line& held = at(line);
     if (held.pointed()) {
         return held.pointXPositive;
+    }
+    if (held.envelope) {
+        double found = 0.0;
+        for (const int member : held.members) {
+            const double own = xPositiveMinimum(member);
+            found = own > 0.0 && (found == 0.0 || own < found) ? own : found;
+        }
+        return found;
     }
     if (const TimeBase* time = timeOf(held)) {
         if (held.timePositive.has_value()) {

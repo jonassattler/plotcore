@@ -791,6 +791,20 @@ void Figure::drawShape(int position, const PlotView& upright, const PlotView& pa
             pathOnPane(PathPoints{xs, highs}, xMap, yMap, view, 0.5 / ratio, points, runs, thinned);
             pathOnPane(PathPoints{xs, lows}, xMap, yMap, view, 0.5 / ratio, points, runs, thinned);
         }
+        // An envelope's mean, stroked through it as a line is: an area is
+        // painted under every line, so it is over its band.
+        if (std::any_of(stations.begin(), stations.end(),
+                        [](const BandStation& station) { return std::isfinite(station.mean); })) {
+            std::vector<double> xs;
+            std::vector<double> means;
+            xs.reserve(stations.size());
+            means.reserve(stations.size());
+            for (const BandStation& station : stations) {
+                xs.push_back(station.x);
+                means.push_back(station.mean);
+            }
+            pathOnPane(PathPoints{xs, means}, xMap, yMap, view, 0.5 / ratio, points, runs, thinned);
+        }
     }
     if (drawn.kind == LineKind::Bins) {
         if (const std::optional<BinCounts> bins = source().drawBins(index)) {
@@ -1004,6 +1018,16 @@ std::optional<Figure::ShapePick> Figure::pickShape(int position, const PlotView&
         pick.distance = std::hypot(across, std::min(std::abs(at.y() - down(nearest->high)),
                                                     std::abs(at.y() - down(nearest->low))));
         pick.yRange = Span{nearest->low, nearest->high};
+        if (std::isfinite(nearest->mean)) {
+            // At its mean, which is drawn, and near by that too.
+            pick.mean = nearest->mean;
+            pick.y = nearest->mean;
+            const Point placed = placeOn(position, pane, pick.x, pick.y);
+            pick.px = placed.x();
+            pick.py = placed.y();
+            pick.distance =
+                std::min(pick.distance, std::hypot(across, std::abs(at.y() - down(nearest->mean))));
+        }
         best = pick;
     }
     if (drawn.kind == LineKind::Bins) {
