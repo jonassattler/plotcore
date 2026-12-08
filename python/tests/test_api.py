@@ -26,8 +26,8 @@ def figure_of(*lines, width=800, height=500):
 
 
 def test_the_library_is_the_one_this_package_speaks_to():
-    assert plotcore.abi_version() == 5
-    assert plotcore.version() == "0.3.0"
+    assert plotcore.abi_version() == 6
+    assert plotcore.version() == "0.4.0"
     assert plotcore.palette_names() == ["okabe-ito", "tol bright", "tol muted", "spectrum", "safe"]
     assert plotcore.ramp_names()[1] == "viridis"
     okabe = plotcore.palette("okabe-ito")
@@ -63,6 +63,100 @@ def test_a_line_streamed_in_is_drawn_once_it_is_whole():
     with pytest.raises(plotcore.Error) as refused:
         figure.append_line(line, [1.0])
     assert refused.value.status == 3
+
+
+def test_a_line_reserved_is_numbered_first_and_drawn_as_it_arrives():
+    figure = plotcore.Figure()
+    figure.set_size(600, 300)
+    first = figure.reserve_line("first")
+    second = figure.add_line(np.arange(1000.0), "second")
+    assert (first, second) == (0, 1)
+    assert not figure.line(first).ready
+    with pytest.raises(plotcore.Error):
+        figure.append_line(first, [1.0])
+    figure.begin_reserved_line(first, 300_000)
+    figure.append_line(first, np.arange(30_000.0))
+    assert [line.line for line in figure.scene().lines] == [second]
+    figure.settings["drawArriving"] = True
+    assert figure.settings["drawArriving"] is True
+    scene = figure.scene()
+    assert [line.line for line in scene.lines] == [first, second]
+    # On an x axis of the whole line, a tenth of the way along it.
+    assert scene.view[1] >= 299_999
+    figure.append_line(first, np.arange(30_000.0, 300_000.0))
+    figure.finish_line(first)
+    assert figure.line(first).length == 300_000
+
+
+def test_a_scene_leaves_out_the_lines_a_host_holds_until_they_change():
+    figure = figure_of(np.sin(np.arange(5000.0) / 100.0))
+    first = figure.scene()
+    assert not first.lines_left_out and len(first.lines) == 1
+    generation = figure.generation
+    assert figure.generation == generation
+    figure.hover(300.0, 200.0)
+    assert figure.generation != generation
+    assert figure.lines_generation == first.lines_generation
+    held = figure.scene(lines_held=first.lines_generation)
+    assert held.lines_left_out and held.lines == []
+    assert held.reading.valid
+    assert figure.lines_drawn == 1
+    figure.settings["markers"] = False
+    again = figure.scene(lines_held=first.lines_generation)
+    assert not again.lines_left_out and len(again.lines) == 1
+    assert figure.lines_drawn == 2
+
+
+def test_a_figure_written_as_svg_parses_and_its_image_is_its_pixels():
+    import base64
+    import struct
+    import xml.etree.ElementTree as ElementTree
+    import zlib
+
+    t = np.arange(20000) * 0.01
+    figure = Figure()
+    figure.add_points(np.cos(t) * (1 + 0.1 * np.sin(7 * t)), np.sin(t), "cloud & co")
+    figure.set_size(800, 500)
+    figure.settings["pointDrawing"] = "image"
+    figure.settings["title"] = "A <file>"
+    image = figure.scene().lines[0].image
+    svg = figure.svg(family="monospace")
+
+    root = ElementTree.fromstring(svg)
+    svg_ns = "{http://www.w3.org/2000/svg}"
+    assert root.tag == svg_ns + "svg"
+    assert (root.get("width"), root.get("height")) == ("800", "500")
+    texts = ["".join(text.itertext()) for text in root.iter(svg_ns + "text")]
+    assert "A <file>" in texts and "cloud & co" in texts
+    assert {text.get("font-family") for text in root.iter(svg_ns + "text")} == {"monospace"}
+
+    (element,) = root.iter(svg_ns + "image")
+    href = element.get("{http://www.w3.org/1999/xlink}href")
+    assert href.startswith("data:image/png;base64,")
+    png = base64.b64decode(href.split(",", 1)[1])
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    at, stream, size = 8, b"", None
+    while at < len(png):
+        (length,) = struct.unpack(">I", png[at:at + 4])
+        kind, body = png[at + 4:at + 8], png[at + 8:at + 8 + length]
+        (crc,) = struct.unpack(">I", png[at + 8 + length:at + 12 + length])
+        assert crc == zlib.crc32(kind + body)
+        if kind == b"IHDR":
+            size = struct.unpack(">II", body[:8])
+        elif kind == b"IDAT":
+            stream += body
+        at += 12 + length
+    height, width = image.pixels.shape[:2]
+    assert size == (width, height)
+    rows = np.frombuffer(zlib.decompress(stream), dtype=np.uint8).reshape(height, 1 + 4 * width)
+    assert (rows[:, 0] == 1).all()
+    # Undo the Sub filter: each byte is itself plus the pixel to its left.
+    straight = np.cumsum(rows[:, 1:].reshape(height, width, 4).astype(np.uint32), axis=1) % 256
+    alpha = straight[:, :, 3:4]
+    premultiplied = (straight[:, :, :3] * alpha + 127) // 255
+    assert (alpha[:, :, 0] == image.pixels[:, :, 3]).all()
+    assert (premultiplied == image.pixels[:, :, :3]).all()
+    assert len(png) * 10 < image.pixels.size
 
 
 def test_settings_are_named_and_read_back_as_written():
@@ -152,6 +246,66 @@ def test_a_reader_that_fails_is_a_closer_look_not_taken():
     figure.set_view(4000, 4100, 0, 1 << 20)
     scene = figure.scene()
     assert scene.lines and scene.lines[0].runs
+
+
+def test_a_time_base_read_through_a_reader_is_drawn_as_the_whole_one():
+    # Steps of their own, so that it is no stretch, under a budget too small
+    # to hold it whole: held at a stride, and read again under a narrow view.
+    count = 400_000
+    rng = np.random.default_rng(3)
+    times = 2.0 + np.cumsum(1e-3 * (1.0 + rng.integers(0, 256, count) / 256.0))
+    values = np.arange(count, dtype=np.float64) % 211
+    asked = []
+
+    def reader(first, n):
+        asked.append((first, n))
+        return times[first:first + n]
+
+    figures = []
+    held = len(_readers)
+    for read in (False, True):
+        figure = figure_of()
+        figure.budget_bytes = 1 << 20
+        figure.add_line(values, "a")
+        if read:
+            figure.line(0).set_time_reader(count, reader)
+        else:
+            figure.line(0).set_time(times)
+        figures.append(figure)
+    assert asked == [(0, count)], "read once, whole"
+    assert len(_readers) == held + 1
+    figures[1].scene()
+    x0, x1, _, _ = figures[1].view
+    assert x0 <= times[0] and x1 >= times[-1]
+
+    for figure in figures:
+        figure.set_x_view(times[300_000], times[300_100])
+    whole, read = (np.concatenate(figure.scene().lines[0].values) for figure in figures)
+    assert len(whole) > 100
+    np.testing.assert_array_equal(whole, read)
+    assert len(asked) > 1, "the run drawn is read"
+
+    figures[1].line(0).set_time(None)
+    assert len(_readers) == held, "setting the time again lets the reader go"
+    with pytest.raises(plotcore.Error):
+        figures[1].line(0).set_time_reader(count, lambda first, n: [])
+    assert len(_readers) == held, "a reader that fails is let go"
+
+
+def test_an_envelope_is_a_band_of_its_lines_with_their_mean_through_it():
+    figure = figure_of(np.arange(300.0) % 17, (np.arange(200.0) % 23) - 5.0)
+    figure.set_line_index_axis(1, 50.0, 0.5)
+    envelope = figure.add_envelope([0, 1], "spread", mean=True)
+    assert figure.line(envelope).kind == plotcore.LineKind.BAND
+    drawn = figure.scene().lines[envelope]
+    assert drawn.area.size and len(drawn.rings) > 0
+    assert len(drawn.runs) == 1, "its mean"
+    assert list(figure.envelope_of(envelope)) == [0, 1]
+    assert len(figure.envelope_of(0)) == 0
+    bare = figure.add_envelope([0, 1], "bare")
+    assert len(figure.scene().lines[bare].runs) == 0
+    with pytest.raises(plotcore.Error):
+        figure.add_envelope([0, 9])
 
 
 def test_the_host_s_measure_lays_the_frame_out():

@@ -11,6 +11,7 @@
 
 #include "plotcore/Figure.hpp"
 #include "plotcore/Palettes.hpp"
+#include "plotcore/Svg.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,13 @@ struct plotcore_scene
         std::vector<std::vector<double>> ringValues;
     };
     std::vector<Line> lines;
+    /// The figure's text sizes when the scene was made, which a file of it is
+    /// set at; and the file last written, for the second call of a host that
+    /// asked how long it is.
+    SvgOptions svg;
+    mutable std::string written;
+    mutable std::string writtenFamily;
+    mutable bool hasWritten = false;
 };
 
 namespace {
@@ -556,6 +564,33 @@ plotcore_status plotcore_begin_line(plotcore_figure* figure, int64_t count, cons
     });
 }
 
+plotcore_status plotcore_reserve_line(plotcore_figure* figure, const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] {
+        const int index = figure->figure.plot().reserveLine(name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_begin_reserved_line(plotcore_figure* figure, int32_t line, int64_t count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (count < 0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a line cannot be shorter than nothing");
+    }
+    if (!figure->figure.plot().reserved(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "the line is not reserved, or begun already");
+    }
+    return guarded([&] {
+        figure->figure.plot().beginReservedLine(line, count);
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line, const double* values,
                                      int64_t count)
 {
@@ -563,8 +598,11 @@ plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line, cons
     if (count < 0 || (values == nullptr && count > 0)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no values");
     }
-    if (figure->figure.plot().ready(line)) {
+    if (figure->figure.plot().finished(line)) {
         return fail(PLOTCORE_ERROR_STATE, "the line is finished");
+    }
+    if (figure->figure.plot().reserved(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "the line is reserved: plotcore_begin_reserved_line");
     }
     if (isPoints(figure, line)) {
         return fail(PLOTCORE_ERROR_STATE, "a scatter takes points: plotcore_append_points");
@@ -578,8 +616,11 @@ plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line, cons
 plotcore_status plotcore_finish_line(plotcore_figure* figure, int32_t line)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (figure->figure.plot().ready(line)) {
+    if (figure->figure.plot().finished(line)) {
         return fail(PLOTCORE_ERROR_STATE, "the line is finished");
+    }
+    if (figure->figure.plot().reserved(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "the line is reserved: plotcore_begin_reserved_line");
     }
     return guarded([&] {
         figure->figure.plot().finishLine(line);
@@ -592,10 +633,9 @@ plotcore_status plotcore_set_line_reader(plotcore_figure* figure, int32_t line,
                                          plotcore_free_context release)
 {
     PLOTCORE_NEED_LINE(figure, line)
+    // Refused before it is taken, the context is still the caller's, as it is
+    // for no such line: a binding that let it go on a refusal let it go twice.
     if (!isLine(figure, line)) {
-        if (release != nullptr) {
-            release(context);
-        }
         return fail(PLOTCORE_ERROR_STATE, "only a line reads: every other kind is held whole");
     }
     return guarded([&] {
@@ -797,6 +837,49 @@ plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low, co
             figure->figure.plot().addBand(low, high, count, name != nullptr ? name : "");
         if (line != nullptr) {
             *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_envelope(plotcore_figure* figure, const int32_t* lines, int64_t count,
+                                      const char* name, int32_t mean, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (count < 0 || (lines == nullptr && count > 0)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "an envelope needs its lines");
+    }
+    std::vector<int> members(lines, lines + count);
+    for (const int member : members) {
+        if (!hasLine(figure, member)) {
+            return noLine(member);
+        }
+        if (!isLine(figure, member)) {
+            return fail(PLOTCORE_ERROR_STATE, "an envelope is of lines");
+        }
+    }
+    return guarded([&] {
+        const int index =
+            figure->figure.plot().addEnvelope(members, name != nullptr ? name : "", mean != 0);
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_envelope_lines(const plotcore_figure* figure, int32_t line, int32_t* lines,
+                                        int64_t capacity, int64_t* count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    return guarded([&] {
+        const std::vector<int> members = figure->figure.plot().envelopeOf(line);
+        if (count != nullptr) {
+            *count = static_cast<int64_t>(members.size());
+        }
+        for (std::size_t i = 0;
+             lines != nullptr && static_cast<int64_t>(i) < capacity && i < members.size(); ++i) {
+            lines[i] = members[i];
         }
         return PLOTCORE_OK;
     });
@@ -1108,6 +1191,41 @@ plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line, co
     });
 }
 
+plotcore_status plotcore_set_line_time_reader(plotcore_figure* figure, int32_t line, int64_t count,
+                                              plotcore_reader reader, void* context,
+                                              plotcore_free_context release)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (count < 0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a negative count");
+    }
+    if (!isLine(figure, line)) {
+        return fail(PLOTCORE_ERROR_STATE,
+                    "only a line reads its time: every other kind's is whole");
+    }
+    return guarded([&] {
+        if (reader == nullptr || count == 0) {
+            if (release != nullptr) {
+                release(context);
+            }
+            figure->figure.plot().setLineTimeReader(line, 0, {});
+            return PLOTCORE_OK;
+        }
+        // Held as a line's reader is, and let go by the plot when it lets go
+        // of the function -- which a failed read is.
+        std::shared_ptr<void> held(context, [release](void* c) {
+            if (release != nullptr) {
+                release(c);
+            }
+        });
+        figure->figure.plot().setLineTimeReader(
+            line, count, [reader, held](long long first, long long n, double* out) {
+                return reader(held.get(), first, n, out) != 0;
+            });
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_set_line_index_axis(plotcore_figure* figure, int32_t line, double start,
                                              double step)
 {
@@ -1205,6 +1323,11 @@ plotcore_status plotcore_set_bool(plotcore_figure* figure, const char* name, int
                 settings.colours = settings.colours.drawn(settings.dark);
             }
             settings.colours.custom = value != 0;
+        }
+        else if (name != nullptr && std::string_view(name) == "drawArriving") {
+            // The lines', not the view's: no saved view writes it.
+            figure->figure.plot().setDrawArriving(value != 0);
+            return PLOTCORE_OK;
         }
         else {
             return noSetting(name);
@@ -1376,6 +1499,9 @@ plotcore_status plotcore_get_bool(const plotcore_figure* figure, const char* nam
     }
     else if (name != nullptr && std::string_view(name) == "colours.custom") {
         answer = settings.colours.custom;
+    }
+    else if (name != nullptr && std::string_view(name) == "drawArriving") {
+        answer = figure->figure.plot().drawArriving();
     }
     else {
         return noSetting(name);
@@ -2271,6 +2397,7 @@ plotcore_scene* snapshot(plotcore_figure* figure, const SceneRequest& request)
     try {
         auto out = std::make_unique<plotcore_scene>();
         out->scene = figure->figure.scene(request);
+        out->svg = SvgOptions::of(figure->figure.style());
         const Scene& scene = out->scene;
         out->under.reserve(scene.under.size());
         for (const Mark& mark : scene.under) {
@@ -2364,7 +2491,33 @@ plotcore_scene* plotcore_scene_request_new(plotcore_figure* figure,
     if (request->pinned != 0) {
         asked.reading = PinnedSample{request->reading_line, request->reading_x, request->reading_y};
     }
+    asked.linesHeld = request->lines_held;
     return snapshot(figure, asked);
+}
+
+uint64_t plotcore_generation(const plotcore_figure* figure)
+{
+    return figure != nullptr ? figure->figure.generation() : 0;
+}
+
+uint64_t plotcore_lines_generation(const plotcore_figure* figure)
+{
+    return figure != nullptr ? figure->figure.linesGeneration() : 0;
+}
+
+int64_t plotcore_lines_drawn(const plotcore_figure* figure)
+{
+    return figure != nullptr ? figure->figure.linesDrawn() : 0;
+}
+
+uint64_t plotcore_scene_lines_generation(const plotcore_scene* scene)
+{
+    return scene != nullptr ? scene->scene.linesGeneration : 0;
+}
+
+int32_t plotcore_scene_lines_left_out(const plotcore_scene* scene)
+{
+    return scene != nullptr && scene->scene.linesLeftOut ? 1 : 0;
 }
 
 void plotcore_scene_free(plotcore_scene* scene)
@@ -2429,6 +2582,28 @@ const char* plotcore_scene_message(const plotcore_scene* scene)
 const char* plotcore_scene_message_title(const plotcore_scene* scene)
 {
     return scene != nullptr ? scene->scene.messageTitle.c_str() : "";
+}
+
+plotcore_status plotcore_scene_svg(const plotcore_scene* scene, const char* family, char* buffer,
+                                   int64_t capacity, int64_t* length)
+{
+    lastError.clear();
+    if (scene == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no scene");
+    }
+    return guarded([&] {
+        const std::string named = family != nullptr ? family : "";
+        if (!scene->hasWritten || scene->writtenFamily != named) {
+            SvgOptions options = scene->svg;
+            if (!named.empty()) {
+                options.family = named;
+            }
+            scene->written = svgOf(scene->scene, options);
+            scene->writtenFamily = named;
+            scene->hasWritten = true;
+        }
+        return copyText(scene->written, buffer, capacity, length);
+    });
 }
 
 int64_t plotcore_scene_line_count(const plotcore_scene* scene)

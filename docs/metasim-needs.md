@@ -19,6 +19,48 @@ metasim-predict needs besides.
 "GUI §n" is metasim's `docs/GUI.md`, "DoE §n" is metasim-doe's
 `docs/DESIGN.md`, and paths under `crates/` are in the metasim repository.
 
+## In plotcore 0.4.0
+
+Every item below is answered in 0.4.0, in C++, C, Python and Rust, and walked
+by each demo's `--self-test`. Every answer is off until a host asks for it, so
+H5Scope's picture is unchanged. The rest of this document is the record of
+what was asked, as it was written; this table is where each item went. Names
+are the Rust ones: a setting is set by name (`set_bool`, `set_line_text`,
+`set_style`, …), and a saved view writes it under the same name.
+
+| # | In 0.4.0 |
+|---|---|
+| 0 | metasim's change: move the pin to the `v0.4.0` tag once it is cut. |
+| 1.1 | Line settings `marker` (`circle`, `square`, `diamond`, `cross`, `plus`), `markerFilled`, `markerSize`. The legend swatch is the marker; the image of a dense scatter paints the same shapes. |
+| 1.2 | `points_in`; `doubleClick` = `empty` (a double click on a point is the host's); `bandButton` = `left`; `pointClicks` = false. |
+| 1.3 | `selectionStyle` = `mark` (a square round each selected point, nothing dimmed); `focusLine` and `focusElement` (a ring over everything); line setting `emphasised`. |
+| 1.4 | Line setting `pickable` = false. |
+| 1.5 | `add_rule`, `add_box`, `add_text` and `set_reference_*` (`dash`, `width`, `label`, `inFit`, `over`), `remove_reference`, `clear_references`: drawn across the pane at any zoom and on a log axis, dashes cut by plotcore, no legend row, not in a saved view. |
+| 1.6 | `fitXLow`, `fitXHigh`, `fitYLow`, `fitYHigh` (NaN for none); a reference with `inFit`. |
+| 1.7 | `set_point_labels`; `pointLabels` = false turns them off. |
+| 2.1 | `frame` = `bare`; `xAxis`, `yAxis`; `viewGestures` = false. `plotcore-bench-scatter --grid` draws the pairs grid's 36 figures. |
+| 2.2 | `add_bins(edges, counts, name)`. |
+| 3.1 | Styles `legendWidth`, `legendHeight`, `legendRows`, `legendReach`, and `legendUnits`, which ports `fit_name`. |
+| 3.2 | Line setting `markers` (`on`, `off`, or empty to follow the figure). |
+| 3.3 | Line settings `colourByValue` and `colourValue`; `colourMissing`; `ramp_colour`. |
+| 3.4 | `set_line_index_axis(line, start, step)`, which holds nothing. |
+| 3.5 | A time base is held as even, nudged and explicit stretches without asking, and gives every element back to the bit. `set_line_time_reader` reads one through a reader, holds it at the stride the budget affords, and reads the run drawn again when a view is narrow. |
+| 3.6 | `reserve_line`, `begin_reserved_line`; `drawArriving` draws a line as it is appended. |
+| 3.7 | `state_without_lines`, `zoom`, `set_x_view`. |
+| 4.1 | `svg`: a scene as an SVG document, its images as PNG. |
+| 4.2 | `add_envelope(lines, name, mean)`, `envelope_of`: the fold of the lines' folds, exact at any zoom and across x axes, drawn and read as a band; with `mean`, a stroke through the mean of each line's mean in each column, while every line is held whole. |
+| 5 | macOS 13.3 and newer, built and tested by CI; a double is read through `cpp/src/Numbers.*` where the C++ library has no `from_chars` for it. |
+| 6.1 | `add_band(low, high, name)`, on any line's x. Stacked areas are bands of running sums. |
+| 6.2 | Line settings `width` and `dash` (`solid`, `dashed`, `dotted`); styles `dashLength`, `dashGap`, `dotGap`; `set_line_dashed` for stretches. |
+| 6.3 | Line settings `legend` = false and `legendGroup`. |
+| 6.4 | `add_grid`, `set_grid` (new values, same view), `set_grid_mask` (a veil or hatching). |
+| 6.5 | `add_path`, drawn in the order given. |
+| 6.6 | `add_slope`, on linear and logarithmic axes. |
+| 6.7 | `set_ticks`; with `xAxis` or `yAxis` off, and `add_text`, parallel coordinates. |
+| 6.8 | `data_at`, `pixel_at`; `wheelZoom` = `control` or `never`, and `takes_wheel`. |
+| 6.9 | `generation`, `lines_generation`; a scene leaves out lines a host still holds (`SceneRequest::linesHeld`), and plotcore-egui paints the last frame again while nothing has changed. |
+| 6.10 | `PlotView::with_label`. |
+
 ## Where they stand
 
 Both pin plotcore at `732b81c` ("Keep what a line spans…"), a commit of
@@ -565,6 +607,8 @@ every frame: the uncertainty tab shows two or three at once, the pairs grid
   1.1 covers them.
 
 ## Summary
+
+As it was written; "In plotcore 0.4.0" above says where each row went.
 
 | # | Need | Unblocks | Size |
 |---|---|---|---|

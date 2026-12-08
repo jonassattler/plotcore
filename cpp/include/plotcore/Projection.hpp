@@ -70,6 +70,8 @@
 
 namespace plotcore {
 
+class TimeBase;
+
 /// One line to draw.
 ///
 /// `values` is **borrowed**: the renderer reads it on every frame and never
@@ -279,6 +281,10 @@ struct PlotAxis
     /// falls between two of them takes the nearer; interpolating would invent
     /// an x, which is the same mistake as inventing a y.
     const double* values = nullptr;
+    /// ...or, where `values` is null, a time base held in stretches
+    /// (TimeBase.hpp), which gives back each of its elements exactly: Plot's,
+    /// for one that is even in pieces. Borrowed on the same terms.
+    const TimeBase* time = nullptr;
     long long count = 0;
 
     /// Axis positions between one of those values and the next.
@@ -323,7 +329,10 @@ struct PlotAxis
     /// is for the whole.
     double closerStep = 1.0;
 
-    [[nodiscard]] bool explicitX() const { return values != nullptr && count > 0; }
+    [[nodiscard]] bool explicitX() const
+    {
+        return (values != nullptr || time != nullptr) && count > 0;
+    }
     [[nodiscard]] bool hasCloser() const { return closerValues != nullptr && closerCount > 0; }
 };
 

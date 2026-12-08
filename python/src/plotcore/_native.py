@@ -30,7 +30,7 @@ from ctypes import (
 )
 from pathlib import Path
 
-ABI_VERSION = 5
+ABI_VERSION = 6
 
 
 class Rgba(Structure):
@@ -121,6 +121,7 @@ class SceneRequest(Structure):
         ("pixel_ratio", c_double),
         ("reading_x", c_double),
         ("reading_y", c_double),
+        ("lines_held", c_uint64),
     ]
 
 
@@ -190,6 +191,8 @@ _DECLARATIONS = {
     "plotcore_begin_line": (_status, [_figure, c_int64, c_char_p, POINTER(c_int32)]),
     "plotcore_append_line": (_status, [_figure, c_int32, _doubles, c_int64]),
     "plotcore_finish_line": (_status, [_figure, c_int32]),
+    "plotcore_reserve_line": (_status, [_figure, c_char_p, POINTER(c_int32)]),
+    "plotcore_begin_reserved_line": (_status, [_figure, c_int32, c_int64]),
     "plotcore_set_line_reader": (_status, [_figure, c_int32, READER, c_void_p, FREE_CONTEXT]),
     "plotcore_remove_line": (_status, [_figure, c_int32]),
     "plotcore_clear": (_status, [_figure]),
@@ -219,6 +222,14 @@ _DECLARATIONS = {
         _status,
         [_figure, _doubles, _doubles, c_int64, c_char_p, POINTER(c_int32)],
     ),
+    "plotcore_add_envelope": (
+        _status,
+        [_figure, POINTER(c_int32), c_int64, c_char_p, c_int32, POINTER(c_int32)],
+    ),
+    "plotcore_envelope_lines": (
+        _status,
+        [_figure, c_int32, POINTER(c_int32), c_int64, POINTER(c_int64)],
+    ),
     "plotcore_add_grid": (
         _status,
         [_figure, _doubles, c_int64, _doubles, c_int64, _doubles, c_char_p, POINTER(c_int32)],
@@ -247,6 +258,8 @@ _DECLARATIONS = {
     "plotcore_set_index_axis": (_status, [_figure, c_double, c_double]),
     "plotcore_set_time": (_status, [_figure, _doubles, c_int64]),
     "plotcore_set_line_time": (_status, [_figure, c_int32, _doubles, c_int64]),
+    "plotcore_set_line_time_reader": (_status, [_figure, c_int32, c_int64, READER, c_void_p,
+                                                FREE_CONTEXT]),
     "plotcore_set_line_dashed": (_status, [_figure, c_int32, _bytes, c_int64]),
     "plotcore_set_line_index_axis": (_status, [_figure, c_int32, c_double, c_double]),
     "plotcore_set_ticks": (
@@ -317,6 +330,12 @@ _DECLARATIONS = {
     "plotcore_restore": (_status, [_figure, c_char_p]),
     "plotcore_scene_new": (_scene, [_figure]),
     "plotcore_scene_request_new": (_scene, [_figure, POINTER(SceneRequest)]),
+    "plotcore_generation": (c_uint64, [_figure]),
+    "plotcore_lines_generation": (c_uint64, [_figure]),
+    "plotcore_lines_drawn": (c_int64, [_figure]),
+    "plotcore_scene_lines_generation": (c_uint64, [_scene]),
+    "plotcore_scene_lines_left_out": (c_int32, [_scene]),
+    "plotcore_scene_svg": (_status, [_scene, c_char_p, c_char_p, c_int64, POINTER(c_int64)]),
     "plotcore_scene_free": (None, [_scene]),
     "plotcore_scene_size": (None, [_scene, _doubles, _doubles]),
     "plotcore_scene_ground": (Rgba, [_scene]),

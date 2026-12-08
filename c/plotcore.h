@@ -54,7 +54,7 @@ extern "C" {
 
 /* Bumped whenever a declaration below changes meaning or layout. A binding
  * compares it with plotcore_abi_version() before it calls anything else. */
-#define PLOTCORE_ABI_VERSION 5
+#define PLOTCORE_ABI_VERSION 6
 
 typedef enum plotcore_status
 {
@@ -331,7 +331,15 @@ typedef struct plotcore_mark
  * nothing, with no band, and with the crosshair only on the sample a `pinned`
  * reading names: line `reading_line`, at (`reading_x`, `reading_y`) in the
  * data's own units. `paper` draws the light scope's picture whatever the
- * settings say, and `transparent` leaves out the ground. */
+ * settings say, and `transparent` leaves out the ground.
+ *
+ * `lines_held` is the lines generation of the lines the host holds, from the
+ * last scene it was handed (plotcore_scene_lines_generation), or 0 for none.
+ * While the lines are still at it and `forms` are the forms they were drawn
+ * in, the scene leaves them out (plotcore_scene_lines_left_out) and lays out
+ * everything else as it would with them: the frame, the legend, and the
+ * reading under the pointer, read off what they drew. A picture always has
+ * its lines. */
 typedef struct plotcore_scene_request
 {
     int32_t forms;
@@ -345,6 +353,7 @@ typedef struct plotcore_scene_request
     double pixel_ratio;
     double reading_x;
     double reading_y;
+    uint64_t lines_held;
 } plotcore_scene_request;
 
 /* One row of the legend: a swatch from (x0, y0) to (x1, y1), and the name set
@@ -398,7 +407,8 @@ typedef struct plotcore_figure plotcore_figure;
 typedef struct plotcore_scene plotcore_scene;
 
 /* Reads `count` elements of a line from element `first` into `out`, for a
- * closer look finer than the line is held at. Nonzero for success. */
+ * closer look finer than the line is held at -- or of its time base, for
+ * plotcore_set_line_time_reader. Nonzero for success. */
 typedef int (*plotcore_reader)(void* context, int64_t first, int64_t count, double* out);
 /* Called once when a reader's context is let go. */
 typedef void (*plotcore_free_context)(void* context);
@@ -442,14 +452,24 @@ PLOTCORE_API void plotcore_figure_free(plotcore_figure* figure);
 PLOTCORE_API plotcore_status plotcore_add_line(plotcore_figure* figure, const double* values,
                                                int64_t count, const char* name, int32_t* line);
 /* A line that arrives in pieces: `count` elements, appended in order, then
- * finished. Not drawn until it is. */
+ * finished. Not drawn until it is, unless "drawArriving" is set. */
 PLOTCORE_API plotcore_status plotcore_begin_line(plotcore_figure* figure, int64_t count,
                                                  const char* name, int32_t* line);
+/* A line's place before its length is known: its index, written to `line`,
+ * and with it its settings and its colour, held while the lines before and
+ * after it arrive. Not drawn until plotcore_begin_reserved_line gives it its
+ * length, and then as a line begun with plotcore_begin_line. */
+PLOTCORE_API plotcore_status plotcore_reserve_line(plotcore_figure* figure, const char* name,
+                                                   int32_t* line);
+PLOTCORE_API plotcore_status plotcore_begin_reserved_line(plotcore_figure* figure, int32_t line,
+                                                          int64_t count);
 PLOTCORE_API plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line,
                                                   const double* values, int64_t count);
 PLOTCORE_API plotcore_status plotcore_finish_line(plotcore_figure* figure, int32_t line);
 /* Where a closer look finer than the line's base reads from; `release` (or
- * null) is called with `context` when the reader is replaced or the line goes. */
+ * null) is called with `context` when the reader is replaced or the line goes.
+ * A call refused before the reader is taken -- no such line, or one that is
+ * not a line -- leaves `context` the caller's. */
 PLOTCORE_API plotcore_status plotcore_set_line_reader(plotcore_figure* figure, int32_t line,
                                                       plotcore_reader reader, void* context,
                                                       plotcore_free_context release);
@@ -549,6 +569,25 @@ PLOTCORE_API plotcore_status plotcore_add_bins(plotcore_figure* figure, const do
 PLOTCORE_API plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low,
                                                const double* high, int64_t count, const char* name,
                                                int32_t* line);
+/* An envelope of the `count` lines in `lines`: a band from the least to the
+ * greatest they have in each of the pane's columns -- the fold of their folds,
+ * exact at any zoom with nothing resampled, whatever x each is on -- and, when
+ * `mean` is nonzero and every one of them is held whole, a stroke through the
+ * mean of what each has there: a picture of the mean, not the mean of series
+ * resampled onto one axis. It holds nothing of its own, is a band
+ * (PLOTCORE_BAND) to everything that asks, and is read as the two curves and
+ * the mean. Only lines may be members (PLOTCORE_ERROR_STATE otherwise); a
+ * member removed leaves it. Named `name` (UTF-8, or null); its index is
+ * written to `line`. */
+PLOTCORE_API plotcore_status plotcore_add_envelope(plotcore_figure* figure, const int32_t* lines,
+                                                   int64_t count, const char* name, int32_t mean,
+                                                   int32_t* line);
+/* The lines an envelope is of, as they are numbered now: up to `capacity` of
+ * them copied to `lines`, and how many there are written to `count` -- none
+ * for a line that is no envelope. */
+PLOTCORE_API plotcore_status plotcore_envelope_lines(const plotcore_figure* figure, int32_t line,
+                                                     int32_t* lines, int64_t capacity,
+                                                     int64_t* count);
 
 /* --- maps ------------------------------------------------------------------------- */
 
@@ -619,6 +658,21 @@ PLOTCORE_API plotcore_status plotcore_set_time(plotcore_figure* figure, const do
 /* A line's own time base, which beats the shared one. */
 PLOTCORE_API plotcore_status plotcore_set_line_time(plotcore_figure* figure, int32_t line,
                                                     const double* values, int64_t count);
+/* A line's own time base of `count` elements, read through `reader` rather
+ * than handed over, so that neither side holds it whole on the way in. It is
+ * read once, in pieces, during this call, and held in stretches while they
+ * fit in half the line's share of the budget; past that as every stride-th
+ * element, the reader kept to read the elements between: those under the run
+ * drawn, and one a reading asks for. Its extent and order are every
+ * element's. `release` (or null) is called with `context` when the time is
+ * set again or the line goes; a reader that fails is PLOTCORE_ERROR_INTERNAL,
+ * the line as it was and `context` let go. A call refused before the reader
+ * is taken leaves `context` the caller's. Only a line takes one; a null
+ * reader or a count of 0 is no time base of its own. */
+PLOTCORE_API plotcore_status plotcore_set_line_time_reader(plotcore_figure* figure, int32_t line,
+                                                           int64_t count, plotcore_reader reader,
+                                                           void* context,
+                                                           plotcore_free_context release);
 /* A line's own index axis, x = start + i * step, which beats the shared time
  * base and index axis and costs nothing; a line's own time, or none, puts it
  * back on the shared axes. A scatter refuses it, as do a step of 0 and
@@ -695,6 +749,10 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *   reaching left over the gutter), legendHeight (the share of the pane's
  *   height, 0 for as tall as its rows) and legendUnits (1: a name cut to fit
  *   keeps its trailing " [units]" whole).
+ *
+ * One more bool is the lines' and not the view's, and no saved view writes
+ * it: drawArriving, off until set, draws every line still arriving as what
+ * has been appended of it so far, on an x axis of its whole length.
  *
  * Four of the plot's settings are a host's to decline: `readout` writes the
  * reading under the pointer in the pane, `bandReadout` writes a band's
@@ -880,6 +938,19 @@ PLOTCORE_API plotcore_status plotcore_restore(plotcore_figure* figure, const cha
 
 /* --- one frame ------------------------------------------------------------------------------ */
 
+/* A number that changes whenever a scene asked for now could differ from one
+ * asked for before -- the lines, the settings, the style, the size, the
+ * measure, the view, the selection, the references, the pointer -- and stays
+ * put while none of them has. A host that keeps what it painted paints it
+ * again while this is what it was, and asks for no scene. */
+PLOTCORE_API uint64_t plotcore_generation(const plotcore_figure* figure);
+/* The same for the lines alone: everything but the pointer
+ * (plotcore_scene_request's `lines_held`). */
+PLOTCORE_API uint64_t plotcore_lines_generation(const plotcore_figure* figure);
+/* How many times the lines have been drawn: what a test counts a frame that
+ * left them out by. */
+PLOTCORE_API int64_t plotcore_lines_drawn(const plotcore_figure* figure);
+
 /* A snapshot of the picture as it stands, which the caller frees. */
 PLOTCORE_API plotcore_scene* plotcore_scene_new(plotcore_figure* figure);
 /* ...or as `request` asks for it; null asks for what plotcore_scene_new does. */
@@ -899,6 +970,21 @@ PLOTCORE_API void plotcore_scene_view(const plotcore_scene* scene, double* x0, d
  * Both live as long as the scene. */
 PLOTCORE_API const char* plotcore_scene_message(const plotcore_scene* scene);
 PLOTCORE_API const char* plotcore_scene_message_title(const plotcore_scene* scene);
+
+/* The scene as an SVG document, copied as plotcore_get_text copies (a second
+ * call for a longer buffer writes nothing again): what a host paints, element
+ * for element, with its text set in `family` -- a CSS font-family, null or
+ * empty for "sans-serif" -- at the figure's sizes. It draws the forms the
+ * scene carries, so ask for one with its runs; a picture
+ * (plotcore_scene_request's `picture`) is the pane laid out at a file's size. */
+PLOTCORE_API plotcore_status plotcore_scene_svg(const plotcore_scene* scene, const char* family,
+                                                char* buffer, int64_t capacity, int64_t* length);
+
+/* The lines generation the scene's lines are of, and whether they were left
+ * out because they are the ones the request said it holds: then the scene has
+ * no lines, and the host paints the ones it kept. */
+PLOTCORE_API uint64_t plotcore_scene_lines_generation(const plotcore_scene* scene);
+PLOTCORE_API int32_t plotcore_scene_lines_left_out(const plotcore_scene* scene);
 
 PLOTCORE_API int64_t plotcore_scene_line_count(const plotcore_scene* scene);
 PLOTCORE_API plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,

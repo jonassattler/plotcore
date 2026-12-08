@@ -20,6 +20,9 @@ import plotcore
 from plotcore import Button, Figure, Layer, LineKind, MarkKind, Modifiers, Reference
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden"
+# What the `svg` command counts, in the order test_capi prints them.
+SVG_ELEMENTS = ("<polyline", "<path", "<circle", "<rect", "<line ", "<text", "<image", "<polygon",
+                "<linearGradient")
 
 
 def _grid_of(words: List[str]):
@@ -295,6 +298,10 @@ def run(script: Path) -> List[str]:
             spread = float(w[1])
             low, used = generate(w[2:])
             figure.add_band(low, low + spread, _rest(line, 2 + used))
+        elif command == "envelope":
+            members = int(w[2])
+            figure.add_envelope([int(v) for v in w[3:3 + members]], _rest(line, 3 + members),
+                                w[1] == "1")
         elif command in ("grid", "grid_set"):
             at = 2 if command == "grid_set" else 1
             xs, ys, values = _grid_of(w[at:at + 6])
@@ -343,6 +350,15 @@ def run(script: Path) -> List[str]:
                 out.append(f"pick 1 {found[0]} {found[1]} {_g(found[2])} {_g(found[3])}")
         elif command == "remove":
             figure.remove_line(int(w[1]))
+        elif command == "reserve":
+            figure.reserve_line(_rest(line, 1))
+        elif command == "begin_reserved":
+            figure.begin_reserved_line(int(w[1]), int(w[2]))
+        elif command == "append":
+            values, _ = generate(w[4:])
+            figure.append_line(int(w[1]), values[int(w[2]):int(w[3])])
+        elif command == "finish":
+            figure.finish_line(int(w[1]))
         elif command == "clear":
             figure.clear()
         elif command == "time":
@@ -356,6 +372,10 @@ def run(script: Path) -> List[str]:
             figure.set_line_dashed(int(w[1]), flags if count > 0 else None)
         elif command == "line_time":
             figure.set_line_time(int(w[1]), generate(w[2:])[0])
+        elif command == "line_time_read":
+            times = generate(w[2:])[0]
+            figure.set_line_time_reader(int(w[1]), len(times),
+                                        lambda first, n, t=times: t[first:first + n])
         elif command == "ticks":
             pairs = [word.split(":", 1) for word in w[2:]]
             figure.set_ticks(int(w[1]), [float(v) for v, _ in pairs], [t for _, t in pairs])
@@ -453,6 +473,9 @@ def run(script: Path) -> List[str]:
             out.append(f"{command} |{kept}")
         elif command == "restore":
             figure.restore(kept or "")
+        elif command == "svg":
+            svg = figure.svg()
+            out.append("svg " + " ".join(str(svg.count(e)) for e in SVG_ELEMENTS))
         elif command == "scene":
             last = figure.scene()
             out.extend(digest(figure, last, scenes))

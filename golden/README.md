@@ -26,8 +26,11 @@ title, a mode) is the rest of the line.
 | `size W H R` | `set_size(W, H, R)` |
 | `line GEN ARGS... NAME` | add a line made by `GEN` (below), named `NAME` |
 | `remove I` / `clear` | `remove_line(I)` / `clear()` |
+| `reserve NAME` / `begin_reserved I N` | `reserve_line(NAME)` / `begin_reserved_line(I, N)` |
+| `append I FROM TO GEN ARGS...` / `finish I` | append the values made by `GEN` from `FROM` up to `TO` to line `I` / `finish_line(I)` |
 | `time GEN ARGS...` / `time none` | the shared time base, or none |
 | `line_time I GEN ARGS...` | line `I`'s own time base |
+| `line_time_read I GEN ARGS...` | the same, handed over through a reader that copies out of the generated values |
 | `budget BYTES` | `set_budget_bytes(BYTES)` |
 | `set_bool K V`, `set_number K V`, `set_text K TEXT` | the named setting |
 | `set_colour K R G B A` | the named colour |
@@ -53,6 +56,7 @@ title, a mode) is the rest of the line.
 | `path cloud N SEED NAME` | add a path through `N` points made by `cloud`, in the order made, named `NAME` |
 | `bins FROM STEP GEN ARGS... NAME` | add a histogram of the counts made by `GEN`, the `k`th edge `FROM + STEP * k`, named `NAME` |
 | `band SPREAD GEN ARGS... NAME` | add a band from the values made by `GEN` to each plus `SPREAD`, named `NAME` |
+| `envelope MEAN N I... NAME` | add an envelope of the `N` lines `I...`, with its mean when `MEAN` is 1, named `NAME` |
 | `grid X0 DX NX Y0 DY NY NAME` | add a map of `NX` by `NY` nodes, the `i`th along x at `X0 + DX * i` and the `j`th along y at `Y0 + DY * j`, the value at node `(i, j)` NaN where `i * j % 19` is 5 and `(7 * i + 13 * j) % 17` elsewhere, named `NAME` |
 | `grid_set LINE X0 DX NX Y0 DY NY` | replace the map `LINE` in place by such a map |
 | `grid_mask LINE COUNT STEP R G B A HATCH` | mark every `STEP`th of the `COUNT` values of the map `LINE`, from the first, veiled in the colour, or hatched in it where `HATCH` is not 0 |
@@ -70,6 +74,7 @@ title, a mode) is the rest of the line.
 | `data_at PX PY LINE` / `pixel_at X Y LINE` | write down the value under a pixel, or the pixel of a value, through line `LINE`'s window (`-1` for the common axes) |
 | `takes_wheel MODS` | write down whether the figure takes a wheel with these keys |
 | `restore` | restore the state that was kept |
+| `svg` | write a scene in a file's forms (runs, bars, images and areas) as SVG, and write down `svg` and how many of each element it has: `<polyline`, `<path`, `<circle`, `<rect`, `<line `, `<text`, `<image`, `<polygon` and `<linearGradient`, in that order |
 | `scene` | digest a scene |
 
 `MODS` is `none` or names joined by `|`: `shift`, `control` and `alt`.

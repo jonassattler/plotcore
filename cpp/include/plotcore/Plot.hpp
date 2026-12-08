@@ -34,10 +34,12 @@
 #include "plotcore/LineSource.hpp"
 #include "plotcore/Projection.hpp"
 #include "plotcore/Pyramid.hpp"
+#include "plotcore/TimeBase.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -46,6 +48,12 @@ namespace plotcore {
 /// Reads `count` elements of a line, from element `first`, into `out`; false
 /// when it cannot. What a closer look below the pyramid's base asks.
 using LineReader = std::function<bool(long long first, long long count, double* out)>;
+
+/// The most elements of a time base read through a reader (setLineTimeReader)
+/// that are read about the view: a view narrower than this is drawn at its
+/// elements' own times, and a wider one, whose columns each hold hundreds of
+/// elements, at the samples held.
+inline constexpr long long kViewTime = 1LL << 20;
 
 /// Every line held whole, so every question a Figure asks of a LineSource is
 /// answered out of memory and the news it is told needs nothing read.
@@ -63,10 +71,31 @@ public:
     /// Copy `count` values in as a new line; its index.
     int addLine(const double* values, long long count, std::string name = {});
     /// A line that arrives in pieces: `count` elements, appended in order and
-    /// folded as they land, then finished. Not drawn until it is.
+    /// folded as they land, then finished. Not drawn until it is, unless the
+    /// plot draws lines as they arrive.
     int beginLine(long long count, std::string name = {});
     void appendToLine(int line, const double* values, long long count);
     void finishLine(int line);
+    /// A line's place before its data: its number, and with it its settings
+    /// and its series, held for a line whose length is not known yet -- a host
+    /// reading lines in their order learns each one's from its first block.
+    /// Not drawn, and no extent, until it is begun and then drawn as any line
+    /// arriving is.
+    int reserveLine(std::string name = {});
+    /// Begin the reserved line `line` at `count` elements, as beginLine would.
+    void beginReservedLine(int line, long long count);
+    /// Draw every line still arriving as what has been folded of it so far,
+    /// on the x axis of its whole length -- a line filling in, rather than a
+    /// count of the lines in. Off by default: a line is drawn once it is all
+    /// there.
+    void setDrawArriving(bool on);
+    [[nodiscard]] bool drawArriving() const { return drawArriving_; }
+    /// Whether a line is all there: added whole, or finished. ready() is
+    /// whether it can be drawn, which a line still arriving is while arriving
+    /// lines are drawn.
+    [[nodiscard]] bool finished(int line) const;
+    /// Whether a line is reserved and not yet begun.
+    [[nodiscard]] bool reserved(int line) const;
     /// Where a closer look finer than the line's base reads from. A scatter
     /// has none: it is held whole.
     void setLineReader(int line, LineReader reader);
@@ -107,6 +136,20 @@ public:
     /// Drawn under the lines, folded into the pane's columns, and read as the
     /// two curves at the pointer.
     int addBand(const double* low, const double* high, long long count, std::string name = {});
+    /// An envelope of `lines`: a band from the least to the greatest the
+    /// lines have in each of the pane's columns -- the fold of their folds,
+    /// exact at any zoom and with nothing resampled, whatever x each line is
+    /// on -- and through the mean of what each has there, when `mean` asks
+    /// and every one of them is held whole. It holds nothing of its own, and
+    /// is a band to a figure: drawn, read and picked as one, the mean as a
+    /// stroke through it. Where a line has no sample in a column, its stroke
+    /// across the column is what it has there; a line on a time base that
+    /// doubles back has no columns, and is left out. Only lines may be
+    /// members; a member that goes leaves the envelope, which an envelope of
+    /// none is drawn as nothing.
+    int addEnvelope(std::span<const int> lines, std::string name = {}, bool mean = false);
+    /// The lines an envelope is of; none for anything else.
+    [[nodiscard]] std::vector<int> envelopeOf(int line) const;
     [[nodiscard]] std::vector<BandStation> drawBand(int line,
                                                     const ColumnGrid& grid) const override;
     /// A map: a value a node of `xCount` nodes along x by `yCount` along y,
@@ -153,6 +196,18 @@ public:
     /// scatter's x is its own, and it refuses one. It takes the place of the
     /// line's own index axis, as that takes the place of its time.
     void setLineTime(int line, const double* values, long long count);
+    /// A line's own time base of `count` elements, read through `reader`
+    /// rather than handed over, so that neither the host nor the plot holds
+    /// it whole on the way in. It is read once, in pieces, and held in
+    /// stretches (TimeBase.hpp) while they fit in half the line's share of
+    /// the budget; past that, as every `stride`-th element, the stride a power
+    /// of two the budget sets, and `reader` is kept to read the elements
+    /// between: those about the view, once a view is narrow enough to read
+    /// (kViewTime), and the one a reading asks for. Its extent, least positive
+    /// value and order are those of every element, found by the read. Only a
+    /// line takes one; a reader that fails leaves the line as it was, and an
+    /// empty reader is setLineTime with none.
+    void setLineTimeReader(int line, long long count, LineReader reader);
     /// A line's own index axis, `start + i * step`, which beats the shared
     /// time base and the shared index axis and costs nothing: the runs of a
     /// study, evenly spaced each with a step or a start of its own, which a
@@ -189,6 +244,9 @@ public:
     /// Device-pixel columns of the pane: one bucket each.
     void setPaneColumns(int columns) override;
     [[nodiscard]] int paneColumns() const { return columns_; }
+    /// Counts every change to what is held, from 1: every call above that can
+    /// change a picture, and none of the figure's news.
+    [[nodiscard]] std::uint64_t generation() const override { return generation_; }
     /// The window of x on screen, and whether the axis is logarithmic -- which
     /// decides what a column is.
     void setView(double xLow, double xHigh, bool xLog) override;
@@ -228,6 +286,12 @@ private:
 
     [[nodiscard]] Line& at(int line);
     [[nodiscard]] const Line& at(int line) const;
+    /// The pyramid a line is drawn from: its own, or while it arrives and
+    /// arriving lines are drawn, what is folded of it so far.
+    [[nodiscard]] const LinePyramid& drawnOf(const Line& line) const;
+    /// Whether a line can be drawn: finished, or arriving with something
+    /// folded while arriving lines are drawn.
+    [[nodiscard]] bool drawable(const Line& line) const;
     [[nodiscard]] long long share() const;
     /// Lines that are not scatters: what the budget's share is divided by.
     [[nodiscard]] int lineKindCount() const;
@@ -238,7 +302,29 @@ private:
     /// scatters hold.
     [[nodiscard]] long long lineBudget() const;
     void fitAll();
-    [[nodiscard]] const std::vector<double>* timeOf(const Line& line) const;
+    [[nodiscard]] const TimeBase* timeOf(const Line& line) const;
+    // A line's time base, asked through these rather than of `time` itself,
+    // since one read at a stride holds only its samples. `time` is timeOf's.
+    /// Elements of it.
+    [[nodiscard]] long long timeCount(const Line& line, const TimeBase& time) const;
+    [[nodiscard]] bool timeSorted(const Line& line, const TimeBase& time) const;
+    [[nodiscard]] bool timeAscending(const Line& line, const TimeBase& time) const;
+    /// How many of the first `count` elements are before `x`, as
+    /// TimeBase::before. A strided time answers from the elements read about
+    /// the view, or else by reading the stride the answer is in; with `exact`
+    /// false it answers to within its stride instead, and says so in
+    /// `approximate`.
+    [[nodiscard]] long long timeBefore(const Line& line, const TimeBase& time, long long count,
+                                       double x, bool exact, bool* approximate = nullptr) const;
+    /// Element `i`: exact, reading it if it must; or with `exact` false, from
+    /// the elements read about the view, or else the nearest sample.
+    [[nodiscard]] double timeAt(const Line& line, const TimeBase& time, long long i,
+                                bool exact) const;
+    /// What a line's time base read through a reader may hold, in doubles.
+    [[nodiscard]] long long timeAllowance() const;
+    /// Read elements `from` to `to` of a strided time base, and some either
+    /// side, unless those read already hold them. See Line::viewTime.
+    void armViewTime(const Line& line, long long from, long long to) const;
     /// The index axis a line without a time is drawn on: its own, or the
     /// shared one.
     [[nodiscard]] double startOf(const Line& line) const;
@@ -251,13 +337,13 @@ private:
     void foldSummary(Line& line) const;
     void foldCloser(Line& line) const;
     [[nodiscard]] bool foldLog(Line& line) const;
+    [[nodiscard]] std::vector<BandStation> foldEnvelope(const Line& line,
+                                                        const ColumnGrid& grid) const;
 
     std::vector<std::unique_ptr<Line>> lines_;
     double indexStart_ = 0.0;
     double indexStep_ = 1.0;
-    std::vector<double> time_;
-    bool timeSorted_ = false;
-    bool timeAscending_ = true;
+    TimeBase time_;
     Appetite appetite_ = Appetite::Medium;
     long long budgetBytes_ = 0;
     int columns_ = 1000;
@@ -265,6 +351,8 @@ private:
     double viewHigh_ = 0.0;
     bool viewSet_ = false;
     bool xLog_ = false;
+    bool drawArriving_ = false;
+    std::uint64_t generation_ = 1;
     mutable long long wholeLineWalks_ = 0;
     mutable long long columnsFolded_ = 0;
 };

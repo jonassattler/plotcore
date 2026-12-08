@@ -4,6 +4,8 @@
 
 #include "plotcore/Projection.hpp"
 
+#include "plotcore/TimeBase.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -336,7 +338,8 @@ double xOf(const PlotLine& line, const PlotAxis& axis, long long at)
         // when a line and its axis are different lengths.
         return std::numeric_limits<double>::quiet_NaN();
     }
-    const double x = axis.values[static_cast<std::size_t>(index)];
+    const double x = axis.values != nullptr ? axis.values[static_cast<std::size_t>(index)]
+                                            : axis.time->at(static_cast<long long>(index));
     return std::isfinite(x) ? x : std::numeric_limits<double>::quiet_NaN();
 }
 

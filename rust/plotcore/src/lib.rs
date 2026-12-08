@@ -585,6 +585,11 @@ pub struct SceneRequest {
     pub transparent: bool,
     /// The crosshair on this sample of this line: (line, x, y).
     pub reading: Option<(i32, f64, f64)>,
+    /// The [`Scene::lines_generation`] of the lines the host kept, or 0 for
+    /// none. While the lines are still at it and `forms` are the same, the
+    /// scene leaves them out and lays out everything else as it would with
+    /// them -- the frame, the legend, the reading under the pointer.
+    pub lines_held: u64,
 }
 
 impl Default for SceneRequest {
@@ -596,6 +601,7 @@ impl Default for SceneRequest {
             paper: false,
             transparent: false,
             reading: None,
+            lines_held: 0,
         }
     }
 }
@@ -671,6 +677,11 @@ pub struct Scene {
     pub band: Option<Rect>,
     /// The colour bar, while it is drawn.
     pub colour_axis: Option<ColourAxis>,
+    /// What the lines are at, and whether they were left out because they
+    /// are the ones the request said it holds ([`SceneRequest::lines_held`]):
+    /// then `lines` is empty, and the host paints the ones it kept.
+    pub lines_generation: u64,
+    pub lines_left_out: bool,
 }
 
 impl Scene {
@@ -779,6 +790,8 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
         sys::plotcore_scene_view(scene, x0, x1, y0, y1);
         out.message = text_of(sys::plotcore_scene_message(scene));
         out.message_title = text_of(sys::plotcore_scene_message_title(scene));
+        out.lines_generation = sys::plotcore_scene_lines_generation(scene);
+        out.lines_left_out = sys::plotcore_scene_lines_left_out(scene) != 0;
         for index in 0..sys::plotcore_scene_line_count(scene) {
             let mut info = sys::plotcore_line_info::default();
             sys::plotcore_scene_line(scene, index, &mut info);
@@ -1047,7 +1060,9 @@ impl Figure {
     }
 
     /// A line that arrives in pieces: `count` elements, appended in order and
-    /// then finished. Not drawn until it is.
+    /// then finished. Not drawn until it is, unless the bool setting
+    /// `drawArriving` is on: then what has been appended is drawn, on an x
+    /// axis of the whole line.
     pub fn begin_line(&mut self, count: usize, name: &str) -> Result<i32> {
         let name = c_string(name)?;
         let mut line = 0;
@@ -1068,6 +1083,24 @@ impl Figure {
     pub fn finish_line(&mut self, line: i32) -> Result<()> {
         // SAFETY: plain arguments.
         check(unsafe { sys::plotcore_finish_line(self.raw(), line) })
+    }
+
+    /// A line's place before its length is known: its number, and with it its
+    /// settings and colour, held while the lines around it arrive. Not drawn
+    /// until [`Figure::begin_reserved_line`] gives it its length.
+    pub fn reserve_line(&mut self, name: &str) -> Result<i32> {
+        let name = c_string(name)?;
+        let mut line = 0;
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_reserve_line(self.raw(), name.as_ptr(), &mut line) })?;
+        Ok(line)
+    }
+
+    /// Begin the reserved line `line` at `count` elements, as
+    /// [`Figure::begin_line`] would.
+    pub fn begin_reserved_line(&mut self, line: i32, count: usize) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_begin_reserved_line(self.raw(), line, count as i64) })
     }
 
     /// Where a closer look finer than the line is held at reads from; None
@@ -1209,6 +1242,53 @@ impl Figure {
             )
         })?;
         Ok(line)
+    }
+
+    /// An envelope of `lines`: a band from the least to the greatest they have
+    /// in each of the pane's columns -- the fold of their folds, exact at any
+    /// zoom with nothing resampled, whatever x each is on -- and, with `mean`
+    /// and every one of them held whole, a stroke through the mean of what
+    /// each has there: a picture of the mean, not the mean of series
+    /// resampled onto one axis. It holds nothing of its own, is a band to
+    /// everything that asks, and is read as the two curves and the mean. Only
+    /// lines may be members; a member removed leaves it. Its index, among the
+    /// lines.
+    pub fn add_envelope(&mut self, lines: &[i32], name: &str, mean: bool) -> Result<i32> {
+        let name = c_string(name)?;
+        let mut line = -1;
+        // SAFETY: the slice is as long as the count, and copied in the call.
+        check(unsafe {
+            sys::plotcore_add_envelope(
+                self.raw(),
+                lines.as_ptr(),
+                lines.len() as i64,
+                name.as_ptr(),
+                i32::from(mean),
+                &mut line,
+            )
+        })?;
+        Ok(line)
+    }
+
+    /// The lines an envelope is of, as they are numbered now; none for a line
+    /// that is no envelope.
+    pub fn envelope_of(&self, line: i32) -> Result<Vec<i32>> {
+        let mut count = 0i64;
+        // SAFETY: asked its length first, then into a buffer that long.
+        check(unsafe {
+            sys::plotcore_envelope_lines(self.raw(), line, std::ptr::null_mut(), 0, &mut count)
+        })?;
+        let mut out = vec![0i32; count.max(0) as usize];
+        check(unsafe {
+            sys::plotcore_envelope_lines(
+                self.raw(),
+                line,
+                out.as_mut_ptr(),
+                out.len() as i64,
+                std::ptr::null_mut(),
+            )
+        })?;
+        Ok(out)
     }
 
     /// Copy a map in: a value a node of the grid `x` by `y`, each axis's nodes
@@ -1517,6 +1597,58 @@ impl Figure {
         check(unsafe { sys::plotcore_set_line_time(self.raw(), line, pointer, count) })
     }
 
+    /// A line's own time base of `count` elements, read through `reader`
+    /// rather than handed over, so that neither side holds it whole on the
+    /// way in. It is read once, in pieces, during this call, and held in
+    /// stretches while they fit in half the line's share of the budget; past
+    /// that as every stride-th element, the reader kept to read the elements
+    /// between, those under the run drawn. A reader that fails is an error,
+    /// the line as it was; the reader is dropped when the time is set again,
+    /// when the line goes, or with the figure. None, or a count of 0, is no
+    /// time of its own.
+    pub fn set_line_time_reader(
+        &mut self,
+        line: i32,
+        count: usize,
+        reader: Option<Reader>,
+    ) -> Result<()> {
+        let reader = match reader {
+            Some(reader) if count > 0 => reader,
+            _ => {
+                // SAFETY: a null reader clears it.
+                return check(unsafe {
+                    sys::plotcore_set_line_time_reader(
+                        self.raw(),
+                        line,
+                        0,
+                        None,
+                        std::ptr::null_mut(),
+                        None,
+                    )
+                });
+            }
+        };
+        let context = Box::into_raw(Box::new(reader)).cast::<c_void>();
+        // SAFETY: the C side owns `context` from here and gives it back to
+        // release_reader exactly once -- or now, when the call fails.
+        let status = unsafe {
+            sys::plotcore_set_line_time_reader(
+                self.raw(),
+                line,
+                count as i64,
+                Some(call_reader),
+                context,
+                Some(release_reader),
+            )
+        };
+        if status != sys::PLOTCORE_OK && status != sys::PLOTCORE_ERROR_INTERNAL {
+            // Refused before the reader was taken: it is still ours to let go.
+            // SAFETY: not handed over.
+            unsafe { release_reader(context) };
+        }
+        check(status)
+    }
+
     /// A line's own index axis, x = start + i * step, which beats the shared
     /// time base and index axis and costs nothing. A line's own time, or
     /// `set_line_time(line, None)`, puts it back on the shared axes.
@@ -1692,6 +1824,27 @@ impl Figure {
     pub fn held_bytes(&self) -> i64 {
         // SAFETY: plain arguments.
         unsafe { sys::plotcore_held_bytes(self.raw()) }
+    }
+
+    /// A number that changes whenever a scene asked for now could differ from
+    /// one asked for before, and stays put while nothing has changed: a host
+    /// that keeps what it painted paints it again while this is what it was,
+    /// and asks for no scene.
+    pub fn generation(&self) -> u64 {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_generation(self.raw()) }
+    }
+
+    /// The same for the lines alone: everything but the pointer.
+    pub fn lines_generation(&self) -> u64 {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_lines_generation(self.raw()) }
+    }
+
+    /// How many times the lines have been drawn.
+    pub fn lines_drawn(&self) -> i64 {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_lines_drawn(self.raw()) }
     }
 
     // --- settings
@@ -2014,10 +2167,47 @@ impl Figure {
     /// or a picture -- the pane laid out again at another size, from what the
     /// lines hold for the pane, with a crosshair only where one is pinned.
     pub fn scene_for(&mut self, request: &SceneRequest) -> Result<Scene> {
+        let raw = self.scene_handle(request, request.forms)?;
+        // SAFETY: the scene is live until it is freed here, after it is copied
+        // out whole.
+        unsafe {
+            let scene = copy_scene(raw);
+            sys::plotcore_scene_free(raw);
+            Ok(scene)
+        }
+    }
+
+    /// The picture as an SVG document: what a host paints, element for
+    /// element, its text set in `family` (a CSS font-family; "sans-serif" for
+    /// none) at the figure's sizes. The request's picture, paper, transparency
+    /// and reading are a scene's; its forms are a file's -- runs, bars, images
+    /// and areas -- whatever it says, and no lines are held.
+    pub fn svg(&mut self, request: &SceneRequest, family: Option<&str>) -> Result<String> {
+        let family = family.map(c_string).transpose()?;
+        let forms = FORM_RUNS | FORM_BARS | FORM_IMAGE | FORM_AREAS;
+        let file = SceneRequest { lines_held: 0, ..*request };
+        let raw = self.scene_handle(&file, forms)?;
+        let named = family.as_ref().map_or(std::ptr::null(), |name| name.as_ptr());
+        // SAFETY: the scene is live until it is freed here, and the buffer is
+        // the length copied asks for.
+        let svg = copied(|buffer, capacity, length| unsafe {
+            sys::plotcore_scene_svg(raw, named, buffer, capacity, length)
+        });
+        // SAFETY: made above and freed once.
+        unsafe { sys::plotcore_scene_free(raw) };
+        svg
+    }
+
+    fn scene_handle(
+        &mut self,
+        request: &SceneRequest,
+        forms: i32,
+    ) -> Result<*mut sys::plotcore_scene> {
         let mut raw_request = sys::plotcore_scene_request {
-            forms: request.forms,
+            forms,
             paper: request.paper as i32,
             transparent: request.transparent as i32,
+            lines_held: request.lines_held,
             ..Default::default()
         };
         if let Some((width, height)) = request.picture {
@@ -2032,16 +2222,12 @@ impl Figure {
             raw_request.reading_x = x;
             raw_request.reading_y = y;
         }
-        // SAFETY: the scene is copied out whole and freed before returning.
-        unsafe {
-            let raw = sys::plotcore_scene_request_new(self.raw(), &raw_request);
-            if raw.is_null() {
-                return Err(Error { status: Status::Internal, message: last_error() });
-            }
-            let scene = copy_scene(raw);
-            sys::plotcore_scene_free(raw);
-            Ok(scene)
+        // SAFETY: plain arguments; the caller frees what is made.
+        let raw = unsafe { sys::plotcore_scene_request_new(self.raw(), &raw_request) };
+        if raw.is_null() {
+            return Err(Error { status: Status::Internal, message: last_error() });
         }
+        Ok(raw)
     }
 }
 
@@ -2066,7 +2252,7 @@ mod tests {
     #[test]
     fn the_library_is_the_one_this_crate_speaks_to() {
         assert_eq!(abi_version(), sys::PLOTCORE_ABI_VERSION);
-        assert_eq!(version(), "0.3.0");
+        assert_eq!(version(), "0.4.0");
         assert_eq!(palette_names()[0], "okabe-ito");
         assert_eq!(ramp_names()[1], "viridis");
         let okabe = palette("okabe-ito", true).unwrap();
@@ -2153,6 +2339,138 @@ mod tests {
     }
 
     #[test]
+    fn a_time_base_read_through_a_reader_is_drawn_as_the_whole_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // Steps of their own, so that it is no stretch, under a budget too
+        // small to hold it whole: held at a stride, and read again under a
+        // narrow view.
+        let count = 400_000;
+        let mut state: u32 = 3;
+        let mut at = 2.0;
+        let times: Vec<f64> = (0..count)
+            .map(|_| {
+                let t = at;
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                at += 1e-3 * (1.0 + f64::from((state >> 16) & 0xff) / 256.0);
+                t
+            })
+            .collect();
+        let values: Vec<f64> = (0..count).map(|i| (i % 211) as f64).collect();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut figures = [Figure::new(), Figure::new()];
+        for figure in &mut figures {
+            figure.set_size(800.0, 400.0, 1.0).unwrap();
+            figure.set_budget_bytes(1 << 20).unwrap();
+            figure.add_line(&values, "a").unwrap();
+        }
+        figures[0].set_line_time(0, Some(&times)).unwrap();
+        let guard = Counted(dropped.clone());
+        let counter = asked.clone();
+        let source = times.clone();
+        figures[1]
+            .set_line_time_reader(
+                0,
+                count,
+                Some(Box::new(move |first, out: &mut [f64]| {
+                    let _ = &guard;
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let first = first as usize;
+                    out.copy_from_slice(&source[first..first + out.len()]);
+                    true
+                })),
+            )
+            .unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "read once, whole");
+
+        let drawn = |figure: &mut Figure| -> Vec<[f64; 2]> {
+            figure.scene().unwrap().lines[0].values.concat()
+        };
+        for figure in &mut figures {
+            figure.set_x_view(times[300_000], times[300_100]).unwrap();
+        }
+        let whole = drawn(&mut figures[0]);
+        let read = drawn(&mut figures[1]);
+        assert!(whole.len() > 100);
+        assert_eq!(whole, read);
+        assert!(asked.load(Ordering::SeqCst) > 1, "the run drawn is read");
+
+        assert_eq!(dropped.load(Ordering::SeqCst), 0);
+        figures[1].set_line_time(0, None).unwrap();
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+        let refused = figures[1].set_line_time_reader(0, count, Some(Box::new(|_, _| false)));
+        assert_eq!(refused.unwrap_err().status, Status::Internal);
+    }
+
+    #[test]
+    fn a_reader_a_scatter_refuses_is_dropped_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // Refused before the C side takes it, so ours to drop, and dropped by
+        // nobody else: the C side once let go of it too.
+        let mut figure = Figure::new();
+        figure.add_points(&[1.0, 2.0], &[3.0, 4.0], "points").unwrap();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let guard = Counted(dropped.clone());
+        let refused = figure.set_line_reader(
+            0,
+            Some(Box::new(move |_, _: &mut [f64]| {
+                let _ = &guard;
+                true
+            })),
+        );
+        assert_eq!(refused.unwrap_err().status, Status::State);
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+        let guard = Counted(dropped.clone());
+        let refused = figure.set_line_time_reader(
+            0,
+            2,
+            Some(Box::new(move |_, _: &mut [f64]| {
+                let _ = &guard;
+                true
+            })),
+        );
+        assert_eq!(refused.unwrap_err().status, Status::State);
+        assert_eq!(dropped.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn an_envelope_is_a_band_of_its_lines_with_their_mean_through_it() {
+        let a: Vec<f64> = (0..300).map(|i| f64::from(i % 17)).collect();
+        let b: Vec<f64> = (0..200).map(|i| f64::from(i % 23) - 5.0).collect();
+        let mut figure = figure_of(&[a, b]);
+        figure.set_line_index_axis(1, 50.0, 0.5).unwrap();
+        let envelope = figure.add_envelope(&[0, 1], "spread", true).unwrap();
+        assert_eq!(figure.line_kind(envelope), LineKind::Band);
+        let scene = figure.scene().unwrap();
+        let drawn = &scene.lines[envelope as usize];
+        assert!(!drawn.area.is_empty() && !drawn.rings.is_empty());
+        assert_eq!(drawn.runs.len(), 1, "its mean");
+        assert_eq!(figure.envelope_of(envelope).unwrap(), vec![0, 1]);
+        assert!(figure.envelope_of(0).unwrap().is_empty());
+        let bare = figure.add_envelope(&[0, 1], "bare", false).unwrap();
+        assert!(figure.scene().unwrap().lines[bare as usize].runs.is_empty());
+        assert_eq!(figure.add_envelope(&[0, 9], "", false).unwrap_err().status, Status::Range);
+    }
+
+    #[test]
     fn the_host_s_measure_lays_the_frame_out() {
         let mut figure = figure_of(&[ramp(1000, 0.0, 1.0)]);
         let narrow = figure.scene().unwrap();
@@ -2217,6 +2535,49 @@ mod tests {
         figure.set_text("wheelZoom", "control").unwrap();
         assert!(!figure.takes_wheel(Modifiers::NONE) && figure.takes_wheel(Modifiers::CONTROL));
         assert!(figure.set_text("wheelZoom", "sometimes").is_err());
+    }
+
+    #[test]
+    fn a_figure_is_written_as_svg_in_the_family_asked_for() {
+        let mut figure = Figure::new();
+        figure.set_size(600.0, 300.0, 1.0).unwrap();
+        figure.add_line(&ramp(500, 0.0, 0.5), "rising & <named>").unwrap();
+        let svg = figure.svg(&SceneRequest::default(), None).unwrap();
+        assert!(svg.starts_with("<?xml") && svg.ends_with("</svg>\n"));
+        assert_eq!(svg.matches("<polyline").count(), 1);
+        assert!(svg.contains(">rising &amp; &lt;named&gt;</text>"));
+        assert!(svg.contains("font-family=\"sans-serif\""));
+        let picture = SceneRequest { picture: Some((300.0, 200.0)), ..SceneRequest::default() };
+        let small = figure.svg(&picture, Some("monospace")).unwrap();
+        assert!(small.contains(" width=\"300\" height=\"200\""));
+        assert!(small.contains("font-family=\"monospace\"") && !small.contains("sans-serif"));
+        assert!(figure.svg(&picture, Some("a\0b")).is_err());
+    }
+
+    #[test]
+    fn a_line_reserved_is_numbered_first_and_drawn_as_it_arrives() {
+        let mut figure = Figure::new();
+        figure.set_size(600.0, 300.0, 1.0).unwrap();
+        let first = figure.reserve_line("first").unwrap();
+        let values: Vec<f64> = (0..300_000).map(f64::from).collect();
+        let second = figure.add_line(&values[..1000], "second").unwrap();
+        assert_eq!((first, second), (0, 1));
+        assert!(!figure.line_ready(first));
+        assert!(figure.append_line(first, &values[..1]).is_err());
+        figure.begin_reserved_line(first, values.len()).unwrap();
+        figure.append_line(first, &values[..30_000]).unwrap();
+        let drawn = |figure: &mut Figure| -> Vec<i32> {
+            figure.scene().unwrap().lines.iter().map(|line| line.line).collect()
+        };
+        assert_eq!(drawn(&mut figure), vec![second]);
+        figure.set_bool("drawArriving", true).unwrap();
+        assert!(figure.get_bool("drawArriving").unwrap());
+        assert_eq!(drawn(&mut figure), vec![first, second]);
+        // On an x axis of the whole line, a tenth of the way along it.
+        assert!(figure.view()[1] >= 299_999.0);
+        figure.append_line(first, &values[30_000..]).unwrap();
+        figure.finish_line(first).unwrap();
+        assert_eq!(figure.line_length(first), 300_000);
     }
 
     #[test]

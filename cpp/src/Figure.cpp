@@ -275,6 +275,34 @@ Figure::Figure()
     measure_ = style_.approximateMeasure();
 }
 
+Figure::~Figure() = default;
+Figure::Figure(Figure&&) noexcept = default;
+Figure& Figure::operator=(Figure&&) noexcept = default;
+
+std::uint64_t Figure::linesGeneration() const
+{
+    // Latched, so that asking twice with nothing between answers the same:
+    // what this answer was made of is kept, and only a difference moves it.
+    const std::uint64_t lines = source().generation();
+    if (lines == 0 || lines != seenSource_ || version_ != seenVersion_) {
+        seenSource_ = lines;
+        seenVersion_ = version_;
+        ++linesGeneration_;
+    }
+    return linesGeneration_;
+}
+
+std::uint64_t Figure::generation() const
+{
+    const std::uint64_t lines = linesGeneration();
+    if (lines != seenLines_ || pointerVersion_ != seenPointer_) {
+        seenLines_ = lines;
+        seenPointer_ = pointerVersion_;
+        ++generation_;
+    }
+    return generation_;
+}
+
 void Figure::ensureLine(int line)
 {
     if (line >= 0 && static_cast<std::size_t>(line) >= lines_.size()) {
@@ -292,6 +320,7 @@ LineSettings Figure::lineSettings(int line) const
 
 void Figure::setLineSettings(int line, const LineSettings& settings)
 {
+    touched();
     if (line < 0) {
         return;
     }
@@ -308,6 +337,7 @@ void Figure::setLineSettings(int line, const LineSettings& settings)
 
 void Figure::setSettings(const FigureSettings& settings)
 {
+    touched();
     FigureSettings next = settings;
     if (!usableBase(next.xLogBase)) {
         next.xLogBase = settings_.xLogBase;
@@ -330,6 +360,7 @@ void Figure::setSettings(const FigureSettings& settings)
 
 void Figure::setStyle(const FigureStyle& style)
 {
+    touched();
     style_ = style;
     if (approximate_) {
         // A measure that needs no font is the style's own, so it follows it.
@@ -339,19 +370,28 @@ void Figure::setStyle(const FigureStyle& style)
 
 void Figure::setMeasure(TextMeasure measure)
 {
+    touched();
     approximate_ = !(measure.width && measure.height);
     measure_ = approximate_ ? style_.approximateMeasure() : std::move(measure);
 }
 
 void Figure::setSize(double width, double height, double pixelRatio)
 {
-    width_ = std::max(width, 1.0);
-    height_ = std::max(height, 1.0);
-    pixelRatio_ = pixelRatio > 0.0 ? pixelRatio : 1.0;
+    // A host hands the size over every frame; only a new one is a change.
+    const double w = std::max(width, 1.0);
+    const double h = std::max(height, 1.0);
+    const double r = pixelRatio > 0.0 ? pixelRatio : 1.0;
+    if (w != width_ || h != height_ || r != pixelRatio_) {
+        touched();
+    }
+    width_ = w;
+    height_ = h;
+    pixelRatio_ = r;
 }
 
 void Figure::resetView()
 {
+    touched();
     camera_.reset();
     // The whole of every line, which is where nothing is heading.
     source().clearFocus();
@@ -359,8 +399,10 @@ void Figure::resetView()
 
 void Figure::setSource(LineSource* source)
 {
+    touched();
     source_ = source;
     pointMemory_.clear();
+    columnMemory_.clear();
     // A drag holds a line by its number, and the numbers are the old source's.
     drag_ = Drag::None;
     banding_ = false;
@@ -369,6 +411,7 @@ void Figure::setSource(LineSource* source)
 
 void Figure::setViewRange(double x0, double x1, double y0, double y1)
 {
+    touched();
     refresh();
     camera_.area = layout().area;
     camera_.setViewRange(x0, x1, y0, y1);
@@ -376,6 +419,7 @@ void Figure::setViewRange(double x0, double x1, double y0, double y1)
 
 void Figure::setXView(double x0, double x1)
 {
+    touched();
     refresh();
     const Layout lay = layout();
     camera_.area = lay.area;
@@ -442,6 +486,7 @@ void Figure::setXView(double x0, double x1)
 
 void Figure::removeLine(int line)
 {
+    touched();
     if (source_ == nullptr) {
         plot_.removeLine(line);
     }
@@ -487,15 +532,29 @@ void Figure::removeLine(int line)
         }
     }
     pointMemory_ = std::move(remembered);
+    // What a line's columns last answered goes with the line. Left under its
+    // number, a line after the one removed took over its neighbour's answers,
+    // and between the bar to enter bars by and the bar to leave them by,
+    // those are what it was drawn as: a noisy line next to a smooth one
+    // became a stroke the moment the smooth one went.
+    std::map<int, ColumnMemory> answered;
+    for (auto& [number, memory] : columnMemory_) {
+        if (number != line) {
+            answered.emplace(number > line ? number - 1 : number, std::move(memory));
+        }
+    }
+    columnMemory_ = std::move(answered);
 }
 
 void Figure::clear()
 {
+    touched();
     plot_.clear();
     lines_.clear();
     clearSelection();
     beforeClick_.reset();
     pointMemory_.clear();
+    columnMemory_.clear();
     settings_.highlighted = -1;
     settings_.focusLine = -1;
     drag_ = Drag::None;
@@ -744,6 +803,7 @@ Figure::LineWindow Figure::windowOf(int position, bool always) const
 
 void Figure::setTicks(FigureAxis axis, std::vector<double> values, std::vector<std::string> labels)
 {
+    touched();
     if (values.size() != labels.size()) {
         throw std::invalid_argument("an axis's ticks need a label each");
     }
@@ -1796,6 +1856,7 @@ long long Figure::selectionCount(int line) const
 
 void Figure::setSelection(int line, std::span<const long long> elements)
 {
+    touched();
     if (line < 0) {
         return;
     }
@@ -1822,6 +1883,7 @@ void Figure::setSelection(int line, std::span<const long long> elements)
 
 void Figure::clearSelection()
 {
+    touched();
     if (!selections_.empty()) {
         selections_.clear();
         ++selectionVersion_;
@@ -1943,6 +2005,7 @@ void Figure::selectBand(Point from, Point to, bool adding)
 
 int Figure::addReference(const Reference& reference)
 {
+    touched();
     const int id = nextReference_++;
     references_.emplace_back(id, reference);
     return id;
@@ -1950,6 +2013,7 @@ int Figure::addReference(const Reference& reference)
 
 bool Figure::setReference(int id, const Reference& reference)
 {
+    touched();
     for (auto& [held, kept] : references_) {
         if (held == id) {
             kept = reference;
@@ -1971,6 +2035,7 @@ std::optional<Reference> Figure::reference(int id) const
 
 bool Figure::removeReference(int id)
 {
+    touched();
     const auto found = std::find_if(references_.begin(), references_.end(),
                                     [id](const auto& held) { return held.first == id; });
     if (found == references_.end()) {
@@ -1982,6 +2047,7 @@ bool Figure::removeReference(int id)
 
 void Figure::clearReferences()
 {
+    touched();
     references_.clear();
 }
 
@@ -2050,7 +2116,31 @@ Scene Figure::compose(const SceneRequest& request)
     std::vector<PlotLine> projected;
     std::vector<PlotAxis> axes;
     std::vector<LineWindow> windows;
-    for (int k = 0; k < count; ++k) {
+    // The lines the host holds, while they are still what would be drawn and
+    // in the forms asked for: left out, and what the rest of the scene reads
+    // off them -- the reading, the legend, the marks they found places for --
+    // taken from the scene that drew them. Everything after this loop is the
+    // same either way, so the frame, the legend and the crosshair are laid
+    // out exactly as they would be with the lines.
+    const std::uint64_t linesNow = request.picture ? 0 : linesGeneration();
+    const bool reused = !request.picture && request.linesHeld != 0 &&
+                        request.linesHeld == linesNow && heldLines_ != nullptr &&
+                        heldLines_->generation == linesNow && heldLines_->geometry == want;
+    scene.linesGeneration = linesNow;
+    scene.linesLeftOut = reused;
+    if (reused) {
+        projected = heldLines_->projected;
+        axes = heldLines_->axes;
+        windows = heldLines_->windows;
+        scene.legend = heldLines_->legend;
+        selectionMarks_ = heldLines_->selectionMarks;
+        inked_ = heldLines_->inked;
+        labelled_ = heldLines_->labelled;
+    }
+    else {
+        ++linesDrawn_;
+    }
+    for (int k = 0; !reused && k < count; ++k) {
         const int index = drawn_[static_cast<std::size_t>(k)].line;
         const int series = source().series(index);
         if (drawn_[static_cast<std::size_t>(k)].kind == LineKind::Points) {
@@ -2313,6 +2403,24 @@ Scene Figure::compose(const SceneRequest& request)
         scene.lines.push_back(std::move(drawnLine));
         scene.legend.push_back(
             LegendEntry{index, LineKind::Line, source().name(index), colour, {}, {}, {}});
+    }
+    // Kept only for a source that can say what its lines are at: for one that
+    // cannot, nothing is ever reused, and the viewer's ten thousand legend
+    // names would be copied in every frame for nothing.
+    if (!reused && !request.picture && linesNow != 0 && source().generation() != 0) {
+        if (heldLines_ == nullptr) {
+            heldLines_ = std::make_unique<HeldLines>();
+        }
+        HeldLines& held = *heldLines_;
+        held.generation = linesNow;
+        held.geometry = want;
+        held.projected = projected;
+        held.axes = axes;
+        held.windows = windows;
+        held.legend = scene.legend;
+        held.selectionMarks = selectionMarks_;
+        held.inked = inked_;
+        held.labelled = labelled_;
     }
     // The legend's rows: a line without one has none, and the lines of a group
     // share the first's, named for the group.
@@ -2817,6 +2925,7 @@ Scene Figure::compose(const SceneRequest& request)
         /// curves, in place of its y.
         std::optional<Span> xRange = std::nullopt;
         std::optional<Span> yRange = std::nullopt;
+        double mean = std::numeric_limits<double>::quiet_NaN();
     };
     std::optional<Taken> taken;
     if (!request.picture && settings_.cursor && pointer_.has_value() && !banding_ &&
@@ -2870,9 +2979,16 @@ Scene Figure::compose(const SceneRequest& request)
                     const double distance = pick->covers ? 0.0 : pick->distance * pick->distance;
                     if (distance < bestDistance) {
                         bestDistance = distance;
-                        taken = Taken{
-                            static_cast<int>(k), pick->x,     pick->y,      pick->px,    pick->py,
-                            pick->element,       pick->value, pick->xRange, pick->yRange};
+                        taken = Taken{static_cast<int>(k),
+                                      pick->x,
+                                      pick->y,
+                                      pick->px,
+                                      pick->py,
+                                      pick->element,
+                                      pick->value,
+                                      pick->xRange,
+                                      pick->yRange,
+                                      pick->mean};
                     }
                     continue;
                 }
@@ -2933,6 +3049,9 @@ Scene Figure::compose(const SceneRequest& request)
                             ? readingText(taken->yRange->low) + "\xE2\x80\x93" +
                                   readingText(taken->yRange->high)
                             : readingText(taken->y);
+        if (std::isfinite(taken->mean)) {
+            reading.yText += " (mean " + readingText(taken->mean) + ")";
+        }
         reading.element = taken->element;
         if (const LineSettings own = lineSettings(reading.line); own.colourByValue) {
             // A line on the colour axis reads as its value, wherever on it.
@@ -3802,6 +3921,7 @@ void Figure::shiftLine(int line, double pixels)
 
 void Figure::wheel(double px, double py, double angleDelta, Modifiers modifiers)
 {
+    touched();
     refresh();
     const Layout lay = layout();
     camera_.area = lay.area;
@@ -3860,6 +3980,7 @@ bool Figure::takesWheel(Modifiers modifiers) const
 
 void Figure::press(double px, double py, Button button, Modifiers modifiers)
 {
+    touched();
     refresh();
     camera_.area = layout().area;
     pressed_ = last_ = Point(px, py);
@@ -3903,6 +4024,12 @@ void Figure::press(double px, double py, Button button, Modifiers modifiers)
 void Figure::move(double px, double py, Modifiers)
 {
     const Point at(px, py);
+    if (drag_ != Drag::None) {
+        touched();
+    }
+    else if (pointer_ != at) {
+        ++pointerVersion_;
+    }
     pointer_ = at;
     if (drag_ == Drag::None) {
         return;
@@ -3927,6 +4054,7 @@ void Figure::move(double px, double py, Modifiers)
 
 void Figure::release(double px, double py, Button button, Modifiers modifiers)
 {
+    touched();
     last_ = Point(px, py);
     if (drag_ == Drag::Band && button == bandWith_ && selecting_) {
         drag_ = Drag::None;
@@ -3986,6 +4114,7 @@ void Figure::release(double px, double py, Button button, Modifiers modifiers)
 
 void Figure::doubleClick(double px, double py, Button button)
 {
+    touched();
     // On a point, under DoubleClick::Empty, it is the host's -- "open this" --
     // and both its clicks stand: the view stays, and so does what the first
     // selected.
@@ -4014,11 +4143,17 @@ void Figure::doubleClick(double px, double py, Button button)
 
 void Figure::hover(double px, double py)
 {
+    if (pointer_ != Point(px, py)) {
+        ++pointerVersion_;
+    }
     pointer_ = Point(px, py);
 }
 
 void Figure::leave()
 {
+    if (pointer_.has_value()) {
+        ++pointerVersion_;
+    }
     pointer_.reset();
 }
 
@@ -4133,6 +4268,7 @@ std::string Figure::state(bool withLines) const
 
 bool Figure::restore(const std::string& text)
 {
+    touched();
     const std::optional<json::Value> parsed = json::parse(text);
     if (!parsed.has_value() || parsed->kind != json::Value::Kind::Object ||
         parsed->find("plotcore") == nullptr) {

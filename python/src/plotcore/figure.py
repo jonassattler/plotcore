@@ -21,7 +21,18 @@ from typing import Callable, Dict, Iterator, Optional, Sequence, Tuple
 import numpy as np
 
 from . import _native
-from .scene import FORM_ALL, Colour, LineKind, Scene, TextRole, copy_scene
+from .scene import (
+    FORM_ALL,
+    FORM_AREAS,
+    FORM_BARS,
+    FORM_IMAGE,
+    FORM_RUNS,
+    Colour,
+    LineKind,
+    Scene,
+    TextRole,
+    copy_scene,
+)
 
 _lib = _native.lib
 
@@ -330,6 +341,13 @@ class Line:
     def set_reader(self, reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:
         self._figure.set_line_reader(self.index, reader)
 
+    def set_time_reader(self, count: int,
+                        reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:
+        """A time base of the line's own, `count` elements read through
+        `reader(first, count)` rather than handed over; see
+        Figure.set_line_time_reader."""
+        self._figure.set_line_time_reader(self.index, count, reader)
+
     @property
     def selection(self) -> np.ndarray:
         """A scatter's selected points, by element, ascending."""
@@ -432,6 +450,36 @@ class Figure:
         _check(_lib.plotcore_add_band(self._handle, _pointer(lows), _pointer(highs), lows.size,
                                       _encode(name), ctypes.byref(index)))
         return index.value
+
+    def add_envelope(self, lines: Sequence[int], name: str = "", mean: bool = False) -> int:
+        """An envelope of `lines`: a band from the least to the greatest they
+        have in each of the pane's columns -- the fold of their folds, exact at
+        any zoom with nothing resampled, whatever x each is on -- and, with
+        `mean` and every one of them held whole, a stroke through the mean of
+        what each has there: a picture of the mean, not the mean of series
+        resampled onto one axis. It holds nothing of its own, is a band to
+        everything that asks, and is read as the two curves and the mean.
+        Only lines may be members; a member removed leaves it. Its index,
+        among the lines."""
+        members = np.ascontiguousarray(np.asarray(lines, dtype=np.int32).ravel())
+        index = ctypes.c_int32()
+        _check(_lib.plotcore_add_envelope(
+            self._handle, members.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), members.size,
+            _encode(name), 1 if mean else 0, ctypes.byref(index)))
+        return index.value
+
+    def envelope_of(self, line: int) -> np.ndarray:
+        """The lines an envelope is of, as they are numbered now; none for a
+        line that is no envelope."""
+        count = ctypes.c_int64()
+        _check(_lib.plotcore_envelope_lines(self._handle, int(line), None, 0,
+                                            ctypes.byref(count)))
+        out = np.zeros(count.value, dtype=np.int32)
+        if count.value:
+            _check(_lib.plotcore_envelope_lines(
+                self._handle, int(line), out.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+                count.value, None))
+        return out
 
     def add_grid(self, x, y, values, name: str = "") -> int:
         """Copy a map in: a value a node of the grid `x` by `y`, each axis's
@@ -585,7 +633,9 @@ class Figure:
 
     def begin_line(self, count: int, name: str = "") -> int:
         """A line that arrives in pieces: `count` elements, appended in order
-        and then finished. Not drawn until it is."""
+        and then finished. Not drawn until it is, unless the setting
+        `drawArriving` is on: then what has been appended is drawn, on an x
+        axis of the whole line."""
         line = ctypes.c_int32()
         _check(_lib.plotcore_begin_line(self._handle, int(count), _encode(name),
                                         ctypes.byref(line)))
@@ -597,6 +647,19 @@ class Figure:
 
     def finish_line(self, line: int) -> None:
         _check(_lib.plotcore_finish_line(self._handle, line))
+
+    def reserve_line(self, name: str = "") -> int:
+        """A line's place before its length is known: its number, and with it
+        its settings and colour, held while the lines around it arrive. Not
+        drawn until `begin_reserved_line` gives it its length."""
+        line = ctypes.c_int32()
+        _check(_lib.plotcore_reserve_line(self._handle, _encode(name), ctypes.byref(line)))
+        return line.value
+
+    def begin_reserved_line(self, line: int, count: int) -> None:
+        """Begin the reserved line `line` at `count` elements, as `begin_line`
+        would."""
+        _check(_lib.plotcore_begin_reserved_line(self._handle, line, int(count)))
 
     def set_line_reader(self, line: int,
                         reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:
@@ -612,6 +675,32 @@ class Figure:
         try:
             _check(_lib.plotcore_set_line_reader(self._handle, line, _call_reader, token,
                                                  _release_reader))
+        except Error:
+            with _readers_lock:
+                _readers.pop(token, None)
+            raise
+
+    def set_line_time_reader(self, line: int, count: int,
+                             reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:
+        """A line's own time base of `count` elements, read through
+        `reader(first, count)` -- which returns that many values, or raises --
+        rather than handed over, so that neither side holds it whole on the
+        way in. It is read once, in pieces, during this call, and held in
+        stretches while they fit in half the line's share of the budget; past
+        that as every stride-th element, the reader kept to read the elements
+        between, those under the run drawn. A reader that fails raises, and
+        leaves the line as it was. None, or a count of 0, is no time of its
+        own."""
+        if reader is None or count == 0:
+            _check(_lib.plotcore_set_line_time_reader(self._handle, line, 0, _native.READER(),
+                                                      None, _native.FREE_CONTEXT()))
+            return
+        with _readers_lock:
+            token = next(_tokens)
+            _readers[token] = reader
+        try:
+            _check(_lib.plotcore_set_line_time_reader(self._handle, line, int(count),
+                                                      _call_reader, token, _release_reader))
         except Error:
             with _readers_lock:
                 _readers.pop(token, None)
@@ -747,6 +836,24 @@ class Figure:
     @property
     def held_bytes(self) -> int:
         return int(_lib.plotcore_held_bytes(self._handle))
+
+    @property
+    def generation(self) -> int:
+        """A number that changes whenever a scene asked for now could differ
+        from one asked for before, and stays put while nothing has changed: a
+        host that keeps what it painted paints it again while this is what it
+        was, and asks for no scene."""
+        return int(_lib.plotcore_generation(self._handle))
+
+    @property
+    def lines_generation(self) -> int:
+        """The same for the lines alone: everything but the pointer."""
+        return int(_lib.plotcore_lines_generation(self._handle))
+
+    @property
+    def lines_drawn(self) -> int:
+        """How many times the lines have been drawn."""
+        return int(_lib.plotcore_lines_drawn(self._handle))
 
     # --- the pane -----------------------------------------------------------
 
@@ -894,6 +1001,7 @@ class Figure:
         paper: bool = False,
         transparent: bool = False,
         reading: Optional[Tuple[int, float, float]] = None,
+        lines_held: int = 0,
     ) -> Scene:
         """The picture as it stands: the lines in the `forms` asked for
         (FORM_* or-ed together), and the marks to paint around them.
@@ -902,7 +1010,44 @@ class Figure:
         -- for an image to take away -- from what the lines hold for the pane,
         with no band, and with the crosshair only on the sample `reading`
         names as (line, x, y). `paper` draws the light scope's picture and
-        `transparent` leaves out the ground."""
+        `transparent` leaves out the ground.
+
+        `lines_held` is the `lines_generation` of the last scene whose lines
+        the caller kept. While the lines are still at it, and the forms are
+        the same, the scene leaves them out (`lines_left_out`) and lays out
+        everything else as it would with them."""
+        handle = self._scene_handle(
+            forms, picture, pixel_ratio, paper, transparent, reading, lines_held
+        )
+        try:
+            return copy_scene(handle)
+        finally:
+            _lib.plotcore_scene_free(handle)
+
+    def svg(
+        self,
+        *,
+        picture: Optional[Tuple[float, float]] = None,
+        pixel_ratio: float = 0.0,
+        paper: bool = False,
+        transparent: bool = False,
+        reading: Optional[Tuple[int, float, float]] = None,
+        family: Optional[str] = None,
+    ) -> str:
+        """The picture as an SVG document: what a host paints, element for
+        element, its text set in `family` (a CSS font-family; "sans-serif"
+        when none) at the figure's sizes. `picture`, `paper`, `transparent`
+        and `reading` are scene()'s: a `picture` of (width, height) lays the
+        pane out at a file's size."""
+        forms = FORM_RUNS | FORM_BARS | FORM_IMAGE | FORM_AREAS
+        handle = self._scene_handle(forms, picture, pixel_ratio, paper, transparent, reading, 0)
+        try:
+            named = _encode(family) if family else None
+            return _copied(lambda b, c, n: _lib.plotcore_scene_svg(handle, named, b, c, n))
+        finally:
+            _lib.plotcore_scene_free(handle)
+
+    def _scene_handle(self, forms, picture, pixel_ratio, paper, transparent, reading, lines_held):
         request = _native.SceneRequest()
         request.forms = int(forms)
         request.paper = int(paper)
@@ -915,12 +1060,10 @@ class Figure:
             request.pinned = 1
             request.reading_line = int(reading[0])
             request.reading_x, request.reading_y = float(reading[1]), float(reading[2])
+        request.lines_held = int(lines_held)
         handle = _lib.plotcore_scene_request_new(self._handle, ctypes.byref(request))
         if not handle:
             message = _lib.plotcore_last_error() or b""
             raise Error(4, message.decode("utf-8", "replace"))
-        try:
-            return copy_scene(handle)
-        finally:
-            _lib.plotcore_scene_free(handle)
+        return handle
 

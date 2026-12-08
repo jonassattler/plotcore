@@ -170,7 +170,13 @@ class DemoWindow(QMainWindow):
         form.addRow("Points", points)
         self.stream = QPushButton("Stream five million samples")
         self.stream.clicked.connect(self.start_stream)
-        form.addRow("", self.stream)
+        self.arriving = QCheckBox("drawn as it arrives")
+        self.arriving.setToolTip("What has arrived of a line, on an axis of its whole length")
+        self.arriving.toggled.connect(self.draw_arriving)
+        streaming = QHBoxLayout()
+        streaming.addWidget(self.stream, 1)
+        streaming.addWidget(self.arriving)
+        form.addRow("", streaming)
         open_button = QPushButton("Open .npy or CSV…")
         open_button.clicked.connect(self.open_file)
         form.addRow("", open_button)
@@ -491,7 +497,8 @@ class DemoWindow(QMainWindow):
         self.lines_by_value.toggled.connect(self.colour_lines_by_value)
         form.addRow("Lines on the colour axis", self.lines_by_value)
         row = QHBoxLayout()
-        for which, name in enumerate(["A contour", "A histogram", "A band", "A map"]):
+        for which, name in enumerate(["A contour", "A histogram", "A band", "A map",
+                                      "An envelope"]):
             button = QPushButton(name)
             button.clicked.connect(lambda _=False, w=which: self.add_kind(w))
             row.addWidget(button)
@@ -524,7 +531,8 @@ class DemoWindow(QMainWindow):
         return x, y, values, uu * uu + vv * vv > 0.8
 
     def add_kind(self, which: int) -> None:
-        """A contour, a histogram, a band or a map, placed in the view."""
+        """A contour, a histogram, a band, a map or an envelope, placed in the
+        view."""
         x0, x1, y0, y1 = self.figure.view
         w, h = x1 - x0, y1 - y0
         mx, my = (x0 + x1) / 2, (y0 + y1) / 2
@@ -552,6 +560,21 @@ class DemoWindow(QMainWindow):
             low[n * 6 // 10:n * 62 // 100] = np.nan
             line = self.figure.add_band(low, centre + spread, "band")
             self.figure.set_line_index_axis(line, x0, w / (n - 1))
+        elif which == 4:
+            # Five runs of a damped wave, each on an index axis of its own
+            # across the view, and their envelope: the least and the greatest
+            # they have in each column, whatever x each is on, and their mean
+            # through it.
+            n = 600
+            u = np.arange(n) / (n - 1)
+            members = []
+            for run in range(5):
+                wave = np.sin(2.0 * math.pi * (3.0 + 0.2 * run) * u)
+                line = self.figure.add_line(my + 0.3 * h * np.exp(-2.0 * u) * wave, f"run {run + 1}")
+                self.figure.set_line_index_axis(line, x0 + 0.05 * w,
+                                                w * (0.8 + 0.03 * run) / (n - 1))
+                members.append(line)
+            self.figure.add_envelope(members, "envelope", mean=True)
         else:
             # A model's value over two inputs on 40 by 30 nodes, over most of
             # the view.
@@ -600,10 +623,15 @@ class DemoWindow(QMainWindow):
         self.plot.update()
 
     def remove_kinds(self) -> None:
-        for index in reversed(range(len(self.figure))):
-            if self.figure.line(index).kind not in (plotcore.LineKind.LINE,
-                                                     plotcore.LineKind.POINTS):
-                self.figure.remove_line(index)
+        # Every kind but a line and a scatter, and the runs an envelope was
+        # added with.
+        going = {index for index in range(len(self.figure))
+                 if self.figure.line(index).kind not in (plotcore.LineKind.LINE,
+                                                         plotcore.LineKind.POINTS)}
+        for index in range(len(self.figure)):
+            going.update(int(member) for member in self.figure.envelope_of(index))
+        for index in sorted(going, reverse=True):
+            self.figure.remove_line(index)
         self.map_line = -1
         self.refresh_lines()
         self.plot.update()
@@ -754,7 +782,12 @@ class DemoWindow(QMainWindow):
         form.addRow("Picture", size)
         export = QPushButton("Export PNG…")
         export.clicked.connect(self.export_picture)
-        form.addRow("", export)
+        export_svg = QPushButton("Export SVG…")
+        export_svg.clicked.connect(self.export_svg)
+        exports = QHBoxLayout()
+        exports.addWidget(export)
+        exports.addWidget(export_svg)
+        form.addRow("", exports)
         matplotlib_button = QPushButton("Open in matplotlib")
         matplotlib_button.clicked.connect(self.open_in_matplotlib)
         form.addRow("", matplotlib_button)
@@ -807,11 +840,18 @@ class DemoWindow(QMainWindow):
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Cannot open", str(error))
 
+    def draw_arriving(self, on: bool) -> None:
+        self.figure.settings["drawArriving"] = on
+        self.plot.update()
+
     def start_stream(self) -> None:
         # A line that arrives in pieces is folded as it lands and drawn once
-        # it is whole -- what a reader of a socket or a slow file would do.
+        # it is whole -- or as it lands, while it is drawn as it arrives --
+        # what a reader of a socket or a slow file would do. Its place is
+        # reserved first and its length given with its first piece, as a
+        # reader that learns a line's length from its first block would.
         self.stream_values = random_walk(5_000_000, 77)[1]
-        self.stream_line = self.figure.begin_line(len(self.stream_values), "streamed")
+        self.stream_line = self.figure.reserve_line("streamed")
         self.stream_at = 0
         self.stream.setEnabled(False)
         self.stream_timer.start()
@@ -822,9 +862,13 @@ class DemoWindow(QMainWindow):
             self.stream_timer.stop()
             self.stream.setEnabled(True)
             return
+        if self.stream_at == 0:
+            self.figure.begin_reserved_line(self.stream_line, len(self.stream_values))
         end = min(self.stream_at + 100_000, len(self.stream_values))
         self.figure.append_line(self.stream_line, self.stream_values[self.stream_at:end])
         self.stream_at = end
+        if self.arriving.isChecked():
+            self.plot.update()
         self.status.setText(f"streaming: {end} of {len(self.stream_values)}")
         if end >= len(self.stream_values):
             self.figure.finish_line(self.stream_line)
@@ -1019,7 +1063,8 @@ class DemoWindow(QMainWindow):
                     self.lines.setCellWidget(i, TIME, QLabel("its own x"))
                 else:
                     time = QComboBox()
-                    time.addItems(["shared", "own, steady", "own, wandering", "own index axis"])
+                    time.addItems(["shared", "own, steady", "own, wandering", "own index axis",
+                                   "own, wandering, read"])
                     time.currentIndexChanged.connect(
                         lambda mode, index=i: self._line_time(index, mode))
                     self.lines.setCellWidget(i, TIME, time)
@@ -1076,6 +1121,12 @@ class DemoWindow(QMainWindow):
             # An even axis of its own, which holds nothing: a run of a study
             # with a step of its own.
             self.figure.set_line_index_axis(index, 0.0, 0.0005 * (index + 1))
+        elif mode == 4:
+            # The wandering time, read through a reader as a file would be
+            # rather than handed over: held in stretches, or at a stride under
+            # a tight budget with the run in view read again.
+            times = irregular_time(line.length, 11 + index)
+            line.set_time_reader(len(times), lambda first, count: times[first:first + count])
         else:
             line.set_time(regular_time(line.length, 0.0005) if mode == 1
                           else irregular_time(line.length, 11 + index))
@@ -1253,6 +1304,26 @@ class DemoWindow(QMainWindow):
         if path and not self.picture().save(path):
             QMessageBox.warning(self, "Cannot export", f"Could not write {path}.")
 
+    def svg_picture(self, width: float, height: float) -> str:
+        """The plot laid out at `width` by `height` as an SVG document, its
+        text in the widget's font."""
+        return self.figure.svg(picture=(width, height), pixel_ratio=1.0,
+                               family=f"'{self.plot.font().family()}', sans-serif")
+
+    def export_svg(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export SVG", "plot.svg", "SVG (*.svg)")
+        if not path:
+            return
+        # Laid out in the pane's pixels: a file has none of its own, so the
+        # scale a PNG is written at is not one.
+        scale = self.export_scale.value()
+        svg = self.svg_picture(self.export_width.value() / scale,
+                               self.export_height.value() / scale)
+        try:
+            Path(path).write_text(svg, encoding="utf-8")
+        except OSError as error:
+            QMessageBox.warning(self, "Cannot export", f"Could not write {path}: {error}.")
+
     def open_in_matplotlib(self) -> None:
         """The same figure on matplotlib's axes, live: a gesture there moves
         this window's view too, because it is one figure."""
@@ -1410,6 +1481,11 @@ class DemoWindow(QMainWindow):
         self.stacked.setChecked(False)
         self.lines.cellWidget(1, TIME).setCurrentIndex(2)
         check(self.figure.line(1).has_time, "a time of its own")
+        frame()
+        wandering = self.figure.view
+        self.lines.cellWidget(1, TIME).setCurrentIndex(4)
+        check(self.figure.line(1).has_time and len(frame().lines) == 8
+              and self.figure.view == wandering, "a time of its own, read through a reader")
         self.x_axis.setCurrentIndex(3)
         check(len(frame().lines) == 8, "a shared time that wanders")
         self.x_axis.setCurrentIndex(0)
@@ -1576,9 +1652,30 @@ class DemoWindow(QMainWindow):
         check(frame().view == before.view, "a view reads back as the same window")
 
         self.start_stream()
+        whole = self.stream_line
         while self.stream_timer.isActive():
             self._stream_step()
         check(len(frame().lines) == 9, "a line streamed in pieces is drawn once it is whole")
+        # The same again, drawn as it arrives: a tenth of it in, on the axis of
+        # the whole of it -- so a tenth of the way to where the first one ends.
+        self.arriving.setChecked(True)
+        self.figure.reset_view()
+        self.start_stream()
+        streamed = self.stream_line
+        while self.stream_timer.isActive() and self.stream_at < 500_000:
+            self._stream_step()
+        arriving = frame()
+
+        def right(line: int) -> float:
+            return max((float(run[:, 0].max()) for drawn in arriving.lines
+                        if drawn.line == line for run in drawn.runs if len(run)),
+                       default=float("nan"))
+
+        share = (right(streamed) - arriving.area.x) / (right(whole) - arriving.area.x)
+        check(0.05 < share < 0.2, "a line drawn as it arrives, on the axis of its whole length")
+        while self.stream_timer.isActive():
+            self._stream_step()
+        self.arriving.setChecked(False)
 
         # Scatters: a million points drawn as an image of the pane; a spiral of
         # colours of its own as markers; a click that selects; a band that
@@ -1724,6 +1821,12 @@ class DemoWindow(QMainWindow):
               "a histogram filled under its outline")
         check(band is not None and len(band.area) > 0 and not band.runs,
               "a band filled between its curves")
+        press("An envelope")
+        enveloped = frame()
+        check(len(enveloped.lines) == len(placed.lines) + 6
+              and enveloped.lines[-1].kind == plotcore.LineKind.BAND
+              and len(enveloped.lines[-1].area) > 0 and len(enveloped.lines[-1].runs) > 0,
+              "an envelope of the lines, their mean through it")
         check(grid is not None and grid.image is not None and placed.colour_axis is not None,
               "a map as an image of tiles, on the colour axis")
 
@@ -1766,6 +1869,29 @@ class DemoWindow(QMainWindow):
         check(image.width() == 1600 and image.height() == 1000, "a picture at twice the pixels")
         if picture:
             check(image.save(picture), "...written to a file")
+
+        # The same picture as a file: a document that reads, the size it was
+        # laid out at, a stroke a run, an image a dense scatter, and its text
+        # in the widget's font.
+        import xml.etree.ElementTree as ElementTree
+
+        svg_ns = "{http://www.w3.org/2000/svg}"
+        root = ElementTree.fromstring(self.svg_picture(800, 500))
+        check(root.tag == svg_ns + "svg" and root.get("width") == "800",
+              "the picture as SVG, a document that reads")
+        drawn = self.figure.scene(picture=(800, 500), pixel_ratio=1.0)
+        runs = sum(1 for line in drawn.lines for run in line.runs if len(run) >= 2)
+        images = sum(1 for line in drawn.lines if line.image is not None)
+
+        def count(tag: str) -> int:
+            return sum(1 for _ in root.iter(svg_ns + tag))
+
+        check(count("polyline") == runs and count("image") == images and runs + images > 0
+              and count("text") > 5,
+              "...a stroke a run, an image a dense scatter, and the frame's text")
+        families = {text.get("font-family") for text in root.iter(svg_ns + "text")}
+        check(families == {f"'{self.plot.font().family()}', sans-serif"},
+              "...set in the widget's font")
         print("all checks passed" if failed == 0 else "checks failed")
         return failed
 

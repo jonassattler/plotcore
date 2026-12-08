@@ -286,6 +286,111 @@ TEST_CASE("a line streamed in pieces is the line copied in whole", "[plot]")
     }
 }
 
+TEST_CASE("a line reserved holds its number, settings and colour before its length is known",
+          "[plot]")
+{
+    // A host that reads lines in their order learns each one's length from
+    // its first block, and wants them numbered -- and coloured, and named in
+    // the legend -- in that order whichever block lands first.
+    const std::vector<double> values = walk(5000);
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    Plot& plot = figure.plot();
+    const int first = plot.reserveLine("first");
+    const int second = plot.addLine(values.data(), 5000, "second");
+    REQUIRE(first == 0);
+    REQUIRE(second == 1);
+    REQUIRE_FALSE(plot.ready(first));
+    REQUIRE(plot.length(first) == 0);
+    LineSettings own = figure.lineSettings(first);
+    own.ownAxis = true;
+    figure.setLineSettings(first, own);
+
+    // Not drawn, not in the legend, no extent: the second is all there is.
+    const Scene before = figure.scene();
+    REQUIRE(before.lines.size() == 1);
+    REQUIRE(before.lines[0].line == second);
+    const Rgba secondColour = before.lines[0].colour;
+
+    plot.beginReservedLine(first, 3000);
+    REQUIRE_THROWS_AS(plot.beginReservedLine(first, 3000), std::logic_error);
+    REQUIRE_THROWS_AS(plot.beginReservedLine(second, 3000), std::logic_error);
+    plot.appendToLine(first, values.data(), 3000);
+    plot.finishLine(first);
+    const Scene after = figure.scene();
+    REQUIRE(after.lines.size() == 2);
+    REQUIRE(after.lines[0].line == first);
+    CHECK(after.lines[1].colour == secondColour);
+    CHECK(after.lines[0].colour != secondColour);
+    CHECK(figure.lineSettings(first).ownAxis);
+    CHECK(plot.name(first) == "first");
+    CHECK(plot.length(first) == 3000);
+}
+
+TEST_CASE("a line drawn as it arrives fills in along the axis of its whole length", "[plot]")
+{
+    const std::vector<double> values = walk(400000);
+    const auto length = static_cast<long long>(values.size());
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    Plot& plot = figure.plot();
+    const int line = plot.beginLine(length, "arriving");
+    plot.appendToLine(line, values.data(), length / 4);
+    // Off, as it was: a line is drawn once it is all there.
+    REQUIRE_FALSE(plot.ready(line));
+    REQUIRE(figure.scene().lines.empty());
+    // It is held all the same, and counted.
+    CHECK(plot.heldDoubles() >= length / 4);
+
+    plot.setDrawArriving(true);
+    REQUIRE(plot.ready(line));
+    const auto drawnTo = [&]() {
+        const Scene scene = figure.scene();
+        REQUIRE(scene.lines.size() == 1);
+        double furthest = -1.0;
+        for (const std::vector<Point>& run : scene.lines[0].values) {
+            for (const Point& point : run) {
+                furthest = std::max(furthest, point.x());
+            }
+        }
+        return furthest;
+    };
+    // A quarter drawn, on an axis of the whole line: the axis stays still as
+    // the rest fills it.
+    const double quarter = drawnTo();
+    CHECK(quarter <= static_cast<double>(length / 4));
+    CHECK(quarter > static_cast<double>(length / 4) * 0.9);
+    CHECK(figure.camera().viewMaxX() >= static_cast<double>(length - 1));
+    const double xMax = figure.camera().viewMaxX();
+    plot.appendToLine(line, values.data() + length / 4, length / 4);
+    const double half = drawnTo();
+    CHECK(half > quarter * 1.8);
+    CHECK(figure.camera().viewMaxX() == xMax);
+    // A closer look at what has not arrived draws what has, and asks for no
+    // sample past it.
+    figure.setViewRange(static_cast<double>(length) * 0.45, static_cast<double>(length) * 0.55,
+                        -1e6, 1e6);
+    CHECK(drawnTo() <= static_cast<double>(length / 2));
+    CHECK_FALSE(plot.sampleAt(line, length / 2 + 10).has_value());
+    REQUIRE(plot.sampleAt(line, 10).has_value());
+
+    // Finished, it is the line copied in whole.
+    plot.appendToLine(line, values.data() + length / 2, length - length / 2);
+    plot.finishLine(line);
+    const int whole = plot.addLine(values.data(), length);
+    plot.setPaneColumns(512);
+    for (const auto& [low, high] :
+         std::vector<std::pair<double, double>>{{0.0, 400000.0}, {1000.0, 9000.0}, {5.0, 70.0}}) {
+        plot.setView(low, high, false);
+        const PlotLine a = plot.drawLine(whole);
+        const PlotLine b = plot.drawLine(line);
+        REQUIRE(a.count == b.count);
+        for (long long i = 0; i < a.count; ++i) {
+            REQUIRE(a.values[i] == b.values[i]);
+        }
+    }
+}
+
 TEST_CASE("a line over its budget is held coarser, and only a reader reaches below", "[plot]")
 {
     const std::vector<double> values = walk(1 << 20);
@@ -3054,6 +3159,69 @@ TEST_CASE("going back and forth over a threshold settles rather than flickering"
             REQUIRE(figure.scene().lines[0].bars == bars);
         }
     }
+}
+
+TEST_CASE("what a line's columns last answered goes with the line, not with its number",
+          "[adaptive]")
+{
+    // Between the bar to enter bars by and the bar to leave them by, a column
+    // stays what it last was: the noise below is bars there if it came from
+    // bars and a stroke if it came from a stroke, as the smooth line before it
+    // is. Taking the smooth line away makes the noise line 0, and it is to
+    // keep its own answers rather than inherit the stroke's.
+    const std::vector<double> values = noisy(400000, 2.0);
+    std::vector<double> smooth(values.size());
+    for (std::size_t i = 0; i < smooth.size(); ++i) {
+        smooth[i] = std::sin(static_cast<double>(i) * 2e-5);
+    }
+    Adaptive adaptive(smooth);
+    Figure& figure = adaptive.figure;
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()));
+    // Room to zoom out to where the noise is a stroke: a view is held to the
+    // lines' extent.
+    FigureSettings settings = figure.settings();
+    settings.fitYLow = -1e4;
+    settings.fitYHigh = 1e4;
+    figure.setSettings(settings);
+    (void)figure.scene();
+    const double x0 = figure.camera().viewMinX();
+    const double x1 = figure.camera().viewMaxX();
+    const auto barsAt = [&](double span, int line) {
+        figure.setViewRange(x0, x1, -span, span);
+        return figure.scene().lines[static_cast<std::size_t>(line)].bars.size();
+    };
+    // Zoomed in from a stroke until the noise enters bars, at `enter`; the
+    // span before it, `between`, it did not enter at.
+    double between = 1e4;
+    double enter = between;
+    REQUIRE(barsAt(enter, 1) == 0);
+    while (enter > 0.01 && barsAt(enter, 1) == 0) {
+        between = enter;
+        enter /= 1.1;
+    }
+    REQUIRE(barsAt(enter, 1) > 0);
+    // From bars, out to `between`: still bars, so the answer there is memory.
+    const std::size_t bars = barsAt(between, 1);
+    REQUIRE(bars > 0);
+    REQUIRE(figure.scene().lines[0].bars.empty());
+    figure.removeLine(0);
+    CHECK(barsAt(between, 0) == bars);
+
+    // A figure emptied starts every line afresh, as it first did: a stroke
+    // there, whatever a line of the same number last answered.
+    REQUIRE(barsAt(enter, 0) > 0);
+    REQUIRE(barsAt(between, 0) == bars);
+    figure.clear();
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()));
+    CHECK(barsAt(between, 0) == 0);
+    // And so does a figure handed another source, which numbers its own lines.
+    REQUIRE(barsAt(enter, 0) > 0);
+    REQUIRE(barsAt(between, 0) == bars);
+    Plot other;
+    (void)other.addLine(values.data(), static_cast<long long>(values.size()));
+    figure.setSource(&other);
+    CHECK(barsAt(between, 0) == 0);
+    figure.setSource(nullptr);
 }
 
 TEST_CASE("each signal gets the form that suits it", "[adaptive]")
@@ -6387,6 +6555,241 @@ std::array<int, 4> bytesOf(const Rgba& colour)
 
 } // namespace
 
+// --- envelopes ----------------------------------------------------------------------
+
+namespace {
+
+/// The least and greatest of a stroke through (`xs`, `vs`) over [`left`,
+/// `right`), as a fold has it: its vertices there and the one after them,
+/// where the stroke out of them ends, and where it crosses either end --
+/// worked out by walking every vertex, which the envelope does not.
+struct Stroked
+{
+    double low = std::numeric_limits<double>::infinity();
+    double high = -std::numeric_limits<double>::infinity();
+    double sum = 0.0;
+    int inside = 0;
+    double middle = std::numeric_limits<double>::quiet_NaN();
+};
+
+double crossing(const std::vector<double>& xs, const std::vector<double>& vs, double at,
+                bool logarithmic)
+{
+    // Straight on the pane, which on a logarithmic axis is in log x.
+    const auto along = [&](double x) { return logarithmic ? std::log(x) : x; };
+    for (std::size_t i = 1; i < xs.size(); ++i) {
+        if (xs[i - 1] < at && at <= xs[i]) {
+            const double t = std::clamp(
+                (along(at) - along(xs[i - 1])) / (along(xs[i]) - along(xs[i - 1])), 0.0, 1.0);
+            return vs[i - 1] + t * (vs[i] - vs[i - 1]);
+        }
+    }
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
+Stroked strokeOver(const std::vector<double>& xs, const std::vector<double>& vs, double left,
+                   double right, bool logarithmic)
+{
+    Stroked out;
+    const auto take = [&](double v) {
+        if (std::isfinite(v)) {
+            out.low = std::min(out.low, v);
+            out.high = std::max(out.high, v);
+        }
+    };
+    std::size_t after = xs.size();
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (xs[i] >= left && xs[i] < right) {
+            take(vs[i]);
+            out.sum += vs[i];
+            ++out.inside;
+            after = i + 1;
+        }
+    }
+    if (out.inside > 0 && after < xs.size()) {
+        take(vs[after]);
+    }
+    take(crossing(xs, vs, left, logarithmic));
+    take(crossing(xs, vs, right, logarithmic));
+    out.middle =
+        crossing(xs, vs, logarithmic ? std::sqrt(left * right) : (left + right) / 2.0, logarithmic);
+    return out;
+}
+
+/// Three lines on three x: the index axis, an index axis of its own, and an
+/// uneven time of its own.
+struct Members
+{
+    std::vector<std::vector<double>> xs;
+    std::vector<std::vector<double>> vs;
+};
+
+Members membersOf(Plot& plot)
+{
+    Members members;
+    const int lengths[] = {5000, 9000, 4000};
+    for (int m = 0; m < 3; ++m) {
+        std::vector<double> xs(static_cast<std::size_t>(lengths[m]));
+        std::vector<double> vs(xs.size());
+        double at = 3.0;
+        for (std::size_t i = 0; i < xs.size(); ++i) {
+            const double k = static_cast<double>(i);
+            xs[i] = m == 0 ? k : m == 1 ? 100.0 + 0.37 * k : at;
+            at += 0.5 + 0.75 * std::abs(std::sin(k * 0.3));
+            vs[i] = std::sin(k * (0.01 + 0.004 * m)) * (1.0 + m) + 0.2 * std::cos(k * 1.7);
+        }
+        plot.addLine(vs.data(), static_cast<long long>(vs.size()), "member");
+        if (m == 1) {
+            plot.setLineIndexAxis(m, 100.0, 0.37);
+        }
+        if (m == 2) {
+            plot.setLineTime(m, xs.data(), static_cast<long long>(xs.size()));
+        }
+        members.xs.push_back(std::move(xs));
+        members.vs.push_back(std::move(vs));
+    }
+    return members;
+}
+
+} // namespace
+
+TEST_CASE("an envelope is the least and greatest its lines' strokes have in each column, and "
+          "their mean",
+          "[envelope]")
+{
+    Plot plot;
+    const Members members = membersOf(plot);
+    const long long held = plot.heldDoubles();
+    const int lines[] = {0, 1, 2};
+    const int envelope = plot.addEnvelope(lines, "spread", true);
+    CHECK(plot.kind(envelope) == LineKind::Band);
+    CHECK(plot.envelopeOf(envelope) == std::vector<int>{0, 1, 2});
+    CHECK(plot.heldDoubles() == held);
+    CHECK(plot.xExtent(envelope).low == 0.0);
+    CHECK(plot.xExtent(envelope).high ==
+          std::max({members.xs[0].back(), members.xs[1].back(), members.xs[2].back()}));
+    CHECK(plot.length(envelope) == 9000);
+
+    // Wide, where a column holds dozens of a member's samples; narrow, where
+    // most hold none and the strokes crossing them are what there is.
+    struct View
+    {
+        double low;
+        double high;
+        bool logarithmic;
+    };
+    for (const View view : {View{50.0, 3500.0, false}, View{1000.0, 1012.0, false},
+                            View{50.0, 3500.0, true}, View{1000.0, 1012.0, true}}) {
+        const auto [low, high, logarithmic] = view;
+        plot.setView(low, high, logarithmic);
+        const std::optional<ColumnGrid> grid = columnGridFor(low, high, logarithmic, 10.0, 800.0);
+        REQUIRE(grid.has_value());
+        const std::vector<BandStation> stations = plot.drawBand(envelope, *grid);
+        REQUIRE(stations.size() == static_cast<std::size_t>(grid->count) + 2);
+        long long wrong = 0;
+        long long meanWrong = 0;
+        long long meaned = 0;
+        for (int k = 0; k < grid->count; ++k) {
+            const BandStation& station = stations[static_cast<std::size_t>(k) + 1];
+            const double left = grid->edge(grid->first + k);
+            const double right = grid->edge(grid->first + k + 1);
+            double least = std::numeric_limits<double>::infinity();
+            double most = -least;
+            double sum = 0.0;
+            int count = 0;
+            for (std::size_t m = 0; m < 3; ++m) {
+                const Stroked own =
+                    strokeOver(members.xs[m], members.vs[m], left, right, logarithmic);
+                least = std::min(least, own.low);
+                most = std::max(most, own.high);
+                const double mean = own.inside > 0 ? own.sum / own.inside : own.middle;
+                if (std::isfinite(mean)) {
+                    sum += mean;
+                    ++count;
+                }
+            }
+            if (least <= most) {
+                wrong += station.low == Approx(least).margin(1e-12) &&
+                                 station.high == Approx(most).margin(1e-12)
+                             ? 0
+                             : 1;
+            }
+            else {
+                wrong += std::isnan(station.low) && std::isnan(station.high) ? 0 : 1;
+            }
+            if (count > 0) {
+                ++meaned;
+                meanWrong += station.mean == Approx(sum / count).margin(1e-12) ? 0 : 1;
+            }
+        }
+        CHECK(wrong == 0);
+        CHECK(meaned == grid->count);
+        CHECK(meanWrong == 0);
+        // Its ends reach the grid's outer edges.
+        CHECK(stations.front().x == grid->edge(grid->first));
+        CHECK(stations.back().x == grid->edge(grid->first + grid->count));
+    }
+}
+
+TEST_CASE("an envelope is drawn as a band with its mean through it, read as both, and leaves "
+          "a line that goes",
+          "[envelope][figure]")
+{
+    Figure figure;
+    figure.setSize(800.0, 500.0);
+    (void)membersOf(figure.plot());
+    const int lines[] = {0, 1, 2};
+    const int envelope = figure.plot().addEnvelope(lines, "spread", true);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.lines.size() == 4);
+    const DrawnLine& band = scene.lines.back();
+    CHECK(band.kind == LineKind::Band);
+    CHECK_FALSE(band.area.empty());
+    CHECK_FALSE(band.rings.empty());
+    CHECK(band.runs.size() == 1); // the mean
+    // The fit is the members': the envelope adds nothing to it.
+    const Scene alone = [&] {
+        Figure without;
+        without.setSize(800.0, 500.0);
+        (void)membersOf(without.plot());
+        return without.scene();
+    }();
+    CHECK(scene.x.low == alone.x.low);
+    CHECK(scene.x.high == alone.x.high);
+    CHECK(scene.y.low == alone.y.low);
+    CHECK(scene.y.high == alone.y.high);
+
+    // Read as its two curves and its mean, where only it is under the pointer.
+    LineSettings hidden;
+    hidden.visible = false;
+    for (const int line : lines) {
+        figure.setLineSettings(line, hidden);
+    }
+    (void)figure.scene();
+    const Point inside = figure.pixelAt(2000.0, 0.0).value();
+    figure.hover(inside.x(), inside.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.line == envelope);
+    CHECK(read.reading.yText.find("\xE2\x80\x93") != std::string::npos);
+    CHECK(read.reading.yText.find(" (mean ") != std::string::npos);
+
+    // Without its mean, a band alone; without its lines, nothing.
+    const int bare = figure.plot().addEnvelope(lines, "bare", false);
+    figure.leave();
+    const Scene two = figure.scene();
+    CHECK(two.lines.back().runs.empty());
+    CHECK_FALSE(two.lines.back().area.empty());
+    figure.removeLine(1);
+    CHECK(figure.plot().envelopeOf(envelope - 1) == std::vector<int>{0, 1});
+    CHECK(figure.plot().envelopeOf(bare - 1) == std::vector<int>{0, 1});
+    CHECK_THROWS_AS(figure.plot().setLineTime(envelope - 1, nullptr, 0), std::logic_error);
+    const int points = figure.plot().addPoints(std::vector<double>{1.0}.data(),
+                                               std::vector<double>{1.0}.data(), 1, "p");
+    const int withPoints[] = {0, points};
+    CHECK_THROWS_AS(figure.plot().addEnvelope(withPoints), std::logic_error);
+}
+
 TEST_CASE("a map is an image of tiles round its nodes, coloured through the colour axis",
           "[grid][figure]")
 {
@@ -6612,4 +7015,176 @@ TEST_CASE("a map on a flipped pane is turned with it", "[grid][figure]")
     const Point tile = figure.pixelAt(1.0, 4.0).value();
     figure.hover(tile.x(), tile.y());
     CHECK(figure.scene().reading.value == 21.0);
+}
+
+TEST_CASE("a figure's generation stays put while nothing changes, and moves with what does",
+          "[generation]")
+{
+    const std::vector<double> values = walk(20000);
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()), "walk");
+    (void)figure.scene();
+    const auto still = [&]() {
+        const std::uint64_t all = figure.generation();
+        const std::uint64_t lines = figure.linesGeneration();
+        return std::pair{all, lines};
+    };
+    auto [all, lines] = still();
+    // A scene, a size handed over again and a question are not changes.
+    (void)figure.scene();
+    figure.setSize(800.0, 400.0);
+    (void)figure.zoom();
+    (void)figure.pointAt(400.0, 200.0);
+    (void)figure.dataAt(400.0, 200.0);
+    REQUIRE(still() == std::pair{all, lines});
+
+    // The pointer moves the scene and not its lines.
+    figure.hover(300.0, 200.0);
+    auto [hovered, hoveredLines] = still();
+    CHECK(hovered != all);
+    CHECK(hoveredLines == lines);
+    figure.hover(300.0, 200.0);
+    CHECK(still() == std::pair{hovered, hoveredLines});
+    figure.leave();
+    CHECK(figure.generation() != hovered);
+    CHECK(figure.linesGeneration() == lines);
+
+    // Everything else moves both.
+    const auto moves = [&](const char* what, auto change) {
+        INFO(what);
+        const auto [before, beforeLines] = still();
+        change();
+        const auto [after, afterLines] = still();
+        CHECK(after != before);
+        CHECK(afterLines != beforeLines);
+    };
+    moves("a size", [&] { figure.setSize(700.0, 400.0); });
+    moves("a setting", [&] {
+        FigureSettings settings = figure.settings();
+        settings.markers = !settings.markers;
+        figure.setSettings(settings);
+    });
+    moves("a line's setting", [&] {
+        LineSettings own = figure.lineSettings(0);
+        own.width = 3.0;
+        figure.setLineSettings(0, own);
+    });
+    moves("a style", [&] {
+        FigureStyle style = figure.style();
+        style.lineWidth = 2.0;
+        figure.setStyle(style);
+    });
+    moves("a view", [&] { figure.setViewRange(100.0, 900.0, -5.0, 5.0); });
+    moves("a wheel", [&] { figure.wheel(300.0, 200.0, 120.0, Modifiers{}); });
+    moves("a reference", [&] { (void)figure.addReference(ruleAt(Reference::Kind::YRule, 0.5)); });
+    moves("a line added", [&] { (void)figure.plot().addLine(values.data(), 100, "short"); });
+    moves("a line renamed", [&] { figure.plot().setName(1, "shorter"); });
+    moves("a line removed", [&] { figure.removeLine(1); });
+}
+
+TEST_CASE("a source that cannot say what its lines are at has them drawn every frame",
+          "[generation]")
+{
+    const std::vector<double> values = walk(5000);
+    Plot plot;
+    (void)plot.addLine(values.data(), static_cast<long long>(values.size()));
+    CountingSource source(plot);
+    Figure figure = figureOver(source);
+    const Scene first = figure.scene();
+    SceneRequest request;
+    request.linesHeld = first.linesGeneration;
+    const Scene second = figure.scene(request);
+    CHECK_FALSE(second.linesLeftOut);
+    CHECK(second.lines.size() == 1);
+    CHECK(figure.linesDrawn() == 2);
+    CHECK(figure.linesGeneration() != figure.linesGeneration());
+}
+
+TEST_CASE("a scene leaves out the lines the host holds, and lays out the rest as it would with "
+          "them",
+          "[generation]")
+{
+    const std::vector<double> values = walk(200000);
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()), "walk");
+    const std::vector<double> points = walk(2000, 13);
+    std::vector<double> xs(points.size());
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        xs[i] = static_cast<double>(i) * 100.0;
+    }
+    (void)figure.plot().addPoints(xs.data(), points.data(), static_cast<long long>(xs.size()),
+                                  "cloud");
+    const Scene full = figure.scene();
+    REQUIRE(full.lines.size() == 2);
+    REQUIRE_FALSE(full.linesLeftOut);
+    REQUIRE(figure.linesDrawn() == 1);
+
+    SceneRequest held;
+    held.linesHeld = full.linesGeneration;
+    const auto same = [](const Scene& a, const Scene& b) {
+        CHECK(a.under.size() == b.under.size());
+        CHECK(a.over.size() == b.over.size());
+        const std::vector<TextItem> at = a.texts();
+        const std::vector<TextItem> bt = b.texts();
+        REQUIRE(at.size() == bt.size());
+        for (std::size_t i = 0; i < at.size(); ++i) {
+            CHECK(at[i].text == bt[i].text);
+            CHECK(at[i].at == bt[i].at);
+        }
+        REQUIRE(a.legend.size() == b.legend.size());
+        for (std::size_t i = 0; i < a.legend.size(); ++i) {
+            CHECK(a.legend[i].name == b.legend[i].name);
+            CHECK(a.legend[i].colour == b.legend[i].colour);
+        }
+        CHECK(a.reading.valid == b.reading.valid);
+        CHECK(a.reading.line == b.reading.line);
+        CHECK(a.reading.element == b.reading.element);
+        CHECK(a.reading.at == b.reading.at);
+        CHECK(a.reading.xText == b.reading.xText);
+    };
+
+    // Nothing changed: the lines left out, the rest as it was.
+    const Scene still = figure.scene(held);
+    CHECK(still.linesLeftOut);
+    CHECK(still.lines.empty());
+    CHECK(still.linesGeneration == full.linesGeneration);
+    same(still, full);
+
+    // The pointer moved: read off the lines held, as it is off the lines
+    // drawn -- on the walk and on the cloud.
+    for (const auto& [px, py] :
+         std::vector<std::pair<double, double>>{{300.0, 200.0}, {500.0, 120.0}, {650.0, 300.0}}) {
+        INFO("at " << px << ", " << py);
+        figure.hover(px, py);
+        const Scene readHeld = figure.scene(held);
+        CHECK(readHeld.linesLeftOut);
+        CHECK(readHeld.reading.valid);
+        const long long drawn = figure.linesDrawn();
+        const Scene readDrawn = figure.scene();
+        CHECK(figure.linesDrawn() == drawn + 1);
+        same(readHeld, readDrawn);
+        held.linesHeld = readDrawn.linesGeneration;
+    }
+    figure.leave();
+
+    // Asked for other forms, for a picture, or after a change: drawn. The
+    // other forms are then what is held, so the first forms are drawn once
+    // more before they are left out again; a picture holds nothing.
+    SceneRequest otherForms = held;
+    otherForms.geometry.strips = true;
+    CHECK_FALSE(figure.scene(otherForms).linesLeftOut);
+    CHECK_FALSE(figure.scene(held).linesLeftOut);
+    SceneRequest picture = held;
+    picture.picture = true;
+    CHECK_FALSE(figure.scene(picture).linesLeftOut);
+    CHECK(figure.scene(held).linesLeftOut);
+    FigureSettings settings = figure.settings();
+    settings.markers = !settings.markers;
+    figure.setSettings(settings);
+    const Scene changed = figure.scene(held);
+    CHECK_FALSE(changed.linesLeftOut);
+    CHECK(changed.lines.size() == 2);
+    CHECK(changed.linesGeneration != held.linesHeld);
 }

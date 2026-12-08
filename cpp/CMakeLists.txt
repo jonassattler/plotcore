@@ -22,8 +22,11 @@ add_library(plotcore_core
   src/References.cpp
   src/RunLadder.cpp
   src/Markers.cpp
+  src/Png.cpp
   src/Scatter.cpp
+  src/Svg.cpp
   src/Ticks.cpp
+  src/TimeBase.cpp
 )
 add_library(plotcore::core ALIAS plotcore_core)
 set_target_properties(plotcore_core PROPERTIES

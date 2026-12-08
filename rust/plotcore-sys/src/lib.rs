@@ -14,7 +14,7 @@
 
 use std::ffi::{c_char, c_double, c_int, c_void};
 
-pub const PLOTCORE_ABI_VERSION: i32 = 5;
+pub const PLOTCORE_ABI_VERSION: i32 = 6;
 
 pub type plotcore_status = c_int;
 pub const PLOTCORE_OK: plotcore_status = 0;
@@ -212,6 +212,7 @@ pub struct plotcore_scene_request {
     pub pixel_ratio: c_double,
     pub reading_x: c_double,
     pub reading_y: c_double,
+    pub lines_held: u64,
 }
 
 #[repr(C)]
@@ -324,6 +325,16 @@ unsafe extern "C" {
         count: i64,
     ) -> plotcore_status;
     pub fn plotcore_finish_line(figure: *mut plotcore_figure, line: i32) -> plotcore_status;
+    pub fn plotcore_reserve_line(
+        figure: *mut plotcore_figure,
+        name: *const c_char,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_begin_reserved_line(
+        figure: *mut plotcore_figure,
+        line: i32,
+        count: i64,
+    ) -> plotcore_status;
     pub fn plotcore_set_line_reader(
         figure: *mut plotcore_figure,
         line: i32,
@@ -391,6 +402,21 @@ unsafe extern "C" {
         count: i64,
         name: *const c_char,
         line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_envelope(
+        figure: *mut plotcore_figure,
+        lines: *const i32,
+        count: i64,
+        name: *const c_char,
+        mean: i32,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_envelope_lines(
+        figure: *const plotcore_figure,
+        line: i32,
+        lines: *mut i32,
+        capacity: i64,
+        count: *mut i64,
     ) -> plotcore_status;
     pub fn plotcore_add_grid(
         figure: *mut plotcore_figure,
@@ -502,6 +528,14 @@ unsafe extern "C" {
         line: i32,
         values: *const c_double,
         count: i64,
+    ) -> plotcore_status;
+    pub fn plotcore_set_line_time_reader(
+        figure: *mut plotcore_figure,
+        line: i32,
+        count: i64,
+        reader: plotcore_reader,
+        context: *mut c_void,
+        release: plotcore_free_context,
     ) -> plotcore_status;
     pub fn plotcore_set_line_index_axis(
         figure: *mut plotcore_figure,
@@ -806,6 +840,18 @@ unsafe extern "C" {
 
     // --- one frame
     pub fn plotcore_scene_new(figure: *mut plotcore_figure) -> *mut plotcore_scene;
+    pub fn plotcore_generation(figure: *const plotcore_figure) -> u64;
+    pub fn plotcore_lines_generation(figure: *const plotcore_figure) -> u64;
+    pub fn plotcore_lines_drawn(figure: *const plotcore_figure) -> i64;
+    pub fn plotcore_scene_lines_generation(scene: *const plotcore_scene) -> u64;
+    pub fn plotcore_scene_lines_left_out(scene: *const plotcore_scene) -> i32;
+    pub fn plotcore_scene_svg(
+        scene: *const plotcore_scene,
+        family: *const c_char,
+        buffer: *mut c_char,
+        capacity: i64,
+        length: *mut i64,
+    ) -> plotcore_status;
     pub fn plotcore_scene_request_new(
         figure: *mut plotcore_figure,
         request: *const plotcore_scene_request,

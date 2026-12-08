@@ -21,14 +21,15 @@ mod signals;
 use std::f64::consts::E;
 
 use egui::{Color32, ComboBox, DragValue, Ui};
-use plotcore::{Appetite, Axis, Figure, LineKind, Rgba};
+use plotcore::{Appetite, Axis, Figure, LineKind, Rgba, SceneRequest};
 use plotcore_egui::{PlotView, Strokes};
 
 const GRIDS: [&str; 4] = ["none", "loose", "dense", "custom"];
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 const X_AXES: [&str; 4] =
     ["Index from 0", "Index from 1", "Shared time, steady", "Shared time, wandering"];
-const TIMES: [&str; 4] = ["shared", "own, steady", "own, wandering", "own index axis"];
+const TIMES: [&str; 5] =
+    ["shared", "own, steady", "own, wandering", "own index axis", "own, wandering, read"];
 const DASHES: [&str; 4] = ["solid", "dashed", "dotted", "last third dashed"];
 const MARKS: [(&str, &str); 3] = [("", "figure's"), ("on", "on"), ("off", "off")];
 const FITS: [&str; 4] = ["fitXLow", "fitXHigh", "fitYLow", "fitYHigh"];
@@ -56,6 +57,7 @@ pub struct DemoApp {
     open_path: String,
     view_path: String,
     picture_path: String,
+    svg_path: String,
     status: String,
     plot_rect: egui::Rect,
     /// What a fit takes in beside the lines, as typed.
@@ -206,6 +208,7 @@ impl DemoApp {
             open_path: String::new(),
             view_path: "view.json".into(),
             picture_path: "plot.png".into(),
+            svg_path: "plot.svg".into(),
             status: String::new(),
             plot_rect: egui::Rect::NOTHING,
             fit: Default::default(),
@@ -257,9 +260,12 @@ impl DemoApp {
 
     fn start_stream(&mut self) {
         // A line that arrives in pieces is folded as it lands and drawn once
-        // it is whole -- what a reader of a socket or a slow file would do.
+        // it is whole -- or as it lands, while drawArriving is on -- what a
+        // reader of a socket or a slow file would do. Its place is reserved
+        // first and its length given with its first piece, as a reader that
+        // learns a line's length from its first block would.
         let values = signals::random_walk(5_000_000, 77).values;
-        if let Ok(line) = self.figure().begin_line(values.len(), "streamed") {
+        if let Ok(line) = self.figure().reserve_line("streamed") {
             self.line_times.push(0);
             self.stream = Some(Stream { line, at: 0, values });
         }
@@ -267,6 +273,9 @@ impl DemoApp {
 
     fn stream_step(&mut self) {
         let Some(stream) = self.stream.as_mut() else { return };
+        if stream.at == 0 {
+            let _ = self.view.figure.begin_reserved_line(stream.line, stream.values.len());
+        }
         let end = (stream.at + 100_000).min(stream.values.len());
         let _ = self.view.figure.append_line(stream.line, &stream.values[stream.at..end]);
         stream.at = end;
@@ -299,6 +308,23 @@ impl DemoApp {
             // with a step of its own.
             let step = 0.0005 * f64::from(line + 1);
             let _ = self.figure().set_line_index_axis(line, 0.0, step);
+            let _ = self.figure().reset_view();
+            return;
+        }
+        if mode == 4 {
+            // The wandering time, read through a reader as a file would be
+            // rather than handed over: held in stretches, or at a stride under
+            // a tight budget with the run in view read again.
+            let time = signals::irregular_time(length, 11 + line as u32);
+            let _ = self.figure().set_line_time_reader(
+                line,
+                time.len(),
+                Some(Box::new(move |first, out: &mut [f64]| {
+                    let first = first as usize;
+                    out.copy_from_slice(&time[first..first + out.len()]);
+                    true
+                })),
+            );
             let _ = self.figure().reset_view();
             return;
         }
@@ -359,12 +385,18 @@ impl DemoApp {
                 self.add_points(self.cloud);
             }
         });
-        if ui
-            .add_enabled(self.stream.is_none(), egui::Button::new("Stream five million samples"))
-            .clicked()
-        {
-            self.start_stream();
-        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    self.stream.is_none(),
+                    egui::Button::new("Stream five million samples"),
+                )
+                .clicked()
+            {
+                self.start_stream();
+            }
+            toggle(ui, &mut self.view.figure, "drawArriving", "drawn as it arrives");
+        });
         ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut self.open_path).on_hover_text(".npy or CSV");
             if ui.button("Open").clicked() {
@@ -519,7 +551,8 @@ impl DemoApp {
         let _ = figure.set_ticks(Axis::X, &values, &NAMED);
     }
 
-    /// A contour, a histogram, a band or a map, placed in the view.
+    /// A contour, a histogram, a band, a map or an envelope, placed in the
+    /// view.
     fn add_kind(&mut self, which: usize) {
         let [x0, x1, y0, y1] = self.view.figure.view();
         let (w, h) = (x1 - x0, y1 - y0);
@@ -569,6 +602,32 @@ impl DemoApp {
                     let _ = figure.set_line_index_axis(line, x0, w / (n - 1) as f64);
                 }
             }
+            4 => {
+                // Five runs of a damped wave, each on an index axis of its
+                // own across the view, and their envelope: the least and the
+                // greatest they have in each column, whatever x each is on,
+                // and their mean through it.
+                let n = 600usize;
+                let mut members = Vec::new();
+                for run in 0..5 {
+                    let values: Vec<f64> = (0..n)
+                        .map(|i| {
+                            let u = i as f64 / (n - 1) as f64;
+                            my + 0.3
+                                * h
+                                * (-2.0 * u).exp()
+                                * (turn * (3.0 + 0.2 * f64::from(run)) * u).sin()
+                        })
+                        .collect();
+                    if let Ok(line) = figure.add_line(&values, &format!("run {}", run + 1)) {
+                        let step = w * (0.8 + 0.03 * f64::from(run)) / (n - 1) as f64;
+                        let _ = figure.set_line_index_axis(line, x0 + 0.05 * w, step);
+                        members.push(line);
+                    }
+                }
+                let _ = figure.add_envelope(&members, "envelope", true);
+                self.line_times.extend([0; 5]);
+            }
             _ => {
                 // A model's value over two inputs on 40 by 30 nodes, over most
                 // of the view.
@@ -612,8 +671,18 @@ impl DemoApp {
 
     fn remove_kinds(&mut self) {
         let figure = &mut self.view.figure;
+        // Every kind but a line and a scatter, and the runs an envelope was
+        // added with.
+        let mut going: Vec<bool> = (0..figure.line_count())
+            .map(|line| !matches!(figure.line_kind(line), LineKind::Line | LineKind::Points))
+            .collect();
+        for line in 0..figure.line_count() {
+            for member in figure.envelope_of(line).unwrap_or_default() {
+                going[member as usize] = true;
+            }
+        }
         for line in (0..figure.line_count()).rev() {
-            if !matches!(figure.line_kind(line), LineKind::Line | LineKind::Points)
+            if going[line as usize]
                 && figure.remove_line(line).is_ok()
                 && (line as usize) < self.line_times.len()
             {
@@ -645,7 +714,8 @@ impl DemoApp {
         }
         ui.horizontal(|ui| {
             ui.label("Placed in the view");
-            for (which, name) in ["A contour", "A histogram", "A band", "A map"].iter().enumerate()
+            for (which, name) in
+                ["A contour", "A histogram", "A band", "A map", "An envelope"].iter().enumerate()
             {
                 if ui.button(*name).clicked() {
                     self.add_kind(which);
@@ -1085,6 +1155,31 @@ impl DemoApp {
                 self.status = format!("writing {}", self.picture_path);
             }
         });
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut self.svg_path);
+            if ui.button("Export SVG").clicked() {
+                // Laid out at the size the plot has on the screen, in points:
+                // a file has no pixels of its own.
+                let (width, height) = (self.plot_rect.width(), self.plot_rect.height());
+                self.status = match self.svg_picture(f64::from(width), f64::from(height)) {
+                    Ok(svg) => match std::fs::write(&self.svg_path, svg) {
+                        Ok(()) => format!("wrote {}", self.svg_path),
+                        Err(error) => error.to_string(),
+                    },
+                    Err(error) => error.to_string(),
+                };
+            }
+        });
+    }
+
+    /// The plot laid out at `width` by `height` as an SVG document.
+    fn svg_picture(&mut self, width: f64, height: f64) -> plotcore::Result<String> {
+        let request = SceneRequest {
+            picture: Some((width.max(64.0), height.max(64.0))),
+            pixel_ratio: 1.0,
+            ..SceneRequest::default()
+        };
+        self.view.figure.svg(&request, None)
     }
 
     fn status_line(&self) -> String {
@@ -1459,6 +1554,16 @@ mod self_test {
         walk.app.view.figure.set_bool("stacked", false).unwrap();
         walk.app.set_line_time(1, 2);
         walk.check(walk.app.view.figure.line_has_time(1), "a time of its own");
+        walk.frame(vec![]);
+        let wandering = walk.app.view.figure.view();
+        walk.app.set_line_time(1, 4);
+        let scene = walk.frame(vec![]);
+        walk.check(
+            walk.app.view.figure.line_has_time(1)
+                && scene.lines.len() == 8
+                && walk.app.view.figure.view() == wandering,
+            "a time of its own, read through a reader",
+        );
         walk.app.x_axis = 3;
         walk.app.apply_x_axis();
         let scene = walk.frame(vec![]);
@@ -1656,11 +1761,39 @@ mod self_test {
         walk.check(walk.app.view.figure.view() == before, "a view reads back as the same window");
 
         walk.app.start_stream();
+        let whole = walk.app.stream.as_ref().map_or(-1, |stream| stream.line);
         while walk.app.stream.is_some() {
             walk.frame(vec![]);
         }
         let scene = walk.frame(vec![]);
         walk.check(scene.lines.len() == 9, "a line streamed in pieces is drawn once it is whole");
+        // The same again, drawn as it arrives: a tenth of it in, on the axis of
+        // the whole of it -- so a tenth of the way to where the first one ends.
+        walk.app.view.figure.set_bool("drawArriving", true).unwrap();
+        walk.app.view.figure.reset_view().unwrap();
+        walk.app.start_stream();
+        let streamed = walk.app.stream.as_ref().map_or(-1, |stream| stream.line);
+        let mut arriving = walk.frame(vec![]);
+        while walk.app.stream.as_ref().is_some_and(|stream| stream.at < 500_000) {
+            arriving = walk.frame(vec![]);
+        }
+        let right = |line: i32| {
+            arriving
+                .lines
+                .iter()
+                .filter(|drawn| drawn.line == line)
+                .flat_map(|drawn| drawn.runs.iter().flatten())
+                .fold(f64::NAN, |far, point| far.max(point[0]))
+        };
+        let share = (right(streamed) - arriving.area.x) / (right(whole) - arriving.area.x);
+        walk.check(
+            share > 0.05 && share < 0.2,
+            "a line drawn as it arrives, on the axis of its whole length",
+        );
+        while walk.app.stream.is_some() {
+            walk.frame(vec![]);
+        }
+        walk.app.view.figure.set_bool("drawArriving", false).unwrap();
 
         // Scatters: a million points drawn as an image of the pane; a spiral of
         // colours of its own as markers; a click that selects; a band that
@@ -1841,6 +1974,15 @@ mod self_test {
             kind_of(LineKind::Band).is_some_and(|l| !l.area.is_empty() && l.runs.is_empty()),
             "a band filled between its curves",
         );
+        walk.app.add_kind(4);
+        let enveloped = walk.frame(vec![]);
+        walk.check(
+            enveloped.lines.len() == placed.lines.len() + 6
+                && enveloped.lines.last().is_some_and(|l| {
+                    l.kind == LineKind::Band && !l.area.is_empty() && !l.runs.is_empty()
+                }),
+            "an envelope of the lines, their mean through it",
+        );
         walk.check(
             kind_of(LineKind::Grid).is_some_and(|l| l.image.is_some())
                 && placed.colour_axis.is_some(),
@@ -1878,6 +2020,31 @@ mod self_test {
         let removed = walk.frame(vec![]);
         walk.check(removed.lines.len() == before_kinds.lines.len(), "...and the kinds gone again");
         walk.app.view.figure.reset_view().unwrap();
+
+        // The picture as a file: a document of the size it was laid out at,
+        // a stroke a run, an image a dense scatter, and the frame's text.
+        let svg = walk.app.svg_picture(800.0, 500.0).unwrap_or_default();
+        let picture = SceneRequest {
+            picture: Some((800.0, 500.0)),
+            pixel_ratio: 1.0,
+            ..SceneRequest::default()
+        };
+        let drawn = walk.app.view.figure.scene_for(&picture).unwrap_or_default();
+        let runs = drawn.lines.iter().flat_map(|l| &l.runs).filter(|r| r.len() >= 2).count();
+        let images = drawn.lines.iter().filter(|l| l.image.is_some()).count();
+        walk.check(
+            svg.starts_with("<?xml")
+                && svg.ends_with("</svg>\n")
+                && svg.contains(" width=\"800\" height=\"500\""),
+            "the picture as SVG, a document of its size",
+        );
+        walk.check(
+            svg.matches("<polyline").count() == runs
+                && svg.matches("<image").count() == images
+                && runs + images > 0
+                && svg.matches("<text").count() > 5,
+            "...a stroke a run, an image a dense scatter, and the frame's text",
+        );
 
         println!("{}", if walk.failed == 0 { "all checks passed" } else { "checks failed" });
         walk.failed

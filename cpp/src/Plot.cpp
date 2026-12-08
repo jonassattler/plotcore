@@ -7,6 +7,7 @@
 #include "plotcore/Parallel.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -14,47 +15,6 @@
 
 namespace plotcore {
 namespace {
-
-/// Which way a time base runs, if it runs one way at all. A NaN or a turn
-/// anywhere is "neither": a bisection of it would answer nothing.
-void orderOf(const std::vector<double>& time, bool& sorted, bool& ascending)
-{
-    bool up = true;
-    bool down = true;
-    for (std::size_t i = 0; i < time.size(); ++i) {
-        if (!std::isfinite(time[i])) {
-            up = down = false;
-            break;
-        }
-        if (i > 0) {
-            up = up && time[i - 1] <= time[i];
-            down = down && time[i - 1] >= time[i];
-        }
-        if (!up && !down) {
-            break;
-        }
-    }
-    sorted = up || down;
-    ascending = up;
-}
-
-/// Elements of `time` (its first `count`) before `x` in the order it runs.
-long long before(const std::vector<double>& time, long long count, bool ascending, double x)
-{
-    long long low = 0;
-    long long high = count;
-    while (low < high) {
-        const long long mid = low + (high - low) / 2;
-        const double t = time[static_cast<std::size_t>(mid)];
-        if (ascending ? t < x : t >= x) {
-            low = mid + 1;
-        }
-        else {
-            high = mid;
-        }
-    }
-    return low;
-}
 
 /// The finite extent of `values`, and the smallest of them above zero.
 LineExtent extentOf(const std::vector<double>& values)
@@ -81,6 +41,21 @@ LineExtent extentOf(const std::vector<double>& values)
     return found;
 }
 
+/// The elements of a time base read through a reader are read this many at a
+/// time: 8 MB.
+constexpr long long kTimePiece = 1LL << 20;
+
+/// Every other sample of `time`: the samples of a time base at twice the
+/// stride, which are among the ones it has.
+TimeBase everyOther(const TimeBase& time)
+{
+    std::vector<double> kept(static_cast<std::size_t>((time.size() + 1) / 2));
+    for (std::size_t k = 0; k < kept.size(); ++k) {
+        kept[k] = time.at(2 * static_cast<long long>(k));
+    }
+    return {kept.data(), static_cast<long long>(kept.size())};
+}
+
 } // namespace
 
 struct Plot::Line
@@ -92,11 +67,42 @@ struct Plot::Line
     std::unique_ptr<PyramidBuilder> builder;
     LinePyramid pyramid;
     LineReader reader;
-    std::vector<double> time;
+    TimeBase time;
+    /// A time base read through a reader (setLineTimeReader): `time` is then
+    /// every `stride`-th element of it, and what the read found of all of it
+    /// is kept here, since the elements between are not.
+    struct ReadTime
+    {
+        LineReader reader;
+        long long length = 0;
+        long long stride = 1;
+        /// Every element finite, and none below the one before; none above.
+        bool up = true;
+        bool down = true;
+        std::optional<Span> span;
+        double positive = 0.0;
+    };
+    std::optional<ReadTime> readTime;
+    /// The elements of a strided time base under the run drawn, from
+    /// `viewTimeFirst`, read whole: what the closer run is drawn against and
+    /// the view bisected in, so that a run of fewer than kViewTime elements is
+    /// drawn at its elements' own times. Read when the run moves past them, in
+    /// drawLine -- which a figure asks before drawAxis, whose axis borrows
+    /// them -- or in the fold onto a logarithmic axis's columns.
+    mutable std::vector<double> viewTime;
+    mutable long long viewTimeFirst = 0;
+    /// The last bisections of a strided time base that read: a frame asks the
+    /// same two of it several times, before its run is read and after.
+    struct Before
+    {
+        long long count = -1;
+        double x = 0.0;
+        long long answer = 0;
+    };
+    mutable std::array<Before, 4> befores;
+    mutable std::size_t nextBefore = 0;
     /// Its own index axis, a start and a step, which beats a shared time.
     std::optional<std::pair<double, double>> index;
-    bool timeSorted = false;
-    bool timeAscending = true;
     /// The elements drawn dashed, each a first and a last.
     std::vector<std::pair<long long, long long>> dashed;
 
@@ -114,7 +120,7 @@ struct Plot::Line
 
     mutable LogFoldGrid grid;
     mutable bool foldArmed = false;
-    mutable const std::vector<double>* foldTime = nullptr;
+    mutable const TimeBase* foldTime = nullptr;
     mutable std::vector<double> foldValues;
     mutable std::vector<double> foldXs;
     mutable bool foldSummarised = false;
@@ -168,6 +174,14 @@ struct Plot::Line
     bool gridHatch = false;
     /// A band's high curve; its low one is `pyramid`.
     LinePyramid upper;
+    /// An envelope's lines (addEnvelope), and whether it draws their mean;
+    /// it is a band with neither curve, and what it was last folded for.
+    std::vector<int> members;
+    bool envelope = false;
+    bool envelopeMean = false;
+    mutable std::optional<ColumnGrid> envelopeGrid;
+    mutable std::uint64_t envelopeGeneration = 0;
+    mutable std::vector<BandStation> envelopeStations;
 
     /// Whether its elements lie along the x the plot gives them -- a line's,
     /// and a band's -- or it is held whole and spans what it was given, which
@@ -187,6 +201,15 @@ struct Plot::Line
         closerAt.clear();
         foldArmed = false;
         grid.clear();
+        viewTime.clear();
+        befores = {};
+    }
+
+    /// Whether element `i` of a strided time base is among those read about
+    /// the view.
+    [[nodiscard]] bool viewing(long long i) const
+    {
+        return i >= viewTimeFirst && i < viewTimeFirst + static_cast<long long>(viewTime.size());
     }
 };
 
@@ -228,7 +251,9 @@ int Plot::lineKindCount() const
     int count = 0;
     for (const std::unique_ptr<Line>& line : lines_) {
         // A band holds two pyramids, and takes two shares.
-        count += line->kind == LineKind::Line ? 1 : line->kind == LineKind::Band ? 2 : 0;
+        count += line->kind == LineKind::Line                      ? 1
+                 : line->kind == LineKind::Band && !line->envelope ? 2
+                                                                   : 0;
     }
     return count;
 }
@@ -269,7 +294,11 @@ long long Plot::heldDoubles() const
 {
     long long held = 0;
     for (const std::unique_ptr<Line>& line : lines_) {
-        held += static_cast<long long>(line->pyramid.doubles() + line->time.size());
+        held += static_cast<long long>(line->pyramid.doubles()) + line->time.doubles() +
+                static_cast<long long>(line->viewTime.size());
+        if (line->builder != nullptr) {
+            held += static_cast<long long>(line->builder->doubles());
+        }
     }
     return held + pointDoubles();
 }
@@ -281,7 +310,17 @@ void Plot::fitAll()
     // which only a reader can give back -- and a reader reaches below the base
     // anyway, so the picture is the same either way.
     const long long each = share();
+    const long long allowance = timeAllowance();
     for (const std::unique_ptr<Line>& line : lines_) {
+        // A time base read through a reader is thinned to its samples at
+        // twice the stride, which it has.
+        if (line->readTime && line->time.doubles() > allowance) {
+            while (line->time.doubles() > allowance && line->time.size() > 1) {
+                line->time = everyOther(line->time);
+                line->readTime->stride *= 2;
+            }
+            line->forget();
+        }
         if (!line->finished || line->pyramid.empty() || line->kind != LineKind::Line) {
             continue;
         }
@@ -295,6 +334,7 @@ void Plot::fitAll()
 
 int Plot::addLine(const double* values, long long count, std::string name)
 {
+    ++generation_;
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     const long long each = lineBudget() / (lineKindCount() + 1);
@@ -310,26 +350,77 @@ int Plot::addLine(const double* values, long long count, std::string name)
 
 int Plot::beginLine(long long count, std::string name)
 {
+    ++generation_;
+    const int line = reserveLine(std::move(name));
+    beginReservedLine(line, count);
+    return line;
+}
+
+int Plot::reserveLine(std::string name)
+{
+    ++generation_;
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
-    const long long length = std::max<long long>(count, 0);
-    const long long each = lineBudget() / (lineKindCount() + 1);
-    line->builder = std::make_unique<PyramidBuilder>(length, baseBucketFor(length, each));
-    line->length = length;
     lines_.push_back(std::move(line));
     return lineCount() - 1;
 }
 
+void Plot::beginReservedLine(int line, long long count)
+{
+    ++generation_;
+    Line& held = at(line);
+    if (held.kind != LineKind::Line || held.finished || held.builder != nullptr) {
+        throw std::logic_error("plotcore::Plot: only a reserved line is begun");
+    }
+    const long long length = std::max<long long>(count, 0);
+    // Its share is counted among the lines held, as a line begun with its
+    // number would have been: a reserved line is one of them already.
+    const long long each = lineBudget() / std::max(lineKindCount(), 1);
+    held.builder = std::make_unique<PyramidBuilder>(length, baseBucketFor(length, each));
+    held.length = length;
+}
+
 void Plot::appendToLine(int line, const double* values, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.builder != nullptr) {
         held.builder->add(values, count);
+        if (drawArriving_) {
+            // What it spans and every fold of it are of less of the line.
+            held.forget();
+        }
     }
+}
+
+void Plot::setDrawArriving(bool on)
+{
+    ++generation_;
+    if (on == drawArriving_) {
+        return;
+    }
+    drawArriving_ = on;
+    for (const std::unique_ptr<Line>& line : lines_) {
+        if (line->builder != nullptr) {
+            line->forget();
+        }
+    }
+}
+
+const LinePyramid& Plot::drawnOf(const Line& line) const
+{
+    return drawArriving_ && line.builder != nullptr ? line.builder->sofar() : line.pyramid;
+}
+
+bool Plot::drawable(const Line& line) const
+{
+    return line.finished ||
+           (drawArriving_ && line.builder != nullptr && line.builder->folded() > 0);
 }
 
 void Plot::finishLine(int line)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind == LineKind::Points) {
         if (held.finished) {
@@ -361,6 +452,7 @@ void Plot::finishLine(int line)
 
 void Plot::setLineReader(int line, LineReader reader)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Line) {
         throw std::logic_error("plotcore::Plot: only a line reads: every other kind is held whole");
@@ -371,6 +463,7 @@ void Plot::setLineReader(int line, LineReader reader)
 
 int Plot::addPoints(const double* x, const double* y, long long count, std::string name)
 {
+    ++generation_;
     if (count > kMaxScatterPoints) {
         throw std::length_error("plotcore::Plot: a scatter holds at most 2^31 - 2 points");
     }
@@ -382,6 +475,7 @@ int Plot::addPoints(const double* x, const double* y, long long count, std::stri
 
 int Plot::beginPoints(long long count, std::string name)
 {
+    ++generation_;
     if (count > kMaxScatterPoints) {
         throw std::length_error("plotcore::Plot: a scatter holds at most 2^31 - 2 points");
     }
@@ -397,6 +491,7 @@ int Plot::beginPoints(long long count, std::string name)
 
 void Plot::appendPoints(int line, const double* x, const double* y, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || held.finished) {
         throw std::logic_error("plotcore::Plot: points go to a scatter still arriving");
@@ -416,6 +511,7 @@ void Plot::appendPoints(int line, const double* x, const double* y, long long co
 
 void Plot::setPointValues(int line, const double* values, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: values go to a finished scatter");
@@ -435,6 +531,7 @@ void Plot::setPointValues(int line, const double* values, long long count)
 
 void Plot::setPointColours(int line, const std::uint8_t* rgba, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: colours go to a finished scatter");
@@ -452,6 +549,7 @@ void Plot::setPointColours(int line, const std::uint8_t* rgba, long long count)
 
 void Plot::setPointLabels(int line, std::vector<std::string> labels)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: labels go to a finished scatter");
@@ -470,6 +568,7 @@ const std::vector<std::string>* Plot::pointLabels(int line) const
 
 int Plot::addPath(const double* x, const double* y, long long count, std::string name)
 {
+    ++generation_;
     if (count < 0) {
         throw std::invalid_argument("plotcore::Plot: a path has no fewer than no points");
     }
@@ -512,6 +611,7 @@ std::optional<PathPoints> Plot::drawPath(int line) const
 
 int Plot::addBins(const double* edges, const double* counts, long long count, std::string name)
 {
+    ++generation_;
     if (count < 0) {
         throw std::invalid_argument("plotcore::Plot: a histogram has no fewer than no bins");
     }
@@ -557,6 +657,7 @@ int Plot::addBins(const double* edges, const double* counts, long long count, st
 
 int Plot::addBand(const double* low, const double* high, long long count, std::string name)
 {
+    ++generation_;
     if (count < 0) {
         throw std::invalid_argument("plotcore::Plot: a band has no fewer than no samples");
     }
@@ -578,15 +679,226 @@ int Plot::addBand(const double* low, const double* high, long long count, std::s
     return lineCount() - 1;
 }
 
+int Plot::addEnvelope(std::span<const int> lines, std::string name, bool mean)
+{
+    for (const int member : lines) {
+        if (at(member).kind != LineKind::Line) {
+            throw std::logic_error("plotcore::Plot: an envelope is of lines");
+        }
+    }
+    ++generation_;
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Band;
+    line->envelope = true;
+    line->envelopeMean = mean;
+    line->members.assign(lines.begin(), lines.end());
+    line->finished = true;
+    lines_.push_back(std::move(line));
+    return lineCount() - 1;
+}
+
+std::vector<int> Plot::envelopeOf(int line) const
+{
+    return at(line).members;
+}
+
+std::vector<BandStation> Plot::foldEnvelope(const Line& held, const ColumnGrid& grid) const
+{
+    // The fold of the folds: for each column, what each member has in it --
+    // its fold there, as its bars have it, the extremes of its elements
+    // between the column's edges and of the stroke out of them to the next
+    // one; and its stroke where it crosses either edge -- and the least and
+    // greatest of that across the members. A stroke across an edge is a
+    // straight line between the two elements either side, in axis positions,
+    // which on a logarithmic axis is the logarithm of x; where the member is
+    // held coarser than its elements, it is the buckets of the two, whole. So
+    // the band holds every member's stroke, all of it, in a column of a
+    // thousand elements a member and in one between two of its samples alike.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto columns = static_cast<std::size_t>(grid.count);
+    std::vector<double> lows(columns + 2, std::numeric_limits<double>::infinity());
+    std::vector<double> highs(columns + 2, -std::numeric_limits<double>::infinity());
+    std::vector<double> sums(columns, 0.0);
+    std::vector<int> summed(columns, 0);
+    bool meaned = held.envelopeMean;
+    const auto positionOf = [&](double x) {
+        return grid.logarithmic ? (x > 0.0 ? std::log(x) : nan) : x;
+    };
+    // A station at each end of the grid, at its outer edges, so that the band
+    // reaches the pane's sides; slot 0 and slot columns + 1.
+    const auto take = [&](std::size_t slot, double low, double high) {
+        if (std::isfinite(low)) {
+            lows[slot] = std::min(lows[slot], low);
+        }
+        if (std::isfinite(high)) {
+            highs[slot] = std::max(highs[slot], high);
+        }
+    };
+    for (const int index : held.members) {
+        const Line& member = at(index);
+        if (!drawable(member) || drawnOf(member).empty()) {
+            continue;
+        }
+        const LinePyramid& drawn = drawnOf(member);
+        meaned = meaned && drawn.baseBucket() == 1;
+        const TimeBase* time = timeOf(member);
+        // Either way it runs: a column's elements are the run between its
+        // edges, and the elements an edge falls between are the same two.
+        long long count = drawn.length;
+        if (time != nullptr) {
+            if (!timeSorted(member, *time)) {
+                continue;
+            }
+            count = std::min<long long>(count, timeCount(member, *time));
+        }
+        if (count <= 0) {
+            continue;
+        }
+        const auto elementAt = [&](long long k) {
+            const double x = grid.edge(k);
+            if (time != nullptr) {
+                return timeBefore(member, *time, count, x, false);
+            }
+            const double position = std::ceil((x - startOf(member)) / stepOf(member));
+            return static_cast<long long>(std::clamp(position, 0.0, static_cast<double>(count)));
+        };
+        const auto xAt = [&](long long i) {
+            return time != nullptr ? timeAt(member, *time, i, false)
+                                   : startOf(member) + static_cast<double>(i) * stepOf(member);
+        };
+        const double* raw = drawn.baseBucket() == 1 ? drawn.levels.front().values.data() : nullptr;
+        // The stroke between elements e - 1 and e at x, as a low and a high.
+        const auto across = [&](long long e, double x) -> std::optional<std::pair<double, double>> {
+            if (e <= 0 || e >= count) {
+                return std::nullopt;
+            }
+            if (raw == nullptr) {
+                // Buckets: the two, and the stroke between them, whole.
+                const Extremes both = extremesOver(drawn, e - 1, e);
+                return both.found() ? std::optional(std::pair{both.lowest, both.highest})
+                                    : std::nullopt;
+            }
+            const double a = raw[e - 1];
+            const double b = raw[e];
+            const double pa = positionOf(xAt(e - 1));
+            const double pb = positionOf(xAt(e));
+            const double p = positionOf(x);
+            if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(pa) ||
+                !std::isfinite(pb) || !std::isfinite(p)) {
+                return std::nullopt;
+            }
+            const double t = pb != pa ? std::clamp((p - pa) / (pb - pa), 0.0, 1.0) : 0.5;
+            const double v = a + t * (b - a);
+            return std::pair{v, v};
+        };
+        std::vector<long long> edges(columns + 1);
+        for (std::size_t k = 0; k <= columns; ++k) {
+            edges[k] = elementAt(grid.first + static_cast<long long>(k));
+        }
+        std::vector<std::optional<std::pair<double, double>>> crossing(columns + 1);
+        for (std::size_t k = 0; k <= columns; ++k) {
+            crossing[k] = across(edges[k], grid.edge(grid.first + static_cast<long long>(k)));
+        }
+        if (crossing.front()) {
+            take(0, crossing.front()->first, crossing.front()->second);
+        }
+        if (crossing.back()) {
+            take(columns + 1, crossing.back()->first, crossing.back()->second);
+        }
+        for (std::size_t k = 0; k < columns; ++k) {
+            const long long from = std::min(edges[k], edges[k + 1]);
+            const long long to = std::max(edges[k], edges[k + 1]);
+            for (const std::size_t edge : {k, k + 1}) {
+                if (crossing[edge]) {
+                    take(k + 1, crossing[edge]->first, crossing[edge]->second);
+                }
+            }
+            if (to > from) {
+                const Extremes inside = extremesOver(drawn, from, to);
+                if (inside.found()) {
+                    take(k + 1, inside.lowest, inside.highest);
+                }
+            }
+            if (!meaned || raw == nullptr) {
+                continue;
+            }
+            // The mean of what it has in the column; between two samples, its
+            // stroke at the column's middle.
+            double sum = 0.0;
+            int finite = 0;
+            for (long long i = from; i < to; ++i) {
+                if (std::isfinite(raw[i])) {
+                    sum += raw[i];
+                    ++finite;
+                }
+            }
+            double own = finite > 0 ? sum / finite : nan;
+            if (finite == 0 && to == from) {
+                const double left = grid.edge(grid.first + static_cast<long long>(k));
+                const double right = grid.edge(grid.first + static_cast<long long>(k) + 1);
+                const double middle = grid.logarithmic && left > 0.0 && right > 0.0
+                                          ? std::sqrt(left * right)
+                                          : (left + right) / 2.0;
+                if (const auto at = across(from, middle)) {
+                    own = at->first;
+                }
+            }
+            if (std::isfinite(own)) {
+                sums[k] += own;
+                ++summed[k];
+            }
+        }
+    }
+    std::vector<BandStation> out;
+    out.reserve(columns + 2);
+    for (std::size_t slot = 0; slot < columns + 2; ++slot) {
+        BandStation station;
+        if (slot == 0 || slot == columns + 1) {
+            station.x = grid.edge(grid.first + (slot == 0 ? 0 : static_cast<long long>(columns)));
+        }
+        else {
+            const double left = grid.edge(grid.first + static_cast<long long>(slot) - 1);
+            const double right = grid.edge(grid.first + static_cast<long long>(slot));
+            station.x = grid.logarithmic && left > 0.0 && right > 0.0 ? std::sqrt(left * right)
+                                                                      : (left + right) / 2.0;
+            if (meaned && summed[slot - 1] > 0) {
+                station.mean = sums[slot - 1] / summed[slot - 1];
+            }
+        }
+        const bool found = lows[slot] <= highs[slot];
+        station.low = found ? lows[slot] : nan;
+        station.high = found ? highs[slot] : nan;
+        if ((slot == 0 || slot == columns + 1) && !found) {
+            continue; // no member reaches the grid's end
+        }
+        out.push_back(station);
+    }
+    return out;
+}
+
 std::vector<BandStation> Plot::drawBand(int line, const ColumnGrid& grid) const
 {
     const Line& held = at(line);
     std::vector<BandStation> out;
+    if (held.envelope) {
+        if (grid.count <= 0) {
+            return out;
+        }
+        // Asked again for the same columns by the reading and the pick in a
+        // frame; folded again when anything held changes.
+        if (held.envelopeGrid != grid || held.envelopeGeneration != generation_) {
+            held.envelopeStations = foldEnvelope(held, grid);
+            held.envelopeGrid = grid;
+            held.envelopeGeneration = generation_;
+        }
+        return held.envelopeStations;
+    }
     if (held.kind != LineKind::Band || !held.finished || held.pyramid.empty() || grid.count <= 0) {
         return out;
     }
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    const std::vector<double>* time = timeOf(held);
+    const TimeBase* time = timeOf(held);
     long long count = held.length;
     bool ascending = stepOf(held) > 0.0;
     const auto sample = [&](long long i) {
@@ -607,23 +919,23 @@ std::vector<BandStation> Plot::drawBand(int line, const ColumnGrid& grid) const
         return station;
     };
     if (time != nullptr) {
-        count = std::min<long long>(held.length, static_cast<long long>(time->size()));
+        count = std::min<long long>(held.length, time->size());
         // A time base that doubles back has no column a run of samples could
         // be: every sample, in its order.
-        if (!(time == &held.time ? held.timeSorted : timeSorted_)) {
+        if (!time->sorted()) {
             out.reserve(static_cast<std::size_t>(count));
             for (long long i = 0; i < count; ++i) {
                 out.push_back(sample(i));
             }
             return out;
         }
-        ascending = time == &held.time ? held.timeAscending : timeAscending_;
+        ascending = time->ascending();
     }
     // The element an edge falls before, as drawColumns() has it.
     const auto elementAt = [&](long long k) {
         const double x = grid.edge(k);
         if (time != nullptr) {
-            return before(*time, count, ascending, x);
+            return time->before(count, x);
         }
         const double position = std::ceil((x - startOf(held)) / stepOf(held));
         return static_cast<long long>(std::clamp(position, 0.0, static_cast<double>(count)));
@@ -693,6 +1005,7 @@ bool ascendingNodes(const double* nodes, long long count)
 void Plot::setGrid(int line, const double* x, long long xCount, const double* y, long long yCount,
                    const double* values)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Grid) {
         throw std::logic_error("plotcore::Plot: only a map is a grid of values");
@@ -739,6 +1052,7 @@ void Plot::setGrid(int line, const double* x, long long xCount, const double* y,
 int Plot::addGrid(const double* x, long long xCount, const double* y, long long yCount,
                   const double* values, std::string name)
 {
+    ++generation_;
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Grid;
@@ -756,6 +1070,7 @@ int Plot::addGrid(const double* x, long long xCount, const double* y, long long 
 
 void Plot::setGridMask(int line, const std::uint8_t* mask, long long count, Rgba colour, bool hatch)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Grid) {
         throw std::logic_error("plotcore::Plot: only a map's tiles are masked");
@@ -812,12 +1127,21 @@ const PointTree* Plot::drawPoints(int line, bool xLog, bool yLog) const
 
 void Plot::removeLine(int line)
 {
+    ++generation_;
     (void)at(line);
     lines_.erase(lines_.begin() + line);
+    // An envelope's members after it move down one, and it leaves them.
+    for (const std::unique_ptr<Line>& held : lines_) {
+        std::erase(held->members, line);
+        for (int& member : held->members) {
+            member -= member > line ? 1 : 0;
+        }
+    }
 }
 
 void Plot::clear()
 {
+    ++generation_;
     lines_.clear();
 }
 
@@ -828,21 +1152,44 @@ std::string Plot::name(int line) const
 
 void Plot::setName(int line, std::string name)
 {
+    ++generation_;
     at(line).name = std::move(name);
 }
 
 long long Plot::length(int line) const
 {
-    return at(line).length;
+    const Line& held = at(line);
+    if (held.envelope) {
+        // As long as its longest line that can be drawn: one with none is
+        // nothing to draw.
+        long long longest = 0;
+        for (const int member : held.members) {
+            longest = std::max(longest, drawable(at(member)) ? at(member).length : 0);
+        }
+        return longest;
+    }
+    return held.length;
 }
 
-bool Plot::ready(int line) const
+bool Plot::finished(int line) const
 {
     return at(line).finished;
 }
 
+bool Plot::reserved(int line) const
+{
+    const Line& held = at(line);
+    return held.kind == LineKind::Line && !held.finished && held.builder == nullptr;
+}
+
+bool Plot::ready(int line) const
+{
+    return drawable(at(line));
+}
+
 void Plot::setIndexAxis(double start, double step)
 {
+    ++generation_;
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         return;
     }
@@ -855,8 +1202,8 @@ void Plot::setIndexAxis(double start, double step)
 
 void Plot::setTime(const double* values, long long count)
 {
-    time_.assign(values, values + std::max<long long>(values == nullptr ? 0 : count, 0));
-    orderOf(time_, timeSorted_, timeAscending_);
+    ++generation_;
+    time_ = TimeBase(values, count);
     for (const std::unique_ptr<Line>& line : lines_) {
         line->forget();
     }
@@ -864,26 +1211,242 @@ void Plot::setTime(const double* values, long long count)
 
 void Plot::setLineTime(int line, const double* values, long long count)
 {
+    ++generation_;
     Line& held = at(line);
-    if (held.pointed()) {
-        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
+    if (held.pointed() || held.envelope) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own, and an "
+                               "envelope's its lines'");
     }
-    held.time.assign(values, values + std::max<long long>(values == nullptr ? 0 : count, 0));
-    orderOf(held.time, held.timeSorted, held.timeAscending);
+    held.time = TimeBase(values, count);
+    held.readTime.reset();
     held.index.reset();
     held.forget();
 }
 
+long long Plot::timeAllowance() const
+{
+    // Half the line's share: the time base of a line is never more than half
+    // of what its values may be held at, and never less than a piece.
+    return std::max(share() / 2, kTimePiece / 8);
+}
+
+void Plot::setLineTimeReader(int line, long long count, LineReader reader)
+{
+    ++generation_;
+    Line& held = at(line);
+    if (held.kind != LineKind::Line) {
+        throw std::logic_error("plotcore::Plot: only a line reads its time");
+    }
+    if (!reader || count <= 0) {
+        setLineTime(line, nullptr, 0);
+        return;
+    }
+    // Read whole, in pieces, into what is kept; the line keeps what it had
+    // until the read has succeeded. Each piece is held in stretches and
+    // joined to the ones before, and once they outgrow the allowance only
+    // every stride-th element is kept, the stride doubled until they fit: a
+    // time base of noise ends as samples, and one even in pieces as a few
+    // stretches whatever its length.
+    const long long allowance = timeAllowance();
+    Line::ReadTime read;
+    read.length = count;
+    TimeBase kept;
+    std::vector<double> piece;
+    std::vector<double> pending;
+    double low = std::numeric_limits<double>::infinity();
+    double high = -low;
+    double last = std::numeric_limits<double>::quiet_NaN();
+    const auto keepPending = [&]() {
+        if (!pending.empty()) {
+            kept.append(TimeBase(pending.data(), static_cast<long long>(pending.size())));
+            pending.clear();
+        }
+        while (kept.doubles() > allowance && kept.size() > 1) {
+            kept = everyOther(kept);
+            read.stride *= 2;
+        }
+    };
+    for (long long first = 0; first < count; first += kTimePiece) {
+        const long long take = std::min(kTimePiece, count - first);
+        piece.resize(static_cast<std::size_t>(take));
+        if (!reader(first, take, piece.data())) {
+            throw std::runtime_error("plotcore::Plot: the time base could not be read");
+        }
+        for (long long k = 0; k < take; ++k) {
+            const double t = piece[static_cast<std::size_t>(k)];
+            if (!std::isfinite(t)) {
+                read.up = read.down = false;
+            }
+            else {
+                low = std::min(low, t);
+                high = std::max(high, t);
+                if (t > 0.0 && (read.positive == 0.0 || t < read.positive)) {
+                    read.positive = t;
+                }
+                if (std::isfinite(last)) {
+                    read.up = read.up && last <= t;
+                    read.down = read.down && last >= t;
+                }
+            }
+            last = t;
+            if ((first + k) % read.stride == 0) {
+                pending.push_back(t);
+            }
+        }
+        keepPending();
+    }
+    if (low <= high) {
+        read.span = Span{low, high};
+    }
+    read.reader = std::move(reader);
+    held.time = std::move(kept);
+    held.readTime = std::move(read);
+    held.index.reset();
+    held.forget();
+}
+
+long long Plot::timeCount(const Line& line, const TimeBase& time) const
+{
+    return &time == &line.time && line.readTime ? line.readTime->length : time.size();
+}
+
+bool Plot::timeSorted(const Line& line, const TimeBase& time) const
+{
+    if (&time == &line.time && line.readTime) {
+        return line.readTime->up || line.readTime->down;
+    }
+    return time.sorted();
+}
+
+bool Plot::timeAscending(const Line& line, const TimeBase& time) const
+{
+    if (&time == &line.time && line.readTime) {
+        return line.readTime->up;
+    }
+    return time.ascending();
+}
+
+long long Plot::timeBefore(const Line& line, const TimeBase& time, long long count, double x,
+                           bool exact, bool* approximate) const
+{
+    if (&time != &line.time || !line.readTime || line.readTime->stride == 1) {
+        return time.before(count, x);
+    }
+    const Line::ReadTime& read = *line.readTime;
+    const long long s = read.stride;
+    count = std::clamp<long long>(count, 0, read.length);
+    const bool ascending = read.up;
+    const auto isBefore = [&](double t) { return ascending ? t < x : t >= x; };
+    // Samples 0 to k - 1 are before x and sample k is not, so the answer is
+    // past element (k - 1) * s and at most k * s.
+    const long long samples = count == 0 ? 0 : (count - 1) / s + 1;
+    const long long k = time.before(samples, x);
+    if (k == 0) {
+        return 0;
+    }
+    const long long from = (k - 1) * s + 1;
+    const long long to = std::min(k * s, count);
+    if (from >= to) {
+        return to;
+    }
+    std::vector<double> between;
+    const double* elements = nullptr;
+    if (line.viewing(from) && line.viewing(to - 1)) {
+        elements = line.viewTime.data() + (from - line.viewTimeFirst);
+    }
+    else if (exact) {
+        for (const Line::Before& before : line.befores) {
+            if (before.count == count && before.x == x) {
+                return before.answer;
+            }
+        }
+        between.resize(static_cast<std::size_t>(to - from));
+        if (read.reader(from, to - from, between.data())) {
+            const long long answer =
+                from +
+                (std::partition_point(between.begin(), between.end(), isBefore) - between.begin());
+            line.befores[line.nextBefore] = {count, x, answer};
+            line.nextBefore = (line.nextBefore + 1) % line.befores.size();
+            return answer;
+        }
+    }
+    if (elements == nullptr) {
+        if (approximate != nullptr) {
+            *approximate = true;
+        }
+        return to;
+    }
+    return from + (std::partition_point(elements, elements + (to - from), isBefore) - elements);
+}
+
+double Plot::timeAt(const Line& line, const TimeBase& time, long long i, bool exact) const
+{
+    if (&time != &line.time || !line.readTime || line.readTime->stride == 1) {
+        return time.at(i);
+    }
+    const Line::ReadTime& read = *line.readTime;
+    if (i < 0 || i >= read.length) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const long long s = read.stride;
+    if (i % s == 0) {
+        return time.at(i / s);
+    }
+    if (line.viewing(i)) {
+        return line.viewTime[static_cast<std::size_t>(i - line.viewTimeFirst)];
+    }
+    if (exact) {
+        double t = std::numeric_limits<double>::quiet_NaN();
+        return read.reader(i, 1, &t) ? t : std::numeric_limits<double>::quiet_NaN();
+    }
+    // The nearest sample, as an axis summarised to its samples is read.
+    const long long nearest = std::min((i + s / 2) / s, time.size() - 1);
+    return time.at(nearest);
+}
+
+void Plot::armViewTime(const Line& line, long long from, long long to) const
+{
+    if (!line.readTime || line.readTime->stride == 1) {
+        line.viewTime.clear();
+        return;
+    }
+    const Line::ReadTime& read = *line.readTime;
+    from = std::max<long long>(from, 0);
+    to = std::min(to, read.length);
+    if (from >= to || (line.viewing(from) && line.viewing(to - 1))) {
+        return;
+    }
+    // Wider than is read, the samples answer; otherwise half as much again
+    // either side, as far as kViewTime allows, so that a pan reads again only
+    // once it has gone some way.
+    const long long width = to - from;
+    if (width > kViewTime) {
+        return;
+    }
+    const long long margin = std::min(width / 2, (kViewTime - width) / 2);
+    const long long readFrom = std::max<long long>(from - margin, 0);
+    const long long readTo = std::min(to + margin, read.length);
+    line.viewTime.resize(static_cast<std::size_t>(readTo - readFrom));
+    if (!read.reader(readFrom, readTo - readFrom, line.viewTime.data())) {
+        line.viewTime.clear();
+        return;
+    }
+    line.viewTimeFirst = readFrom;
+}
+
 void Plot::setLineIndexAxis(int line, double start, double step)
 {
+    ++generation_;
     Line& held = at(line);
-    if (held.pointed()) {
-        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
+    if (held.pointed() || held.envelope) {
+        throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own, and an "
+                               "envelope's its lines'");
     }
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         throw std::invalid_argument("plotcore::Plot: an index axis is a finite start and step");
     }
     held.time = {};
+    held.readTime.reset();
     held.index = std::pair{start, step};
     held.forget();
 }
@@ -900,6 +1463,7 @@ double Plot::stepOf(const Line& line) const
 
 void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind == LineKind::Points) {
         throw std::logic_error("plotcore::Plot: a scatter's points join nothing to dash");
@@ -929,10 +1493,8 @@ void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
 
 double Plot::xOfElement(const Line& line, long long i) const
 {
-    if (const std::vector<double>* time = timeOf(line)) {
-        return i >= 0 && i < static_cast<long long>(time->size())
-                   ? (*time)[static_cast<std::size_t>(i)]
-                   : std::numeric_limits<double>::quiet_NaN();
+    if (const TimeBase* time = timeOf(line)) {
+        return timeAt(line, *time, i, true);
     }
     return startOf(line) + static_cast<double>(i) * stepOf(line);
 }
@@ -940,7 +1502,7 @@ double Plot::xOfElement(const Line& line, long long i) const
 std::optional<Point> Plot::sampleAt(int line, long long element) const
 {
     const Line& held = at(line);
-    if (!held.finished || element < 0 || element >= held.length) {
+    if (!drawable(held) || element < 0 || element >= held.length) {
         return std::nullopt;
     }
     if (held.kind == LineKind::Points) {
@@ -988,9 +1550,13 @@ std::optional<Point> Plot::sampleAt(int line, long long element) const
                                           (held.binEdges[at] + held.binEdges[at + 1]) / 2.0, count))
                                     : std::nullopt;
     }
+    const LinePyramid& pyramid = drawnOf(held);
+    if (element >= pyramid.length) {
+        return std::nullopt; // still to arrive
+    }
     double value = std::numeric_limits<double>::quiet_NaN();
-    if (held.pyramid.baseBucket() == 1) {
-        value = held.pyramid.levels.front().values[static_cast<std::size_t>(element)];
+    if (pyramid.baseBucket() == 1) {
+        value = pyramid.levels.front().values[static_cast<std::size_t>(element)];
     }
     else if (!held.reader || !held.reader(element, 1, &value)) {
         return std::nullopt;
@@ -1034,7 +1600,7 @@ bool Plot::hasTime(int line) const
     return timeOf(at(line)) != nullptr;
 }
 
-const std::vector<double>* Plot::timeOf(const Line& line) const
+const TimeBase* Plot::timeOf(const Line& line) const
 {
     if (!line.time.empty()) {
         return &line.time;
@@ -1050,19 +1616,21 @@ const std::vector<double>* Plot::timeOf(const Line& line) const
 
 void Plot::setAppetite(Appetite appetite)
 {
+    ++generation_;
     appetite_ = appetite;
     fitAll();
 }
 
 void Plot::setBudgetBytes(long long bytes)
 {
+    ++generation_;
     budgetBytes_ = std::max<long long>(bytes, 0);
     fitAll();
 }
 
 long long Plot::baseBucket(int line) const
 {
-    return at(line).pyramid.baseBucket();
+    return drawnOf(at(line)).baseBucket();
 }
 
 void Plot::setPaneColumns(int columns)
@@ -1088,19 +1656,36 @@ LineExtent Plot::extent(int line) const
     if (held.pointed()) {
         return held.finished ? held.pointY : LineExtent{};
     }
+    if (held.envelope) {
+        // Its members', together: it spans what they do.
+        LineExtent found;
+        for (const int member : held.members) {
+            const LineExtent own = extent(member);
+            if (own.finite) {
+                found.minimum = found.finite ? std::min(found.minimum, own.minimum) : own.minimum;
+                found.maximum = found.finite ? std::max(found.maximum, own.maximum) : own.maximum;
+                found.finite = true;
+            }
+            if (own.positive && (!found.positive || own.positiveMinimum < found.positiveMinimum)) {
+                found.positive = true;
+                found.positiveMinimum = own.positiveMinimum;
+            }
+        }
+        return found;
+    }
     LineExtent found;
-    if (!held.finished || held.pyramid.empty()) {
+    if (!drawable(held) || drawnOf(held).empty()) {
         return found;
     }
     if (held.extent.has_value()) {
         return *held.extent;
     }
     ++wholeLineWalks_;
-    const Extremes all = extremesOver(held.pyramid, 0, held.pyramid.length);
+    const Extremes all = extremesOver(drawnOf(held), 0, drawnOf(held).length);
     found.finite = all.found();
     found.minimum = all.lowest;
     found.maximum = all.highest;
-    found.positive = smallestPositive(held.pyramid, found.positiveMinimum);
+    found.positive = smallestPositive(drawnOf(held), found.positiveMinimum);
     if (held.kind == LineKind::Band) {
         // From the least of the low curve to the greatest of the high one.
         const Extremes up = extremesOver(held.upper, 0, held.upper.length);
@@ -1126,23 +1711,32 @@ Span Plot::xExtent(int line) const
     if (held.pointed()) {
         return held.pointX;
     }
+    if (held.envelope) {
+        std::optional<Span> found;
+        for (const int member : held.members) {
+            if (!drawable(at(member)) || at(member).length == 0) {
+                continue;
+            }
+            const Span own = xExtent(member);
+            found =
+                found ? Span{std::min(found->low, own.low), std::max(found->high, own.high)} : own;
+        }
+        return found.value_or(Span{0.0, 0.0});
+    }
     const long long count = held.length;
-    if (const std::vector<double>* time = timeOf(held)) {
+    if (const TimeBase* time = timeOf(held)) {
         if (held.timeSpan.has_value()) {
             return *held.timeSpan;
         }
-        ++wholeLineWalks_;
-        const auto drawn = static_cast<std::size_t>(std::min<long long>(count, time->size()));
-        double low = std::numeric_limits<double>::infinity();
-        double high = -std::numeric_limits<double>::infinity();
-        for (std::size_t i = 0; i < drawn; ++i) {
-            const double t = (*time)[i];
-            if (std::isfinite(t)) {
-                low = std::min(low, t);
-                high = std::max(high, t);
-            }
+        if (time == &held.time && held.readTime) {
+            // Found by the read, of every element. A line shorter than its
+            // time base is drawn against its first elements only, but a time
+            // base read is the run's own, and as long.
+            held.timeSpan = held.readTime->span.value_or(Span{0.0, 0.0});
+            return *held.timeSpan;
         }
-        held.timeSpan = low <= high ? Span{low, high} : Span{0.0, 0.0};
+        ++wholeLineWalks_;
+        held.timeSpan = time->extent(count).value_or(Span{0.0, 0.0});
         return *held.timeSpan;
     }
     const double first = startOf(held);
@@ -1157,21 +1751,25 @@ double Plot::xPositiveMinimum(int line) const
     if (held.pointed()) {
         return held.pointXPositive;
     }
-    if (const std::vector<double>* time = timeOf(held)) {
+    if (held.envelope) {
+        double found = 0.0;
+        for (const int member : held.members) {
+            const double own = xPositiveMinimum(member);
+            found = own > 0.0 && (found == 0.0 || own < found) ? own : found;
+        }
+        return found;
+    }
+    if (const TimeBase* time = timeOf(held)) {
         if (held.timePositive.has_value()) {
             return *held.timePositive;
         }
-        ++wholeLineWalks_;
-        const auto drawn = static_cast<std::size_t>(std::min<long long>(held.length, time->size()));
-        double best = 0.0;
-        for (std::size_t i = 0; i < drawn; ++i) {
-            const double t = (*time)[i];
-            if (t > 0.0 && std::isfinite(t) && (best == 0.0 || t < best)) {
-                best = t;
-            }
+        if (time == &held.time && held.readTime) {
+            held.timePositive = held.readTime->positive;
+            return *held.timePositive;
         }
-        held.timePositive = best;
-        return best;
+        ++wholeLineWalks_;
+        held.timePositive = time->positiveMinimum(held.length);
+        return *held.timePositive;
     }
     const Span span = xExtent(line);
     return gridPositiveMin(span.low, span.high, stepOf(held));
@@ -1179,16 +1777,15 @@ double Plot::xPositiveMinimum(int line) const
 
 bool Plot::positionsOf(const Line& line, double xLow, double xHigh, double& low, double& high) const
 {
-    if (const std::vector<double>* time = timeOf(line)) {
-        const bool sorted = time == &line.time ? line.timeSorted : timeSorted_;
-        const bool ascending = time == &line.time ? line.timeAscending : timeAscending_;
+    if (const TimeBase* time = timeOf(line)) {
+        const bool sorted = timeSorted(line, *time);
+        const bool ascending = timeAscending(line, *time);
         if (!sorted) {
             return false;
         }
-        const long long count =
-            std::min<long long>(line.length, static_cast<long long>(time->size()));
-        const long long a = before(*time, count, ascending, ascending ? xLow : xHigh);
-        const long long b = before(*time, count, ascending, ascending ? xHigh : xLow);
+        const long long count = std::min<long long>(line.length, timeCount(line, *time));
+        const long long a = timeBefore(line, *time, count, ascending ? xLow : xHigh, true);
+        const long long b = timeBefore(line, *time, count, ascending ? xHigh : xLow, true);
         // One element either side, so the line enters and leaves the pane at
         // its edges.
         low = static_cast<double>(std::max<long long>(a - 1, 0));
@@ -1210,7 +1807,8 @@ void Plot::foldSummary(Line& line) const
     }
     line.summary.clear();
     line.summaryAt.clear();
-    if (!fillWhole(line.pyramid, columns_, line.summary, line.stride, line.step, &line.summaryAt)) {
+    if (!fillWhole(drawnOf(line), columns_, line.summary, line.stride, line.step,
+                   &line.summaryAt)) {
         line.stride = 1;
         line.step = 1.0;
     }
@@ -1225,18 +1823,18 @@ void Plot::foldCloser(Line& line) const
         line.window.reset();
         return;
     }
-    const auto length = static_cast<double>(line.length);
+    const auto length = static_cast<double>(drawnOf(line).length);
     low = std::clamp(low, 0.0, length);
     high = std::clamp(high, 0.0, length);
     // The drawn run's resolution, as the viewer's: a run twice the pane, at
     // the bucket that puts one of them on each column of it.
     const int buckets = 2 * columns_;
-    std::optional<PlotWindow> want = windowFor(low, high, line.length, buckets);
+    std::optional<PlotWindow> want = windowFor(low, high, drawnOf(line).length, buckets);
     if (!want.has_value()) {
         line.window.reset();
         return;
     }
-    const long long base = line.pyramid.baseBucket();
+    const long long base = drawnOf(line).baseBucket();
     if (want->bucket < base && !line.reader) {
         // Finer than anything held, and nothing to read it from: the finest
         // run the pyramid can fold, which is a run at its base. Asked for as
@@ -1246,8 +1844,8 @@ void Plot::foldCloser(Line& line) const
         // wanted bucket fell is not: the rounding can leave it short again,
         // and the closer look then fell all the way back to the summary --
         // two points across a window of a hundred elements.
-        want =
-            windowFor(low, low + static_cast<double>(base) * buckets / 2.0, line.length, buckets);
+        want = windowFor(low, low + static_cast<double>(base) * buckets / 2.0, drawnOf(line).length,
+                         buckets);
         if (!want.has_value() || want->bucket != base) {
             line.window.reset();
             return;
@@ -1259,7 +1857,7 @@ void Plot::foldCloser(Line& line) const
     line.closer.clear();
     line.closerAt.clear();
     if (want->bucket >= base) {
-        if (!fillWindow(line.pyramid, *want, line.closer, &line.closerAt)) {
+        if (!fillWindow(drawnOf(line), *want, line.closer, &line.closerAt)) {
             line.window.reset();
             return;
         }
@@ -1269,8 +1867,8 @@ void Plot::foldCloser(Line& line) const
         // element after it, where the line has one, because that is the seam
         // of the run's last bucket (see Levels.hpp). A run drawn sample for
         // sample has no buckets and needs none.
-        const long long take = std::min(want->span, line.length - want->first);
-        const bool seamed = want->bucket > 1 && want->first + take < line.length;
+        const long long take = std::min(want->span, drawnOf(line).length - want->first);
+        const bool seamed = want->bucket > 1 && want->first + take < drawnOf(line).length;
         std::vector<double> raw(static_cast<std::size_t>(std::max<long long>(take, 0)) +
                                 (seamed ? 1 : 0));
         if (take <= 0 ||
@@ -1295,7 +1893,7 @@ bool Plot::foldLog(Line& line) const
     if (!xLog_ || !viewSet_) {
         return false;
     }
-    const std::vector<double>* time = timeOf(line);
+    const TimeBase* time = timeOf(line);
     const int mode = time != nullptr ? 1 : 0;
     if (line.foldArmed && line.foldTime == time &&
         line.grid.serves(startOf(line), stepOf(line), mode, columns_, viewLow_, viewHigh_)) {
@@ -1307,27 +1905,37 @@ bool Plot::foldLog(Line& line) const
         return false;
     }
     std::vector<double> edges;
+    if (line.readTime) {
+        // The elements of a strided time base in view, if few enough to read:
+        // the fold's edges and xs are then exact.
+        double low = 0.0;
+        double high = 0.0;
+        if (positionsOf(line, viewLow_, viewHigh_, low, high)) {
+            armViewTime(line, static_cast<long long>(low), static_cast<long long>(high) + 1);
+        }
+    }
     if (time == nullptr) {
         edgesAlong(*line.grid.columns, startOf(line), stepOf(line), edges);
     }
     else {
-        const bool sorted = time == &line.time ? line.timeSorted : timeSorted_;
-        const bool ascending = time == &line.time ? line.timeAscending : timeAscending_;
+        const bool sorted = timeSorted(line, *time);
+        const bool ascending = timeAscending(line, *time);
         if (!sorted) {
             return false;
         }
-        const long long count =
-            std::min<long long>(line.length, static_cast<long long>(time->size()));
+        // A strided time base folds to within its stride where the view is
+        // wider than its elements read: a column there holds hundreds.
+        const long long count = std::min<long long>(drawnOf(line).length, timeCount(line, *time));
         for (long long k = line.grid.columns->first; k <= line.grid.columns->last; ++k) {
-            edges.push_back(
-                static_cast<double>(before(*time, count, ascending, line.grid.columns->edge(k))));
+            edges.push_back(static_cast<double>(
+                timeBefore(line, *time, count, line.grid.columns->edge(k), false)));
         }
         if (!ascending) {
             std::reverse(edges.begin(), edges.end());
         }
     }
     ColumnFold fold;
-    foldColumns(line.pyramid, edges, fold);
+    foldColumns(drawnOf(line), edges, fold);
     line.foldValues = std::move(fold.values);
     line.foldXs.resize(fold.positions.size());
     for (std::size_t i = 0; i < fold.positions.size(); ++i) {
@@ -1336,9 +1944,7 @@ bool Plot::foldLog(Line& line) const
             line.foldXs[i] = startOf(line) + p * stepOf(line);
         }
         else {
-            const auto index = static_cast<std::size_t>(std::max(p, 0.0));
-            line.foldXs[i] =
-                index < time->size() ? (*time)[index] : std::numeric_limits<double>::quiet_NaN();
+            line.foldXs[i] = timeAt(line, *time, static_cast<long long>(std::max(p, 0.0)), false);
         }
     }
     line.foldSummarised = fold.summarised;
@@ -1351,7 +1957,7 @@ PlotLine Plot::drawLine(int line) const
 {
     const Line& held = at(line);
     PlotLine drawn;
-    if (!held.finished || held.pyramid.empty() || held.kind != LineKind::Line) {
+    if (!drawable(held) || drawnOf(held).empty() || held.kind != LineKind::Line) {
         return drawn;
     }
     auto& line_ = const_cast<Line&>(held);
@@ -1364,12 +1970,17 @@ PlotLine Plot::drawLine(int line) const
     }
     foldSummary(line_);
     foldCloser(line_);
+    if (held.window.has_value() && held.readTime) {
+        // The elements of a strided time base under the run drawn, so that the
+        // axis this line is drawn against, asked next, is exact across it.
+        armViewTime(held, held.window->first, held.window->first + held.window->span + 1);
+    }
     if (held.window.has_value()) {
         double low = 0.0;
         double high = 0.0;
         if (positionsOf(held, viewLow_, viewHigh_, low, high) &&
-            held.window->covers(std::clamp(low, 0.0, static_cast<double>(held.length)),
-                                std::clamp(high, 0.0, static_cast<double>(held.length)))) {
+            held.window->covers(std::clamp(low, 0.0, static_cast<double>(drawnOf(held).length)),
+                                std::clamp(high, 0.0, static_cast<double>(drawnOf(held).length)))) {
             drawn.values = held.closer.data();
             drawn.count = static_cast<long long>(held.closer.size());
             drawn.positionStart = static_cast<double>(held.window->first);
@@ -1395,29 +2006,31 @@ PlotLine Plot::drawLine(int line) const
 DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
 {
     const Line& held = at(line);
-    if (!held.finished || held.pyramid.empty() || grid.count <= 0 || held.kind != LineKind::Line) {
+    if (!drawable(held) || drawnOf(held).empty() || grid.count <= 0 ||
+        held.kind != LineKind::Line) {
         return {};
     }
-    const std::vector<double>* time = timeOf(held);
-    bool ascending = true;
-    long long count = held.length;
+    const TimeBase* time = timeOf(held);
+    long long count = drawnOf(held).length;
     if (time != nullptr) {
         // A time base that doubles back has no column a run of elements could
         // be: the samples of one pixel are from all over the line.
-        if (!(time == &held.time ? held.timeSorted : timeSorted_)) {
+        if (!timeSorted(held, *time)) {
             return {};
         }
-        ascending = time == &held.time ? held.timeAscending : timeAscending_;
-        count = std::min<long long>(held.length, static_cast<long long>(time->size()));
+        count = std::min<long long>(drawnOf(held).length, timeCount(held, *time));
     }
     // The element an edge falls before. Each element is in exactly one column,
     // whichever way the line runs along x: a line running right to left has
     // its elements in descending order across the columns, and the same run of
-    // them lies between two edges.
+    // them lies between two edges. A time base read at a stride knows an edge
+    // only to within it outside its elements read about the view, and a bar
+    // is not drawn from a guess: the line is stroked there.
+    bool approximate = false;
     const auto elementAt = [&](long long k) {
         const double x = grid.edge(k);
         if (time != nullptr) {
-            return before(*time, count, ascending, x);
+            return timeBefore(held, *time, count, x, false, &approximate);
         }
         const double position = std::ceil((x - startOf(held)) / stepOf(held));
         return static_cast<long long>(std::clamp(position, 0.0, static_cast<double>(count)));
@@ -1457,11 +2070,14 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
     // under a sample a pixel, the sparse end of a logarithmic axis, and a
     // pause in a time base. One narrower than a base bucket would come out as
     // that bucket, wider than itself, and its neighbours would too.
-    const long long base = held.pyramid.baseBucket();
+    const long long base = drawnOf(held).baseBucket();
     const auto fresh = static_cast<std::size_t>(to - from);
     std::vector<long long> edges(fresh + 1);
     for (std::size_t i = 0; i <= fresh; ++i) {
         edges[i] = elementAt(grid.first + from + static_cast<long long>(i));
+    }
+    if (approximate) {
+        return {};
     }
     const auto undrawable = [&](long long first, long long last) {
         return first > 0 && last < count && last - first < base;
@@ -1486,7 +2102,7 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
                     ? kColumnThin
                     : (first < last && (first == 0 || last == count) ? kColumnCut : kColumnWhole);
             if (first < last && held.barKinds[column] != kColumnThin) {
-                const Extremes found = extremesOver(held.pyramid, first, last);
+                const Extremes found = extremesOver(drawnOf(held), first, last);
                 if (found.found()) {
                     low = found.lowest;
                     high = found.highest;
@@ -1529,12 +2145,25 @@ PlotAxis Plot::drawAxis(int line) const
     PlotAxis axis;
     axis.start = startOf(held);
     axis.step = stepOf(held);
-    if (const std::vector<double>* time = timeOf(held)) {
-        // Held whole, so a position is an element and its x is that element's
-        // time, exactly.
+    if (const TimeBase* time = timeOf(held)) {
+        // Held whole -- as values, or in stretches given back exactly -- so a
+        // position is an element and its x is that element's time, exactly.
         axis.values = time->data();
-        axis.count = static_cast<long long>(time->size());
+        axis.time = axis.values == nullptr ? time : nullptr;
+        axis.count = time->size();
         axis.valueStep = 1.0;
+        if (time == &held.time && held.readTime && held.readTime->stride > 1) {
+            // Read at a stride: its samples are an axis summarised as the
+            // viewer's are, a position taking the nearest, and the elements
+            // read about the view are its closer run, exact.
+            axis.valueStep = static_cast<double>(held.readTime->stride);
+            if (!held.viewTime.empty()) {
+                axis.closerValues = held.viewTime.data();
+                axis.closerCount = static_cast<long long>(held.viewTime.size());
+                axis.closerStart = static_cast<double>(held.viewTimeFirst);
+                axis.closerStep = 1.0;
+            }
+        }
     }
     return axis;
 }

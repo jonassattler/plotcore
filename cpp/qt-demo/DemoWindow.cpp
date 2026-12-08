@@ -6,6 +6,7 @@
 #include "Signals.hpp"
 
 #include "plotcore/Palettes.hpp"
+#include "plotcore/Svg.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -32,11 +33,14 @@
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QXmlStreamReader>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <memory>
 #include <numbers>
 
 namespace demo {
@@ -258,7 +262,17 @@ QWidget* DemoWindow::dataPanel()
 
     stream_ = new QPushButton(QStringLiteral("Stream five million samples"));
     connect(stream_, &QPushButton::clicked, this, &DemoWindow::startStream);
-    form->addRow(QString(), stream_);
+    arriving_ = new QCheckBox(QStringLiteral("drawn as it arrives"));
+    arriving_->setToolTip(
+        QStringLiteral("What has arrived of a line, on an axis of its whole length"));
+    connect(arriving_, &QCheckBox::toggled, this, [this](bool on) {
+        plot_->figure().plot().setDrawArriving(on);
+        plot_->update();
+    });
+    auto* streaming = new QHBoxLayout;
+    streaming->addWidget(stream_, 1);
+    streaming->addWidget(arriving_);
+    form->addRow(QString(), streaming);
 
     auto* open = new QPushButton(QStringLiteral("Open .npy or CSV…"));
     connect(open, &QPushButton::clicked, this, &DemoWindow::openFile);
@@ -746,8 +760,8 @@ QWidget* DemoWindow::kindsPanel()
     connect(linesByValue_, &QCheckBox::toggled, this, &DemoWindow::colourLinesByValue);
     form->addRow(QStringLiteral("Lines on the colour axis"), linesByValue_);
     auto* add = new QHBoxLayout;
-    const char* const kinds[] = {"A contour", "A histogram", "A band", "A map"};
-    for (int which = 0; which < 4; ++which) {
+    const char* const kinds[] = {"A contour", "A histogram", "A band", "A map", "An envelope"};
+    for (int which = 0; which < 5; ++which) {
         auto* button = new QPushButton(QString::fromUtf8(kinds[which]));
         connect(button, &QPushButton::clicked, this, [this, which] { addKind(which); });
         add->addWidget(button);
@@ -830,6 +844,25 @@ void DemoWindow::addKind(int which)
         const int line = plot.addBand(low.data(), high.data(), n, "band");
         plot.setLineIndexAxis(line, x0, w / (n - 1));
     }
+    else if (which == 4) {
+        // Five runs of a damped wave, each on an index axis of its own across
+        // the view, and their envelope: the least and the greatest they have
+        // in each column, whatever x each is on, and their mean through it.
+        constexpr int n = 600;
+        std::vector<int> members;
+        for (int run = 0; run < 5; ++run) {
+            std::vector<double> values(n);
+            for (int i = 0; i < n; ++i) {
+                const double u = static_cast<double>(i) / (n - 1);
+                values[static_cast<std::size_t>(i)] =
+                    my + 0.3 * h * std::exp(-2.0 * u) * std::sin(turn * (3.0 + 0.2 * run) * u);
+            }
+            const int line = plot.addLine(values.data(), n, "run " + std::to_string(run + 1));
+            plot.setLineIndexAxis(line, x0 + 0.05 * w, w * (0.8 + 0.03 * run) / (n - 1));
+            members.push_back(line);
+        }
+        plot.addEnvelope(members, "envelope", true);
+    }
     else {
         // A model's value over two inputs on 40 by 30 nodes, over most of
         // the view.
@@ -883,9 +916,20 @@ void DemoWindow::finerMap()
 void DemoWindow::removeKinds()
 {
     plotcore::Figure& figure = plot_->figure();
-    for (int i = figure.plot().lineCount() - 1; i >= 0; --i) {
+    // Every kind but a line and a scatter, and the runs an envelope was added
+    // with.
+    std::vector<bool> going(static_cast<std::size_t>(figure.plot().lineCount()));
+    for (int i = 0; i < figure.plot().lineCount(); ++i) {
         const plotcore::LineKind kind = figure.plot().kind(i);
         if (kind != plotcore::LineKind::Line && kind != plotcore::LineKind::Points) {
+            going[static_cast<std::size_t>(i)] = true;
+        }
+        for (const int member : figure.plot().envelopeOf(i)) {
+            going[static_cast<std::size_t>(member)] = true;
+        }
+    }
+    for (int i = figure.plot().lineCount() - 1; i >= 0; --i) {
+        if (going[static_cast<std::size_t>(i)]) {
             figure.removeLine(i);
         }
     }
@@ -1073,7 +1117,12 @@ QWidget* DemoWindow::viewPanel()
     form->addRow(QStringLiteral("Picture"), size);
     auto* picture = new QPushButton(QStringLiteral("Export PNG…"));
     connect(picture, &QPushButton::clicked, this, &DemoWindow::exportPicture);
-    form->addRow(QString(), picture);
+    auto* svg = new QPushButton(QStringLiteral("Export SVG…"));
+    connect(svg, &QPushButton::clicked, this, &DemoWindow::exportSvg);
+    auto* exports = new QHBoxLayout;
+    exports->addWidget(picture);
+    exports->addWidget(svg);
+    form->addRow(QString(), exports);
     return panel;
 }
 
@@ -1173,10 +1222,12 @@ void DemoWindow::openFile()
 void DemoWindow::startStream()
 {
     // A line that arrives in pieces is folded as it lands and drawn once it
-    // is whole -- what a reader of a socket or a slow file would do.
+    // is whole -- or as it lands, while it is drawn as it arrives -- what a
+    // reader of a socket or a slow file would do. Its place is reserved first
+    // and its length given with its first piece, as a reader that learns a
+    // line's length from its first block would.
     streamValues_ = randomWalk(5'000'000, 77).values;
-    streamLine_ =
-        plot_->figure().plot().beginLine(static_cast<long long>(streamValues_.size()), "streamed");
+    streamLine_ = plot_->figure().plot().reserveLine("streamed");
     streamAt_ = 0;
     stream_->setEnabled(false);
     streamTimer_.start();
@@ -1192,10 +1243,16 @@ void DemoWindow::streamStep()
         stream_->setEnabled(true);
         return;
     }
+    if (streamAt_ == 0) {
+        plot.beginReservedLine(streamLine_, static_cast<long long>(streamValues_.size()));
+    }
     const long long count =
         std::min<long long>(piece, static_cast<long long>(streamValues_.size()) - streamAt_);
     plot.appendToLine(streamLine_, streamValues_.data() + streamAt_, count);
     streamAt_ += count;
+    if (plot.drawArriving()) {
+        plot_->update();
+    }
     status_->setText(QStringLiteral("streaming: %1 of %2")
                          .arg(streamAt_)
                          .arg(static_cast<long long>(streamValues_.size())));
@@ -1480,7 +1537,8 @@ void DemoWindow::refreshLines()
         }
         auto* time = new QComboBox;
         time->addItems({QStringLiteral("shared"), QStringLiteral("own, steady"),
-                        QStringLiteral("own, wandering"), QStringLiteral("own index axis")});
+                        QStringLiteral("own, wandering"), QStringLiteral("own index axis"),
+                        QStringLiteral("own, wandering, read")});
         time->setProperty("line", i);
         connect(time, &QComboBox::currentIndexChanged, this, [this, i](int mode) {
             plotcore::Plot& p = plot_->figure().plot();
@@ -1491,6 +1549,17 @@ void DemoWindow::refreshLines()
                 // An even axis of its own, which holds nothing: a run of a
                 // study with a step of its own.
                 p.setLineIndexAxis(i, 0.0, 0.0005 * (i + 1));
+            }
+            else if (mode == 4) {
+                // The wandering time, read through a reader as a file would be
+                // rather than handed over: held in stretches, or at a stride
+                // under a tight budget with the run in view read again.
+                auto t = std::make_shared<std::vector<double>>(irregularTime(p.length(i), 11u + i));
+                p.setLineTimeReader(i, static_cast<long long>(t->size()),
+                                    [t](long long first, long long count, double* out) {
+                                        std::copy_n(t->data() + first, count, out);
+                                        return true;
+                                    });
             }
             else {
                 const std::vector<double> t = mode == 1 ? regularTime(p.length(i), 0.0005)
@@ -1747,6 +1816,39 @@ void DemoWindow::exportPicture()
     }
 }
 
+std::string DemoWindow::svgPicture(double width, double height) const
+{
+    plotcore::SceneRequest request;
+    request.picture = true;
+    request.width = width;
+    request.height = height;
+    request.pixelRatio = 1.0;
+    plotcore::SvgOptions options = plotcore::SvgOptions::of(plot_->figure().style());
+    options.family = "'" + plot_->font().family().toStdString() + "', sans-serif";
+    return plotcore::svgOf(plot_->figure().scene(request), options);
+}
+
+void DemoWindow::exportSvg()
+{
+    const QString path =
+        QFileDialog::getSaveFileName(this, QStringLiteral("Export SVG"), QStringLiteral("plot.svg"),
+                                     QStringLiteral("SVG (*.svg)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    // The size the picture is laid out at, in the pane's pixels: a file has
+    // no pixels of its own, so the scale the PNG is written at is not one.
+    const std::string svg = svgPicture(exportWidth_->value() / exportScale_->value(),
+                                       exportHeight_->value() / exportScale_->value());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) ||
+        file.write(svg.data(), static_cast<qint64>(svg.size())) !=
+            static_cast<qint64>(svg.size())) {
+        QMessageBox::warning(this, QStringLiteral("Cannot export"),
+                             QStringLiteral("Could not write %1.").arg(path));
+    }
+}
+
 // --- the self-test ------------------------------------------------------------------------------
 
 int DemoWindow::selfTest(const QString& picture)
@@ -1928,6 +2030,11 @@ int DemoWindow::selfTest(const QString& picture)
     stacked_->setChecked(false);
     qobject_cast<QComboBox*>(lines_->cellWidget(1, OwnTime))->setCurrentIndex(2);
     check(plot_->figure().plot().hasTime(1), "a time of its own");
+    const plotcore::Span wandering = plot_->figure().plot().xExtent(1);
+    qobject_cast<QComboBox*>(lines_->cellWidget(1, OwnTime))->setCurrentIndex(4);
+    check(plot_->figure().plot().hasTime(1) && plot_->figure().plot().xExtent(1) == wandering &&
+              frame().lines.size() == 8,
+          "a time of its own, read through a reader");
     xAxis_->setCurrentIndex(3);
     check(frame().lines.size() == 8, "a shared time that wanders");
     xAxis_->setCurrentIndex(0);
@@ -2112,10 +2219,43 @@ int DemoWindow::selfTest(const QString& picture)
 
     // Streamed in pieces.
     startStream();
+    const int wholeStream = streamLine_;
     while (streamTimer_.isActive()) {
         streamStep();
     }
     check(frame().lines.size() == 9, "a line streamed in pieces is drawn once it is whole");
+    // The same again, drawn as it arrives: a tenth of it in, on the axis of
+    // the whole of it -- so a tenth of the way to where the first one ends.
+    arriving_->setChecked(true);
+    plot_->figure().resetView();
+    startStream();
+    const int streamed = streamLine_;
+    while (streamTimer_.isActive() && streamAt_ < 500'000) {
+        streamStep();
+    }
+    const plotcore::Scene arriving = frame();
+    const auto right = [&](int line) {
+        double far = std::numeric_limits<double>::quiet_NaN();
+        for (const plotcore::DrawnLine& drawn : arriving.lines) {
+            if (drawn.line != line) {
+                continue;
+            }
+            for (const std::vector<plotcore::Point>& run : drawn.runs) {
+                for (const plotcore::Point& point : run) {
+                    far = std::isnan(far) ? point.x() : std::max(far, point.x());
+                }
+            }
+        }
+        return far;
+    };
+    const double share =
+        (right(streamed) - arriving.area.x) / (right(wholeStream) - arriving.area.x);
+    check(share > 0.05 && share < 0.2,
+          "a line drawn as it arrives, on the axis of its whole length");
+    while (streamTimer_.isActive()) {
+        streamStep();
+    }
+    arriving_->setChecked(false);
 
     // Scatters: a million points drawn as an image of the pane; a spiral of
     // colours of its own as markers; a click that selects; a band that
@@ -2297,6 +2437,12 @@ int DemoWindow::selfTest(const QString& picture)
           "a histogram filled under its outline");
     check(band != nullptr && !band->area.empty() && band->runs.empty(),
           "a band filled between its curves");
+    press(QStringLiteral("An envelope"));
+    const plotcore::Scene enveloped = frame();
+    check(enveloped.lines.size() == kinds.lines.size() + 6 &&
+              enveloped.lines.back().kind == plotcore::LineKind::Band &&
+              !enveloped.lines.back().area.empty() && !enveloped.lines.back().runs.empty(),
+          "an envelope of the lines, their mean through it");
     check(map != nullptr && map->image.has_value() && kinds.colourAxis.has_value(),
           "a map as an image of tiles, on the colour axis");
     const auto mapPixels = [&]() -> std::vector<std::uint8_t> {
@@ -2336,6 +2482,43 @@ int DemoWindow::selfTest(const QString& picture)
     if (!picture.isEmpty()) {
         check(image.save(picture), "...written to a file");
     }
+
+    // The same picture as a file: a document that reads, the size it was
+    // laid out at, a stroke for each run and its text in the widget's font.
+    const std::string svg = svgPicture(800, 500);
+    QXmlStreamReader xml(QByteArray::fromStdString(svg));
+    std::map<QString, int> elements;
+    QString root;
+    QString width;
+    QString family;
+    while (!xml.atEnd()) {
+        if (xml.readNext() == QXmlStreamReader::StartElement) {
+            const QString name = xml.name().toString();
+            if (root.isEmpty()) {
+                root = name;
+                width = xml.attributes().value(QStringLiteral("width")).toString();
+            }
+            if (name == QStringLiteral("text") && family.isEmpty()) {
+                family = xml.attributes().value(QStringLiteral("font-family")).toString();
+            }
+            ++elements[name];
+        }
+    }
+    check(!xml.hasError() && root == QStringLiteral("svg") && width == QStringLiteral("800"),
+          "the picture as SVG, a document that reads");
+    int runs = 0;
+    int images = 0;
+    for (const plotcore::DrawnLine& line : plot_->figure().scene().lines) {
+        for (const auto& run : line.runs) {
+            runs += run.size() >= 2 ? 1 : 0;
+        }
+        images += line.image.has_value() ? 1 : 0;
+    }
+    check(elements[QStringLiteral("polyline")] == runs &&
+              elements[QStringLiteral("image")] == images && runs + images > 0 &&
+              elements[QStringLiteral("text")] > 5,
+          "...a stroke a run, an image a dense scatter, and the frame's text");
+    check(family.contains(plot_->font().family()), "...set in the widget's font");
 
     QTextStream(stdout) << (failed == 0 ? "all checks passed\n" : "checks failed\n");
     return failed;

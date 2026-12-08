@@ -300,6 +300,10 @@ class Scene:
     band: Optional[Rect] = None
     #: The colour bar, while it is drawn.
     colour_axis: Optional[ColourAxis] = None
+    #: What the lines are at, and whether they were left out because they are
+    #: the ones the caller said it kept (Figure.scene's `lines_held`).
+    lines_generation: int = 0
+    lines_left_out: bool = False
 
     @property
     def texts(self) -> List[Mark]:
@@ -390,6 +394,8 @@ def copy_scene(handle) -> Scene:
         view=(x0.value, x1.value, y0.value, y1.value),
         message=_text(lib.plotcore_scene_message(handle)),
         message_title=_text(lib.plotcore_scene_message_title(handle)),
+        lines_generation=int(lib.plotcore_scene_lines_generation(handle)),
+        lines_left_out=bool(lib.plotcore_scene_lines_left_out(handle)),
     )
     info = _native.LineInfo()
     for index in range(lib.plotcore_scene_line_count(handle)):

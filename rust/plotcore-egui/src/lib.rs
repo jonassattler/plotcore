@@ -83,6 +83,28 @@ pub struct PlotView {
     pictures: Pictures,
     selection: u64,
     label: Option<String>,
+    painted: Option<Painted>,
+    asked: u64,
+}
+
+/// What a view keeps of the frame it painted last, so that it paints it again
+/// rather than asking for it again: the figure's generation and the lines' at
+/// the time, where and how they were painted, and the lines' shapes.
+///
+/// 6.9 of docs/metasim-needs.md. A figure shown was asked for its scene in
+/// every frame, and 200 lines of 500 points cost 8.4 ms of plotcore's time,
+/// past an 8 ms frame, whether anything had moved or not -- metasim-predict
+/// drew more than 50 runs as their envelope for it, and a page of 36 figures
+/// or of two or three paid it for each. Now a frame in which nothing changed
+/// asks for nothing, and one in which only the pointer moved asks for a scene
+/// without its lines and paints the lines' shapes it kept.
+struct Painted {
+    generation: u64,
+    lines: u64,
+    offset: Vec2,
+    strokes: Strokes,
+    pixels_per_point: f32,
+    shapes: Vec<Shape>,
 }
 
 /// What a wheel notch is in egui's units, as Qt counts it: 120 eighths of a
@@ -137,7 +159,15 @@ impl PlotView {
             pictures: Pictures::default(),
             selection: 0,
             label: None,
+            painted: None,
+            asked: 0,
         }
+    }
+
+    /// How many scenes this view has asked its figure for: a frame in which
+    /// nothing changed asks for none.
+    pub fn scenes_asked(&self) -> u64 {
+        self.asked
     }
 
     /// The name the plot is found by -- by a screen reader, and by a test
@@ -296,18 +326,48 @@ impl PlotView {
             }
         }
 
-        let request = SceneRequest { forms: forms(self.strokes), ..SceneRequest::default() };
-        if let Ok(scene) = self.figure.scene_for(&request) {
+        let painter = ui.painter_at(rect);
+        let offset = rect.min.to_vec2();
+        let pixels_per_point = ctx.pixels_per_point();
+        let strokes = self.strokes;
+        let placed = |p: &Painted| {
+            p.offset == offset && p.strokes == strokes && p.pixels_per_point == pixels_per_point
+        };
+        let generation = self.figure.generation();
+        let unchanged = self.last.is_some()
+            && self.painted.as_ref().is_some_and(|p| p.generation == generation && placed(p));
+        if !unchanged {
+            // The lines held, which the figure leaves out while they are what
+            // it would draw in these forms.
+            let held = self.painted.as_ref().map_or(0, |p| p.lines);
+            let request =
+                SceneRequest { forms: forms(strokes), lines_held: held, ..SceneRequest::default() };
+            self.asked += 1;
+            if let Ok(mut scene) = self.figure.scene_for(&request) {
+                let kept = scene.lines_left_out && self.last.is_some();
+                if kept {
+                    // The scene is the whole frame for last_scene: its lines are
+                    // the ones held, and go on being.
+                    scene.lines = self.last.take().map(|last| last.lines).unwrap_or_default();
+                }
+                let shapes = match self.painted.take() {
+                    Some(painted) if kept && placed(&painted) => painted.shapes,
+                    _ => line_shapes(&painter, offset, &scene, strokes, &mut self.pictures),
+                };
+                self.painted = Some(Painted {
+                    generation: self.figure.generation(),
+                    lines: scene.lines_generation,
+                    offset,
+                    strokes,
+                    pixels_per_point,
+                    shapes,
+                });
+                self.last = Some(scene);
+            }
+        }
+        if let (Some(scene), Some(painted)) = (&self.last, &self.painted) {
             let fonts = TextRole::ALL.map(|role| self.font(role));
-            paint_scene(
-                &ui.painter_at(rect),
-                rect.min.to_vec2(),
-                &scene,
-                &fonts,
-                self.strokes,
-                &mut self.pictures,
-            );
-            self.last = Some(scene);
+            paint_frame(&painter, offset, scene, &fonts, &painted.shapes);
         }
         if let Some(label) = &self.label {
             let enabled = ui.is_enabled();
@@ -384,22 +444,37 @@ fn paint_marker(
     edge: f64,
     ink: Color32,
 ) {
+    let mut shapes = Vec::with_capacity(2);
+    marker_shapes(&mut shapes, centre, shape, filled, radius, edge, ink);
+    painter.extend(shapes);
+}
+
+/// The same marker as shapes, for a list that is kept and painted again.
+fn marker_shapes(
+    out: &mut Vec<Shape>,
+    centre: Pos2,
+    shape: MarkerShape,
+    filled: bool,
+    radius: f64,
+    edge: f64,
+    ink: Color32,
+) {
     let (r, e) = (radius as f32, edge as f32);
     let bar = Stroke::new(e, ink);
     let side = r * MARKER_SQUARE as f32;
     match shape {
         MarkerShape::Circle if filled => {
-            painter.circle_filled(centre, r, ink);
+            out.push(Shape::circle_filled(centre, r, ink));
         }
         MarkerShape::Circle => {
-            painter.circle_stroke(centre, r - e / 2.0, bar);
+            out.push(Shape::circle_stroke(centre, r - e / 2.0, bar));
         }
         MarkerShape::Square => {
             let square = Rect::from_center_size(centre, Vec2::splat(2.0 * side));
             if filled {
-                painter.rect_filled(square, CornerRadius::ZERO, ink);
+                out.push(Shape::rect_filled(square, CornerRadius::ZERO, ink));
             } else {
-                painter.rect_stroke(square, CornerRadius::ZERO, bar, StrokeKind::Inside);
+                out.push(Shape::rect_stroke(square, CornerRadius::ZERO, bar, StrokeKind::Inside));
             }
         }
         MarkerShape::Diamond => {
@@ -414,18 +489,30 @@ fn paint_marker(
                 centre + Vec2::new(-reach, 0.0),
             ];
             if filled {
-                painter.add(Shape::convex_polygon(corners, ink, Stroke::NONE));
+                out.push(Shape::convex_polygon(corners, ink, Stroke::NONE));
             } else {
-                painter.add(Shape::closed_line(corners, bar));
+                out.push(Shape::closed_line(corners, bar));
             }
         }
         MarkerShape::Plus => {
-            painter.line_segment([centre - Vec2::new(r, 0.0), centre + Vec2::new(r, 0.0)], bar);
-            painter.line_segment([centre - Vec2::new(0.0, r), centre + Vec2::new(0.0, r)], bar);
+            out.push(Shape::line_segment(
+                [centre - Vec2::new(r, 0.0), centre + Vec2::new(r, 0.0)],
+                bar,
+            ));
+            out.push(Shape::line_segment(
+                [centre - Vec2::new(0.0, r), centre + Vec2::new(0.0, r)],
+                bar,
+            ));
         }
         MarkerShape::Cross => {
-            painter.line_segment([centre - Vec2::new(r, r), centre + Vec2::new(r, r)], bar);
-            painter.line_segment([centre + Vec2::new(-r, r), centre + Vec2::new(r, -r)], bar);
+            out.push(Shape::line_segment(
+                [centre - Vec2::new(r, r), centre + Vec2::new(r, r)],
+                bar,
+            ));
+            out.push(Shape::line_segment(
+                [centre + Vec2::new(-r, r), centre + Vec2::new(r, -r)],
+                bar,
+            ));
         }
     }
 }
@@ -513,21 +600,57 @@ pub fn paint_scene(
     strokes: Strokes,
     pictures: &mut Pictures,
 ) {
+    let lines = line_shapes(painter, offset, scene, strokes, pictures);
+    paint_frame(painter, offset, scene, fonts, &lines);
+}
+
+/// The scene around its lines: the ground, what is under the lines, `lines`
+/// -- the shapes [`line_shapes`] made of them, for this scene or for the lines
+/// it left out because they were held -- and what is over them.
+pub fn paint_frame(
+    painter: &Painter,
+    offset: Vec2,
+    scene: &Scene,
+    fonts: &[FontId; ROLES],
+    lines: &[Shape],
+) {
     let whole =
         Rect::from_min_size(offset.to_pos2(), Vec2::new(scene.width as f32, scene.height as f32));
     if scene.ground.alpha > 0.0 {
         painter.rect_filled(whole, CornerRadius::ZERO, colour(scene.ground));
     }
-    let area = Rect::from_min_size(
-        pos(offset, scene.area.x, scene.area.y),
-        Vec2::new(scene.area.width as f32, scene.area.height as f32),
-    );
-    let pane = painter.with_clip_rect(area);
+    let pane = painter.with_clip_rect(pane_rect(offset, scene));
     for mark in &scene.under {
         paint_mark(painter, &pane, offset, mark, fonts);
     }
+    // A mesh is an Arc: painted again, it is shared, not copied.
+    pane.extend(lines.iter().cloned());
+    for mark in &scene.over {
+        paint_mark(painter, &pane, offset, mark, fonts);
+    }
+}
 
+fn pane_rect(offset: Vec2, scene: &Scene) -> Rect {
+    Rect::from_min_size(
+        pos(offset, scene.area.x, scene.area.y),
+        Vec2::new(scene.area.width as f32, scene.area.height as f32),
+    )
+}
+
+/// The shapes a scene's lines are painted as, in order, for a painter clipped
+/// to the pane: every map's image, then every line's area, then every line --
+/// its bars, its stroke and its markers, a scatter's image in its place among
+/// them. What [`PlotView`] keeps and paints again while the lines are the ones
+/// it holds.
+pub fn line_shapes(
+    painter: &Painter,
+    offset: Vec2,
+    scene: &Scene,
+    strokes: Strokes,
+    pictures: &mut Pictures,
+) -> Vec<Shape> {
     // A map's image is the ground, under every area and every line.
+    let mut shapes = Vec::new();
     let mut slot = 0;
     let mut blit = |image: &Image, slot: usize| {
         // On the device pixels it was painted for: its corner is one, and the
@@ -540,11 +663,11 @@ pub fn paint_scene(
         );
         let texture = pictures.texture(painter.ctx(), slot, image);
         let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        pane.image(texture, at, whole, Color32::WHITE);
+        Shape::image(texture, at, whole, Color32::WHITE)
     };
     for line in &scene.lines {
         if let (LineKind::Grid, Some(image)) = (line.kind, &line.image) {
-            blit(image, slot);
+            shapes.push(blit(image, slot));
             slot += 1;
         }
     }
@@ -564,18 +687,23 @@ pub fn paint_scene(
     }
     if !areas.vertices.is_empty() {
         areas.indices = (0..areas.vertices.len() as u32).collect();
-        pane.add(Shape::mesh(areas));
+        shapes.push(Shape::mesh(areas));
     }
 
     for line in &scene.lines {
         let ink = colour(line.colour);
         if let Some(image) = line.image.as_ref().filter(|_| line.kind != LineKind::Grid) {
             // A dense scatter, in its place among the lines.
-            blit(image, slot);
+            shapes.push(blit(image, slot));
             slot += 1;
         }
         if !line.bars.is_empty() {
-            pane.add(Shape::mesh(bars_mesh(&line.bars, offset, ink, painter.pixels_per_point())));
+            shapes.push(Shape::mesh(bars_mesh(
+                &line.bars,
+                offset,
+                ink,
+                painter.pixels_per_point(),
+            )));
         }
         match strokes {
             Strokes::Triangles => {
@@ -584,12 +712,12 @@ pub fn paint_scene(
                     mesh.colored_vertex(pos(offset, p[0], p[1]), ink);
                 }
                 mesh.indices = (0..mesh.vertices.len() as u32).collect();
-                pane.add(Shape::mesh(mesh));
+                shapes.push(Shape::mesh(mesh));
             }
             Strokes::Feathered => {
                 for run in &line.runs {
                     let points: Vec<Pos2> = run.iter().map(|p| pos(offset, p[0], p[1])).collect();
-                    pane.add(Shape::line(points, Stroke::new(line.width as f32, ink)));
+                    shapes.push(Shape::line(points, Stroke::new(line.width as f32, ink)));
                 }
             }
         }
@@ -598,8 +726,8 @@ pub fn paint_scene(
         let own = line.marker_colours.len() == line.markers.len();
         for (k, m) in line.markers.iter().enumerate() {
             let fill = if own { colour(line.marker_colours[k]) } else { ink };
-            paint_marker(
-                &pane,
+            marker_shapes(
+                &mut shapes,
                 pos(offset, m[0], m[1]),
                 line.marker_shape,
                 line.marker_filled,
@@ -610,9 +738,7 @@ pub fn paint_scene(
         }
     }
 
-    for mark in &scene.over {
-        paint_mark(painter, &pane, offset, mark, fonts);
-    }
+    shapes
 }
 
 /// A run of device pixels from `from` to `to`, as the whole-pixel stretch of it
@@ -998,5 +1124,46 @@ mod tests {
         assert_eq!((reading.x, reading.y), (120.0, values[120]));
         frame(&ctx, &mut view, vec![Event::PointerGone]);
         assert!(view.last_scene().unwrap().reading.is_none());
+    }
+
+    #[test]
+    fn a_frame_in_which_nothing_changed_asks_for_nothing_and_paints_the_same() {
+        let ctx = egui::Context::default();
+        let lines: Vec<Vec<f64>> = (0..200)
+            .map(|k| (0..500).map(|i| (f64::from(i) * 0.01 + f64::from(k)).sin()).collect())
+            .collect();
+        let mut view = view_of(&lines);
+        let first = frame(&ctx, &mut view, vec![]);
+        assert_eq!((view.scenes_asked(), view.figure.lines_drawn()), (1, 1));
+        // Nine frames more, and nothing changed: no scene, and the same shapes.
+        for _ in 0..9 {
+            let again = frame(&ctx, &mut view, vec![]);
+            assert_eq!(again.len(), first.len());
+        }
+        assert_eq!((view.scenes_asked(), view.figure.lines_drawn()), (1, 1));
+        assert_eq!(view.last_scene().unwrap().lines.len(), 200);
+    }
+
+    #[test]
+    fn a_pointer_that_moves_lays_out_the_reading_and_not_the_lines() {
+        let ctx = egui::Context::default();
+        let values: Vec<f64> = (0..300).map(|i| 10.0 + 0.5 * f64::from(i)).collect();
+        let mut view = view_of(&[values.clone(), values.iter().map(|v| v * 2.0).collect()]);
+        frame(&ctx, &mut view, vec![]);
+        let drawn = view.figure.lines_drawn();
+        for k in [60, 120, 180] {
+            let [x, y] = view.last_scene().unwrap().lines[0].runs[0][k];
+            frame(&ctx, &mut view, vec![Event::PointerMoved(Pos2::new(x as f32, y as f32))]);
+            let scene = view.last_scene().unwrap();
+            // Read off the lines held, as it would be off lines drawn again.
+            let reading = scene.reading.clone().expect("a reading");
+            assert_eq!((reading.x, reading.y), (k as f64, values[k]));
+            assert_eq!(scene.lines.len(), 2, "the lines held are the frame's lines");
+        }
+        assert_eq!(view.figure.lines_drawn(), drawn, "the pointer drew no lines");
+        // A change to what is drawn draws them again.
+        view.figure.set_bool("markers", false).unwrap();
+        frame(&ctx, &mut view, vec![]);
+        assert_eq!(view.figure.lines_drawn(), drawn + 1);
     }
 }

@@ -139,56 +139,60 @@ bool fitToBudget(LinePyramid& pyramid, long long budget)
     return true;
 }
 
+namespace {
+
+constexpr long long kLevelFactor = 1LL << kPyramidOctaves;
+
+/// Fold the buckets [from, to) of `level` out of `below`, the level under it,
+/// which `level` is already sized for. What buildLevels does a range at a
+/// time, and PyramidBuilder::sofar a level's last buckets at a time.
+void foldLevelRange(const PyramidLevel& below, PyramidLevel& level, long long from, long long to)
+{
+    const double* source = below.values.data();
+    const double* sourceAt = below.at.data();
+    const long long sourceBuckets = below.buckets();
+    double* out = level.values.data();
+    double* outAt = level.at.data();
+    const long long first = from * kLevelFactor;
+    const long long count = std::min(to * kLevelFactor, sourceBuckets) - first;
+    if (count <= 0) {
+        return;
+    }
+    if (below.bucket == 1) {
+        // The element after this piece is the seam of its last bucket, and it
+        // is in the base whatever thread folds the piece after it.
+        const long long end = first + count;
+        reduceBucketsLocatedInto(
+            source + first, count, kLevelFactor, first, out + from * 2, outAt + from * 2,
+            end < sourceBuckets ? source[end] : std::numeric_limits<double>::quiet_NaN());
+    }
+    else {
+        coarsenEnvelopeLocatedInto(source + first * 2, sourceAt + first * 2, count, kLevelFactor,
+                                   out + from * 2, outAt + from * 2);
+    }
+}
+
+} // namespace
+
 void buildLevels(LinePyramid& pyramid)
 {
     if (pyramid.levels.empty()) {
         return;
     }
-    constexpr long long factor = 1LL << kPyramidOctaves;
-
     while (pyramid.levels.back().buckets() > 1) {
         const PyramidLevel& below = pyramid.levels.back();
         PyramidLevel level;
-        level.bucket = below.bucket * factor;
+        level.bucket = below.bucket * kLevelFactor;
 
-        const long long buckets = (below.buckets() + factor - 1) / factor;
+        const long long buckets = (below.buckets() + kLevelFactor - 1) / kLevelFactor;
         level.values.resize(static_cast<std::size_t>(buckets) * 2);
         level.at.resize(level.values.size());
-
-        const double* source = below.values.data();
-        const double* sourceAt = below.at.data();
-        const long long sourceBuckets = below.buckets();
-        const bool raw = below.bucket == 1;
-        double* out = level.values.data();
-        double* outAt = level.at.data();
 
         // Every output bucket is a fold of `factor` input buckets, and no two
         // of them share an input -- so the ranges are disjoint and there is
         // nothing to lock.
         overRanges(buckets, static_cast<long long>(below.values.size()),
-                   [&](long long from, long long to) {
-                       const long long first = from * factor;
-                       const long long count = std::min(to * factor, sourceBuckets) - first;
-                       if (count <= 0) {
-                           return;
-                       }
-                       if (raw) {
-                           // The element after this piece is the seam of its
-                           // last bucket, and it is in the base whatever thread
-                           // folds the piece after it.
-                           const long long end = first + count;
-                           reduceBucketsLocatedInto(source + first, count, factor, first,
-                                                    out + from * 2, outAt + from * 2,
-                                                    end < sourceBuckets
-                                                        ? source[end]
-                                                        : std::numeric_limits<double>::quiet_NaN());
-                       }
-                       else {
-                           coarsenEnvelopeLocatedInto(source + first * 2, sourceAt + first * 2,
-                                                      count, factor, out + from * 2,
-                                                      outAt + from * 2);
-                       }
-                   });
+                   [&](long long from, long long to) { foldLevelRange(below, level, from, to); });
 
         pyramid.levels.push_back(std::move(level));
         if (pyramid.levels.size() > 64) {
@@ -198,9 +202,9 @@ void buildLevels(LinePyramid& pyramid)
 }
 
 PyramidBuilder::PyramidBuilder(long long length, long long base)
-    : base_(std::max<long long>(base, 1))
+    : base_(std::max<long long>(base, 1)), declared_(std::max<long long>(length, 0))
 {
-    pyramid_.length = std::max<long long>(length, 0);
+    pyramid_.length = declared_;
     PyramidLevel bottom;
     bottom.bucket = base_;
     // Reserved and appended to rather than sized and overwritten: sizing it
@@ -291,7 +295,11 @@ LinePyramid PyramidBuilder::finish()
     // be read past the end of the buffer holding it. The caller that stops
     // early on purpose used to have to say so by hand afterwards; now nothing
     // can forget to.
-    pyramid_.length = std::min(pyramid_.length, taken_);
+    pyramid_.length = std::min(declared_, taken_);
+    // What sofar() built above the base is let go: the levels are built again
+    // here, whole, so what is handed over does not depend on whether anyone
+    // looked while it arrived.
+    pyramid_.levels.resize(1);
     // The levels above the base are built here, whole and over the machine,
     // rather than a chunk at a time as each read lands.
     //
@@ -304,6 +312,43 @@ LinePyramid PyramidBuilder::finish()
     // decides it is how many cores are doing them. Chunk by chunk that is one.
     buildLevels(pyramid_);
     return std::move(pyramid_);
+}
+
+const LinePyramid& PyramidBuilder::sofar()
+{
+    if (sofar_ == folded_) {
+        return pyramid_;
+    }
+    sofar_ = folded_;
+    pyramid_.length = folded_;
+    // How many buckets of the level below are final: every one but the last,
+    // whose seam -- the first element of the bucket after it -- has not
+    // arrived. In a base of the elements themselves that is the last element,
+    // the seam of the bucket above that ends on it. A level's bucket is final
+    // when every bucket under it is.
+    long long finalBelow = std::max<long long>(pyramid_.levels.front().buckets() - 1, 0);
+    for (std::size_t k = 1; pyramid_.levels[k - 1].buckets() > 1 && k <= 64; ++k) {
+        if (k == pyramid_.levels.size()) {
+            PyramidLevel level;
+            level.bucket = pyramid_.levels[k - 1].bucket * kLevelFactor;
+            pyramid_.levels.push_back(std::move(level));
+            final_.resize(k + 1, 0);
+        }
+        const PyramidLevel& below = pyramid_.levels[k - 1];
+        PyramidLevel& level = pyramid_.levels[k];
+        const long long buckets = (below.buckets() + kLevelFactor - 1) / kLevelFactor;
+        level.values.resize(static_cast<std::size_t>(buckets) * 2);
+        level.at.resize(level.values.size());
+        foldLevelRange(below, level, final_[k], buckets);
+        final_[k] = std::min(finalBelow / kLevelFactor, buckets);
+        finalBelow = final_[k];
+    }
+    return pyramid_;
+}
+
+std::size_t PyramidBuilder::doubles() const
+{
+    return pyramid_.doubles() + carry_.size();
 }
 
 LinePyramid pyramidOf(const double* values, long long count, long long base)

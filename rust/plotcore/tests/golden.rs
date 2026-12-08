@@ -9,7 +9,21 @@ use std::path::PathBuf;
 
 use plotcore::{
     Axis, Button, Figure, Layer, LineKind, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
+    SceneRequest,
 };
+
+/// What the `svg` command counts, in the order test_capi prints them.
+const SVG_ELEMENTS: [&str; 9] = [
+    "<polyline",
+    "<path",
+    "<circle",
+    "<rect",
+    "<line ",
+    "<text",
+    "<image",
+    "<polygon",
+    "<linearGradient",
+];
 
 fn golden() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden")
@@ -529,6 +543,11 @@ fn run(script: &str) -> Vec<String> {
                 let high: Vec<f64> = low.iter().map(|v| v + spread).collect();
                 figure.add_band(&low, &high, rest(line, 2 + used)).map(|_| ())
             }
+            "envelope" => {
+                let members: usize = w[2].parse().unwrap();
+                let lines: Vec<i32> = w[3..3 + members].iter().map(|v| index(v)).collect();
+                figure.add_envelope(&lines, rest(line, 3 + members), w[1] == "1").map(|_| ())
+            }
             "grid" => {
                 let (xs, ys, values) = grid_of(&w[1..7]);
                 figure.add_grid(&xs, &ys, &values, rest(line, 7)).map(|_| ())
@@ -604,10 +623,31 @@ fn run(script: &str) -> Vec<String> {
                 figure.add_line(&values, rest(line, 1 + used)).map(|_| ())
             }
             "remove" => figure.remove_line(index(w[1])),
+            "reserve" => figure.reserve_line(rest(line, 1)).map(|_| ()),
+            "begin_reserved" => figure.begin_reserved_line(index(w[1]), w[2].parse().unwrap()),
+            "append" => {
+                let (values, _) = generate(&w[4..]);
+                let (from, to): (usize, usize) = (w[2].parse().unwrap(), w[3].parse().unwrap());
+                figure.append_line(index(w[1]), &values[from..to])
+            }
+            "finish" => figure.finish_line(index(w[1])),
             "clear" => figure.clear(),
             "time" if w[1] == "none" => figure.set_time(None),
             "time" => figure.set_time(Some(&generate(&w[1..]).0)),
             "line_time" => figure.set_line_time(index(w[1]), Some(&generate(&w[2..]).0)),
+            "line_time_read" => {
+                let times = generate(&w[2..]).0;
+                let count = times.len();
+                figure.set_line_time_reader(
+                    index(w[1]),
+                    count,
+                    Some(Box::new(move |first, out: &mut [f64]| {
+                        let first = first as usize;
+                        out.copy_from_slice(&times[first..first + out.len()]);
+                        true
+                    })),
+                )
+            }
             "line_index" => figure.set_line_index_axis(index(w[1]), number(w[2]), number(w[3])),
             "line_dashed" => {
                 let count: usize = w[2].parse().unwrap();
@@ -742,6 +782,13 @@ fn run(script: &str) -> Vec<String> {
                 Ok(())
             }
             "restore" => figure.restore(kept.as_deref().unwrap_or("")),
+            "svg" => figure.svg(&SceneRequest::default(), None).map(|svg| {
+                let counts: Vec<String> = SVG_ELEMENTS
+                    .iter()
+                    .map(|element| svg.matches(element).count().to_string())
+                    .collect();
+                out.push(format!("svg {}", counts.join(" ")));
+            }),
             "scene" => {
                 let scene = figure.scene().unwrap();
                 digest(&figure, &scene, scenes, &mut out);

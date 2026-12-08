@@ -485,7 +485,10 @@ static void contract(void)
     released = 0;
     CHECK(plotcore_set_line_reader(figure, 0, readRamp, NULL, releaseContext) ==
           PLOTCORE_ERROR_STATE);
-    CHECK(released == 1); /* refused, and let go of all the same */
+    CHECK(released == 0); /* refused before it was taken: still the caller's */
+    CHECK(plotcore_set_line_time_reader(figure, 0, 500, readRamp, NULL, releaseContext) ==
+          PLOTCORE_ERROR_STATE);
+    CHECK(released == 0);
     CHECK(plotcore_set_point_values(figure, 0, vs, 499) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_point_values(figure, 0, vs, 500) == PLOTCORE_OK);
     CHECK(plotcore_set_text(figure, "pointDrawing", "markers") == PLOTCORE_OK);
@@ -614,7 +617,7 @@ static void contract(void)
     plotcore_scene_free(scene);
     /* A host that paints no images is handed markers. */
     plotcore_scene_request markersOnly = {
-        PLOTCORE_FORM_ALL & ~PLOTCORE_FORM_IMAGE, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0};
+        PLOTCORE_FORM_ALL & ~PLOTCORE_FORM_IMAGE, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0};
     scene = plotcore_scene_request_new(figure, &markersOnly);
     CHECK(plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK && info.marker_count == 500);
     plotcore_scene_free(scene);
@@ -646,7 +649,7 @@ static void contract(void)
         released = 0;
         CHECK(plotcore_set_line_reader(figure, 0, readRamp, NULL, releaseContext) ==
               PLOTCORE_ERROR_STATE);
-        CHECK(released == 1);
+        CHECK(released == 0);
         scene = plotcore_scene_new(figure);
         CHECK(scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK);
         CHECK(info.kind == PLOTCORE_PATH && info.run_count == 1 && info.marker_count == 0);
@@ -1251,6 +1254,50 @@ static int markerAt(plotcore_scene* last, int line, int64_t k, double* x, double
     return 0;
 }
 
+/* The figure as a file: a scene in the forms a file draws, written as SVG,
+ * and how many of each element it has. Counts rather than the text, which
+ * holds every coordinate to a thousandth of a pixel: the scenes' digests hold
+ * the coordinates, and this holds that the writer drew each of them. */
+static const char* const kSvgElements[] = {"<polyline", "<path",    "<circle",
+                                           "<rect",     "<line ",   "<text",
+                                           "<image",    "<polygon", "<linearGradient"};
+
+static size_t occurrences(const char* text, const char* what)
+{
+    size_t count = 0;
+    for (const char* at = strstr(text, what); at != NULL; at = strstr(at + strlen(what), what)) {
+        ++count;
+    }
+    return count;
+}
+
+static plotcore_status svgCounts(Out* out, plotcore_figure* figure)
+{
+    plotcore_scene_request request = {0};
+    request.forms =
+        PLOTCORE_FORM_RUNS | PLOTCORE_FORM_BARS | PLOTCORE_FORM_IMAGE | PLOTCORE_FORM_AREAS;
+    plotcore_scene* scene = plotcore_scene_request_new(figure, &request);
+    if (scene == NULL) {
+        return PLOTCORE_ERROR_INTERNAL;
+    }
+    int64_t length = 0;
+    plotcore_status status = plotcore_scene_svg(scene, NULL, NULL, 0, &length);
+    char* svg = (char*)malloc((size_t)length + 1);
+    if (status == PLOTCORE_OK) {
+        status = plotcore_scene_svg(scene, NULL, svg, length + 1, NULL);
+    }
+    if (status == PLOTCORE_OK) {
+        put(out, "svg");
+        for (size_t k = 0; k < sizeof kSvgElements / sizeof kSvgElements[0]; ++k) {
+            put(out, " %zu", occurrences(svg, kSvgElements[k]));
+        }
+        put(out, "\n");
+    }
+    free(svg);
+    plotcore_scene_free(scene);
+    return status;
+}
+
 /* Where sample `sample` of drawn line `line`'s first run is, in `last`. */
 static int sampleAt(plotcore_scene* last, int line, int64_t sample, double* x, double* y)
 {
@@ -1269,6 +1316,30 @@ static int sampleAt(plotcore_scene* last, int line, int64_t sample, double* x, d
         return 1;
     }
     return 0;
+}
+
+/* A time base the script generated, handed over through a reader. */
+typedef struct
+{
+    double* values;
+    int64_t count;
+} Generated;
+
+static int readGenerated(void* context, int64_t first, int64_t count, double* out)
+{
+    const Generated* generated = (const Generated*)context;
+    if (first < 0 || first + count > generated->count) {
+        return 0;
+    }
+    memcpy(out, generated->values + first, (size_t)count * sizeof(double));
+    return 1;
+}
+
+static void freeGenerated(void* context)
+{
+    Generated* generated = (Generated*)context;
+    free(generated->values);
+    free(generated);
 }
 
 static int runScript(const char* path, Out* out)
@@ -1371,6 +1442,17 @@ static int runScript(const char* path, Out* out)
                          : plotcore_add_band(figure, low, high, n, rest(line, 2 + used), NULL);
             free(high);
             free(low);
+        }
+        else if (strcmp(command, "envelope") == 0) {
+            const int members = atoi(words[2]);
+            int32_t lines[16];
+            for (int k = 0; k < members && k < 16; ++k) {
+                lines[k] = atoi(words[3 + k]);
+            }
+            status = members < 0 || members > 16
+                         ? PLOTCORE_ERROR_ARGUMENT
+                         : plotcore_add_envelope(figure, lines, members, rest(line, 3 + members),
+                                                 atoi(words[1]), NULL);
         }
         else if (strcmp(command, "grid") == 0 || strcmp(command, "grid_set") == 0) {
             const int set = strcmp(command, "grid_set") == 0;
@@ -1492,6 +1574,29 @@ static int runScript(const char* path, Out* out)
         else if (strcmp(command, "remove") == 0) {
             status = plotcore_remove_line(figure, atoi(words[1]));
         }
+        else if (strcmp(command, "reserve") == 0) {
+            status = plotcore_reserve_line(figure, rest(line, 1), NULL);
+        }
+        else if (strcmp(command, "begin_reserved") == 0) {
+            status = plotcore_begin_reserved_line(figure, atoi(words[1]), atoll(words[2]));
+        }
+        else if (strcmp(command, "append") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            double* values = generate(words + 4, count - 4, &n, &used);
+            const int64_t from = atoll(words[2]);
+            const int64_t to = atoll(words[3]);
+            if (values == NULL || from < 0 || to > n || to < from) {
+                status = PLOTCORE_ERROR_ARGUMENT;
+            }
+            else {
+                status = plotcore_append_line(figure, atoi(words[1]), values + from, to - from);
+            }
+            free(values);
+        }
+        else if (strcmp(command, "finish") == 0) {
+            status = plotcore_finish_line(figure, atoi(words[1]));
+        }
         else if (strcmp(command, "clear") == 0) {
             status = plotcore_clear(figure);
         }
@@ -1572,6 +1677,26 @@ static int runScript(const char* path, Out* out)
                          : own          ? plotcore_set_line_time(figure, atoi(words[1]), values, n)
                                         : plotcore_set_time(figure, values, n);
                 free(values);
+            }
+        }
+        else if (strcmp(command, "line_time_read") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            Generated* generated = malloc(sizeof(Generated));
+            double* values = generate(words + 2, count - 2, &n, &used);
+            if (generated == NULL || values == NULL) {
+                free(generated);
+                free(values);
+                status = PLOTCORE_ERROR_ARGUMENT;
+            }
+            else {
+                generated->values = values;
+                generated->count = n;
+                status = plotcore_set_line_time_reader(figure, atoi(words[1]), n, readGenerated,
+                                                       generated, freeGenerated);
+                if (status != PLOTCORE_OK && status != PLOTCORE_ERROR_INTERNAL) {
+                    freeGenerated(generated);
+                }
             }
         }
         else if (strcmp(command, "budget") == 0) {
@@ -1718,6 +1843,9 @@ static int runScript(const char* path, Out* out)
         else if (strcmp(command, "restore") == 0) {
             status = kept != NULL ? plotcore_restore(figure, kept) : PLOTCORE_ERROR_STATE;
         }
+        else if (strcmp(command, "svg") == 0) {
+            status = svgCounts(out, figure);
+        }
         else if (strcmp(command, "scene") == 0) {
             plotcore_scene_free(last);
             last = plotcore_scene_new(figure);
@@ -1843,9 +1971,304 @@ static int compareDigests(char* expected, char* actual)
     return 1;
 }
 
+/* --- lines before their length, and as they arrive ------------------------- */
+
+static void arriving(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    double values[1000];
+    for (int i = 0; i < 1000; ++i) {
+        values[i] = (double)(i % 37);
+    }
+    /* A reserved line holds its number while the one after it arrives. */
+    int32_t first = -1;
+    int32_t second = -1;
+    CHECK(plotcore_reserve_line(figure, "first", &first) == PLOTCORE_OK && first == 0);
+    CHECK(plotcore_add_line(figure, values, 1000, "second", &second) == PLOTCORE_OK && second == 1);
+    CHECK(plotcore_line_ready(figure, first) == 0);
+    CHECK(plotcore_append_line(figure, first, values, 10) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_finish_line(figure, first) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_begin_reserved_line(figure, second, 10) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_begin_reserved_line(figure, first, -1) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_begin_reserved_line(figure, first, 1000) == PLOTCORE_OK);
+    CHECK(plotcore_begin_reserved_line(figure, first, 1000) == PLOTCORE_ERROR_STATE);
+
+    /* Drawn as it arrives once asked to be, and finished as any line is. */
+    CHECK(plotcore_append_line(figure, first, values, 400) == PLOTCORE_OK);
+    CHECK(plotcore_line_ready(figure, first) == 0);
+    int32_t on = -1;
+    CHECK(plotcore_get_bool(figure, "drawArriving", &on) == PLOTCORE_OK && on == 0);
+    CHECK(plotcore_set_bool(figure, "drawArriving", 1) == PLOTCORE_OK);
+    CHECK(plotcore_get_bool(figure, "drawArriving", &on) == PLOTCORE_OK && on == 1);
+    CHECK(plotcore_line_ready(figure, first) == 1);
+    plotcore_scene* scene = plotcore_scene_new(figure);
+    CHECK(scene != NULL && plotcore_scene_line_count(scene) == 2);
+    plotcore_scene_free(scene);
+    CHECK(plotcore_append_line(figure, first, values + 400, 600) == PLOTCORE_OK);
+    CHECK(plotcore_finish_line(figure, first) == PLOTCORE_OK);
+    CHECK(plotcore_finish_line(figure, first) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_append_line(figure, first, values, 1) == PLOTCORE_ERROR_STATE);
+    plotcore_figure_free(figure);
+}
+
+/* --- a scene not made again ---------------------------------------------------- */
+
+static void generations(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    double values[5000];
+    for (int i = 0; i < 5000; ++i) {
+        values[i] = (double)(i % 97);
+    }
+    CHECK(plotcore_add_line(figure, values, 5000, "a", NULL) == PLOTCORE_OK);
+    plotcore_scene_request request = {0};
+    request.forms = PLOTCORE_FORM_ALL;
+    plotcore_scene* scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 0);
+    CHECK(plotcore_scene_line_count(scene) == 1);
+    const uint64_t lines = plotcore_scene_lines_generation(scene);
+    CHECK(lines != 0 && lines == plotcore_lines_generation(figure));
+    plotcore_scene_free(scene);
+
+    /* Nothing changed: the same generation, and a scene without its lines. */
+    const uint64_t all = plotcore_generation(figure);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    CHECK(plotcore_generation(figure) == all);
+    request.lines_held = lines;
+    scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 1);
+    CHECK(plotcore_scene_line_count(scene) == 0);
+    CHECK(plotcore_lines_drawn(figure) == 1);
+    plotcore_scene_free(scene);
+
+    /* The pointer moves the scene, not its lines; a setting moves both. */
+    CHECK(plotcore_hover(figure, 300, 150) == PLOTCORE_OK);
+    CHECK(plotcore_generation(figure) != all);
+    CHECK(plotcore_lines_generation(figure) == lines);
+    scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 1);
+    plotcore_scene_free(scene);
+    CHECK(plotcore_set_bool(figure, "markers", 0) == PLOTCORE_OK);
+    CHECK(plotcore_lines_generation(figure) != lines);
+    scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 0);
+    CHECK(plotcore_scene_line_count(scene) == 1);
+    CHECK(plotcore_lines_drawn(figure) == 2);
+    plotcore_scene_free(scene);
+    plotcore_figure_free(figure);
+}
+
+/* --- a time base read ------------------------------------------------------------- */
+
+enum
+{
+    kTimeCount = 400000
+};
+static double timeData[kTimeCount];
+static int timeReads = 0;
+
+static int readTime(void* context, int64_t first, int64_t count, double* out)
+{
+    (void)context;
+    ++timeReads;
+    if (first < 0 || first + count > kTimeCount) {
+        return 0;
+    }
+    memcpy(out, timeData + first, (size_t)count * sizeof(double));
+    return 1;
+}
+
+static int readNothing(void* context, int64_t first, int64_t count, double* out)
+{
+    (void)context;
+    (void)first;
+    (void)count;
+    (void)out;
+    return 0;
+}
+
+/* The run values of a figure's one line, all of them, in `out`. */
+static int64_t runValues(plotcore_figure* figure, double* out, int64_t capacity)
+{
+    plotcore_scene* scene = plotcore_scene_new(figure);
+    plotcore_line_info info;
+    int64_t taken = 0;
+    if (scene != NULL && plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK) {
+        for (int64_t run = 0; run < info.run_count; ++run) {
+            const int64_t length = plotcore_scene_line_run_length(scene, 0, run);
+            const double* values = plotcore_scene_line_run_values(scene, 0, run);
+            for (int64_t k = 0; k < 2 * length && taken < capacity; ++k) {
+                out[taken++] = values[k];
+            }
+        }
+    }
+    plotcore_scene_free(scene);
+    return taken;
+}
+
+static void timeRead(void)
+{
+    /* A time base of steps of their own, so that it is no stretch, under a
+     * budget too small to hold it whole: held at a stride. */
+    unsigned state = 3;
+    double at = 2.0;
+    double* values = malloc(kTimeCount * sizeof(double));
+    CHECK(values != NULL);
+    for (int i = 0; i < kTimeCount; ++i) {
+        timeData[i] = at;
+        state = state * 1103515245U + 12345U;
+        at += 1e-3 * (1.0 + (double)((state >> 16) & 0xffU) / 256.0);
+        values[i] = (double)(i % 211);
+    }
+    plotcore_figure* figures[2] = {plotcore_figure_new(), plotcore_figure_new()};
+    for (int f = 0; f < 2; ++f) {
+        CHECK(plotcore_set_size(figures[f], 800, 400, 1) == PLOTCORE_OK);
+        CHECK(plotcore_set_budget_bytes(figures[f], 1 << 20) == PLOTCORE_OK);
+        CHECK(plotcore_add_line(figures[f], values, kTimeCount, "a", NULL) == PLOTCORE_OK);
+    }
+    CHECK(plotcore_set_line_time(figures[0], 0, timeData, kTimeCount) == PLOTCORE_OK);
+    timeReads = 0;
+    released = 0;
+    CHECK(plotcore_set_line_time_reader(figures[1], 0, kTimeCount, readTime, NULL,
+                                        releaseContext) == PLOTCORE_OK);
+    CHECK(timeReads == 1); /* once, whole: it is one piece */
+    CHECK(released == 0);
+
+    /* Fitted to every element, and drawn as the whole one is in a narrow view. */
+    double x0 = 0;
+    double x1 = 0;
+    plotcore_scene_free(plotcore_scene_new(figures[1]));
+    CHECK(plotcore_view(figures[1], &x0, &x1, NULL, NULL) == PLOTCORE_OK);
+    CHECK(x0 <= timeData[0] && x1 >= timeData[kTimeCount - 1]);
+    enum
+    {
+        kCapacity = 1 << 16
+    };
+    double* a = malloc(kCapacity * sizeof(double));
+    double* b = malloc(kCapacity * sizeof(double));
+    CHECK(a != NULL && b != NULL);
+    for (int f = 0; f < 2; ++f) {
+        CHECK(plotcore_set_x_view(figures[f], timeData[300000], timeData[300100]) == PLOTCORE_OK);
+    }
+    const int64_t takenA = runValues(figures[0], a, kCapacity);
+    const int64_t takenB = runValues(figures[1], b, kCapacity);
+    CHECK(takenA > 200 && takenA == takenB);
+    CHECK(memcmp(a, b, (size_t)takenA * sizeof(double)) == 0);
+    CHECK(timeReads > 1);
+    free(a);
+    free(b);
+
+    /* Let go once, when the time is set again; a reader that fails leaves the
+     * line as it was, and is let go. */
+    CHECK(plotcore_set_line_time(figures[1], 0, NULL, 0) == PLOTCORE_OK);
+    CHECK(released == 1);
+    CHECK(plotcore_set_line_time_reader(figures[1], 0, kTimeCount, readNothing, NULL,
+                                        releaseContext) == PLOTCORE_ERROR_INTERNAL);
+    CHECK(released == 2);
+    CHECK(plotcore_set_line_time_reader(figures[1], 0, -1, readTime, NULL, releaseContext) ==
+          PLOTCORE_ERROR_ARGUMENT);
+    CHECK(released == 2);
+    for (int f = 0; f < 2; ++f) {
+        plotcore_figure_free(figures[f]);
+    }
+    free(values);
+}
+
+/* --- an envelope ------------------------------------------------------------------- */
+
+static void envelope(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL && plotcore_set_size(figure, 800, 400, 1) == PLOTCORE_OK);
+    double a[300];
+    double b[200];
+    for (int i = 0; i < 300; ++i) {
+        a[i] = (double)(i % 17);
+        b[i % 200] = (double)(i % 23) - 5.0;
+    }
+    CHECK(plotcore_add_line(figure, a, 300, "a", NULL) == PLOTCORE_OK);
+    CHECK(plotcore_add_line(figure, b, 200, "b", NULL) == PLOTCORE_OK);
+    CHECK(plotcore_set_line_index_axis(figure, 1, 50.0, 0.5) == PLOTCORE_OK);
+    const int32_t members[2] = {0, 1};
+    int32_t line = -1;
+    CHECK(plotcore_add_envelope(figure, members, 2, "spread", 1, &line) == PLOTCORE_OK);
+    CHECK(line == 2 && plotcore_line_kind(figure, line) == PLOTCORE_BAND);
+    plotcore_scene_request request = {0};
+    request.forms = PLOTCORE_FORM_ALL;
+    plotcore_scene* scene = plotcore_scene_request_new(figure, &request);
+    plotcore_line_info info;
+    CHECK(scene != NULL && plotcore_scene_line(scene, 2, &info) == PLOTCORE_OK);
+    CHECK(info.kind == PLOTCORE_BAND && info.area_points > 0 && info.ring_count > 0);
+    CHECK(info.run_count == 1); /* its mean */
+    plotcore_scene_free(scene);
+    int64_t count = 0;
+    int32_t found[4] = {-1, -1, -1, -1};
+    CHECK(plotcore_envelope_lines(figure, line, NULL, 0, &count) == PLOTCORE_OK && count == 2);
+    CHECK(plotcore_envelope_lines(figure, line, found, 4, NULL) == PLOTCORE_OK);
+    CHECK(found[0] == 0 && found[1] == 1 && found[2] == -1);
+    CHECK(plotcore_envelope_lines(figure, 0, NULL, 0, &count) == PLOTCORE_OK && count == 0);
+
+    /* Of lines only, and of lines there are. */
+    const double xs[2] = {1.0, 2.0};
+    CHECK(plotcore_add_points(figure, xs, xs, 2, NULL, NULL) == PLOTCORE_OK);
+    const int32_t withPoints[2] = {0, 3};
+    CHECK(plotcore_add_envelope(figure, withPoints, 2, NULL, 0, NULL) == PLOTCORE_ERROR_STATE);
+    const int32_t missing[1] = {9};
+    CHECK(plotcore_add_envelope(figure, missing, 1, NULL, 0, NULL) == PLOTCORE_ERROR_RANGE);
+    CHECK(plotcore_add_envelope(figure, NULL, 1, NULL, 0, NULL) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_line_time(figure, line, a, 300) == PLOTCORE_ERROR_INTERNAL);
+    plotcore_figure_free(figure);
+}
+
+/* --- a scene as a file ----------------------------------------------------------- */
+
+static void svgFile(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    double values[500];
+    for (int i = 0; i < 500; ++i) {
+        values[i] = (double)(i % 50);
+    }
+    CHECK(plotcore_add_line(figure, values, 500, "saw & <tooth>", NULL) == PLOTCORE_OK);
+    CHECK(plotcore_set_text(figure, "title", "A file") == PLOTCORE_OK);
+    plotcore_scene* scene = plotcore_scene_new(figure);
+    CHECK(scene != NULL);
+    int64_t length = 0;
+    CHECK(plotcore_scene_svg(scene, NULL, NULL, 0, &length) == PLOTCORE_OK && length > 1000);
+    char* svg = (char*)malloc((size_t)length + 1);
+    CHECK(plotcore_scene_svg(scene, NULL, svg, length + 1, NULL) == PLOTCORE_OK);
+    CHECK(strncmp(svg, "<?xml", 5) == 0 && strstr(svg, "</svg>\n") == svg + length - 7);
+    CHECK(strstr(svg, "<polyline") != NULL);
+    CHECK(strstr(svg, ">saw &amp; &lt;tooth&gt;</text>") != NULL);
+    CHECK(strstr(svg, ">A file</text>") != NULL);
+    CHECK(strstr(svg, "font-family=\"sans-serif\"") != NULL);
+    free(svg);
+    /* Another family is a file written again. */
+    CHECK(plotcore_scene_svg(scene, "monospace", NULL, 0, &length) == PLOTCORE_OK);
+    svg = (char*)malloc((size_t)length + 1);
+    CHECK(plotcore_scene_svg(scene, "monospace", svg, length + 1, NULL) == PLOTCORE_OK);
+    CHECK(strstr(svg, "font-family=\"monospace\"") != NULL);
+    CHECK(strstr(svg, "font-family=\"sans-serif\"") == NULL);
+    free(svg);
+    CHECK(plotcore_scene_svg(NULL, NULL, NULL, 0, &length) == PLOTCORE_ERROR_ARGUMENT);
+    plotcore_scene_free(scene);
+    plotcore_figure_free(figure);
+}
+
 int main(int argc, char** argv)
 {
     contract();
+    arriving();
+    generations();
+    timeRead();
+    envelope();
+    svgFile();
     if (argc >= 3) {
         Out out = {NULL, 0, 0};
         put(&out, "%s", "");

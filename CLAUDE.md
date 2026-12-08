@@ -99,9 +99,9 @@ each define their own targets.
 
 | Path | What it is |
 |---|---|
-| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Markers` (the shapes a point is drawn as, and the painter of an image of them), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives). `cpp/src/Json.*`, `cpp/src/Numbers.*`, `cpp/src/References.*` (a reference turned into marks), `cpp/src/FigureKinds.cpp` (the shaped kinds drawn, read, picked and fitted) and `cpp/src/FigureLayout.hpp` (what Figure.cpp and FigureKinds.cpp share) are private. |
+| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `TimeBase` (a time base held in even, nudged and explicit stretches, and given back to the bit), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Markers` (the shapes a point is drawn as, and the painter of an image of them), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives), and `Svg` (a scene written as an SVG document). `cpp/src/Json.*`, `cpp/src/Numbers.*`, `cpp/src/Png.*` (the PNG an SVG carries an image in, deflated by plotcore itself), `cpp/src/References.*` (a reference turned into marks), `cpp/src/FigureKinds.cpp` (the shaped kinds drawn, read, picked and fitted) and `cpp/src/FigureLayout.hpp` (what Figure.cpp and FigureKinds.cpp share) are private. |
 | `cpp/bench/` | `plotcore-bench`, what each way of drawing a line costs and how still it holds, over the demos' signals; `plotcore-bench-qt` is the same through the widget, where painting is most of a frame. `plotcore-bench-scatter` (and `-qt`) is the same for scatters, over clouds that tell the walk's cases apart, and with `--grid` a pairs grid of 36 bare figures, what metasim's design view draws. Each `--smoke` is a ctest test, and asserts counts. |
-| `cpp/tests/` | The Catch2 suites: `test_plotprojection`, `test_plotlevels`, `test_plotruns`, `test_plotscatter` (the point tree, against brute force), `test_plotfigure`, `test_plotaxes` (the rules the viewer's suite held its QML axes to), and `test_plotviewer`, which asks again every question H5Scope's parity suite asked and holds the answers to the ones recorded in `viewer/answers.jsonl`. |
+| `cpp/tests/` | The Catch2 suites: `test_plotprojection`, `test_plotlevels`, `test_plotruns`, `test_plotscatter` (the point tree, against brute force), `test_plotfigure`, `test_plottime` (a time base in stretches, against its values), `test_plotsvg` (a scene written as SVG, its images inflated by a decoder of the test's own), `test_plotaxes` (the rules the viewer's suite held its QML axes to), and `test_plotviewer`, which asks again every question H5Scope's parity suite asked and holds the answers to the ones recorded in `viewer/answers.jsonl`. |
 | `cpp/qt/`, `cpp/qt-demo/` | `plotcore::qt`, a `QWidget` over a `Figure`, and the Qt demo. |
 | `c/` | `plotcore.h`, `Figure` as C, built as `plotcore_c`, and `tests/test_capi.c`. |
 | `python/` | The package (`src/plotcore`: `_native.py`, `figure.py`, `scene.py`, `qt.py`, `mpl.py`), its tests, and `pyqt6-demo/` with the demo's pinned `requirements.txt`. |
@@ -149,7 +149,13 @@ answered:
 - **`Format`, `Ticks`, `Camera`, `Palettes`** — the ports above.
 - **`Plot`** holds lines: copied in (the pyramid *is* the copy) or streamed
   through `PyramidBuilder`, at the base the budget affords, with an optional
-  `LineReader` below it. Every picture is a fold of what is held; with no
+  `LineReader` below it, and time bases as a `TimeBase`, which a projection
+  reads through `PlotAxis::time` where it holds no array. A line's time may
+  come through a reader too (`setLineTimeReader`): read once in pieces, and
+  past half the line's share held as every stride-th element, the run drawn
+  read again in `drawLine` -- which a figure asks before `drawAxis`, whose
+  axis borrows it -- so a narrow view is the whole time base's picture to
+  the bit. Every picture is a fold of what is held; with no
   reader, a window finer than the base is drawn *at* the base rather than from
   the whole-line summary. It is one **`LineSource`**: what a `Figure` asks of
   its lines, and all it asks. A host that holds its lines its own way — the
@@ -160,7 +166,14 @@ answered:
   *series* it is, so a line keeps its colour when the host leaves one before it
   out. A figure asks each line what it spans once a frame, in `refresh()`:
   the viewer's Plot tab is ten thousand lines, and a question asked per line
-  inside a loop over the lines is a hundred million.
+  inside a loop over the lines is a hundred million. A line may be
+  **reserved** before its length is known (`reserveLine`, then
+  `beginReservedLine` with its first block), which holds its number, settings
+  and legend row; and under `setDrawArriving` (the C bool `drawArriving`) a
+  line still being appended is drawn, on an x axis of its whole length, from
+  levels `PyramidBuilder::sofar()` brings up to date on the asking --
+  `finish()` builds them whole again, so what it hands over does not depend
+  on whether anyone looked.
 - **`Figure`** is the whole plot a host drives: lines, settings, the camera,
   the gestures, and a `Scene` out in pane pixels with y down, flipping already
   applied: the lines, and the **marks** to paint under and over them in order —
@@ -188,10 +201,20 @@ answered:
   leaves the pane as it was. Beside the marks, a scene says what each axis
   was numbered and ruled at in its own values (`SceneAxis`): for a host that
   draws its own frame, and for a test that asks which values rather than which
-  rounded pixels. Every frame shares `kMaxVertices` between its lines
-  (`maxColumnsFor`). `state()`/`restore()` write a view as JSON
+  rounded pixels. **A figure says when nothing has changed**:
+  `generation()` moves with anything a scene could differ by,
+  `linesGeneration()` with everything but the pointer (a source that cannot
+  tell answers 0, and is drawn whole every frame, as the viewer's is), and a
+  request naming the lines generation a host kept (`SceneRequest::linesHeld`)
+  is answered without its lines (`Scene::linesLeftOut`), the rest laid out as
+  if they were there; `linesDrawn()` counts what a test counts by. Every
+  frame shares `kMaxVertices` between its lines (`maxColumnsFor`).
+  `state()`/`restore()` write a view as JSON
   (`cpp/src/Json.*`), passing over what they cannot read as the viewer's saved
-  views do.
+  views do. `svgOf` (`Svg.hpp`; `plotcore_scene_svg`, `Figure.svg` in Python
+  and Rust) writes a scene down as an SVG document, element for element in the
+  order a host paints it, each text anchored as the scene aligns it, and a
+  dense scatter's or a map's image a PNG that plotcore deflates itself.
 - **`c/plotcore.h`** is `Figure` as C, built as one shared library
   (`plotcore_c`, exporting nothing else, its C++ runtime linked in). Settings
   are **named, not laid out** — `plotcore_set_bool(f, "xLog", 1)`, the names a
@@ -324,7 +347,14 @@ zero, merged where narrower than a device column by their tallest, and read
 as the bin, `from–to`. A **band** (`Plot::addBand`, `drawBand`) is two curves
 on a line's x, held as two pyramids and folded onto the pane's `ColumnGrid` --
 a column of more than two samples one station, its least low and greatest
-high -- and read as both curves. A **map** (`Plot::addGrid`, `drawGrid`,
+high -- and read as both curves. An **envelope** (`Plot::addEnvelope`) is a
+band to everything that asks, folded out of its member lines' folds on the
+same columns (`Plot::foldEnvelope`): each member's extremes there, the stroke
+out of them included as a fold has it, and its stroke where it crosses either
+edge, so the band holds every member's stroke at any zoom and on any x, with
+nothing resampled; with `mean`, and every member held whole, a stroke through
+the mean of each member's mean in the column (`BandStation::mean`), read
+after the two curves. A member removed leaves it. A **map** (`Plot::addGrid`, `drawGrid`,
 `setGrid`, `setGridMask`) is a value a node of a grid, its tiles round the
 nodes and meeting half way as the axis places them; it is an image of the
 pane's device pixels, each the tile its middle is in, coloured through the
@@ -373,7 +403,9 @@ it, because working them out by hand got two of them wrong; `plotcore` is the
 safe wrapper, whose readers and text measure are boxed and handed to the C side
 as contexts it gives back; `plotcore-egui` paints a scene as plotcore's
 triangles or as feathered polylines, asking only for the forms it paints, a
-scatter's image from a texture kept from frame to frame (`Pictures`), and hands
+scatter's image from a texture kept from frame to frame (`Pictures`), paints
+the shapes it kept again while the figure's generation stands (`line_shapes`,
+`paint_frame`), and hands
 egui's raw input events over as
 gestures; `egui-demo` walks every feature, and its `--self-test` drives egui
 headless, so `cargo test` needs no display. `plotcore-sys` reaches `cpp/src/`
