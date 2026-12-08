@@ -54,7 +54,7 @@ extern "C" {
 
 /* Bumped whenever a declaration below changes meaning or layout. A binding
  * compares it with plotcore_abi_version() before it calls anything else. */
-#define PLOTCORE_ABI_VERSION 5
+#define PLOTCORE_ABI_VERSION 6
 
 typedef enum plotcore_status
 {
@@ -331,7 +331,15 @@ typedef struct plotcore_mark
  * nothing, with no band, and with the crosshair only on the sample a `pinned`
  * reading names: line `reading_line`, at (`reading_x`, `reading_y`) in the
  * data's own units. `paper` draws the light scope's picture whatever the
- * settings say, and `transparent` leaves out the ground. */
+ * settings say, and `transparent` leaves out the ground.
+ *
+ * `lines_held` is the lines generation of the lines the host holds, from the
+ * last scene it was handed (plotcore_scene_lines_generation), or 0 for none.
+ * While the lines are still at it and `forms` are the forms they were drawn
+ * in, the scene leaves them out (plotcore_scene_lines_left_out) and lays out
+ * everything else as it would with them: the frame, the legend, and the
+ * reading under the pointer, read off what they drew. A picture always has
+ * its lines. */
 typedef struct plotcore_scene_request
 {
     int32_t forms;
@@ -345,6 +353,7 @@ typedef struct plotcore_scene_request
     double pixel_ratio;
     double reading_x;
     double reading_y;
+    uint64_t lines_held;
 } plotcore_scene_request;
 
 /* One row of the legend: a swatch from (x0, y0) to (x1, y1), and the name set
@@ -892,6 +901,19 @@ PLOTCORE_API plotcore_status plotcore_restore(plotcore_figure* figure, const cha
 
 /* --- one frame ------------------------------------------------------------------------------ */
 
+/* A number that changes whenever a scene asked for now could differ from one
+ * asked for before -- the lines, the settings, the style, the size, the
+ * measure, the view, the selection, the references, the pointer -- and stays
+ * put while none of them has. A host that keeps what it painted paints it
+ * again while this is what it was, and asks for no scene. */
+PLOTCORE_API uint64_t plotcore_generation(const plotcore_figure* figure);
+/* The same for the lines alone: everything but the pointer
+ * (plotcore_scene_request's `lines_held`). */
+PLOTCORE_API uint64_t plotcore_lines_generation(const plotcore_figure* figure);
+/* How many times the lines have been drawn: what a test counts a frame that
+ * left them out by. */
+PLOTCORE_API int64_t plotcore_lines_drawn(const plotcore_figure* figure);
+
 /* A snapshot of the picture as it stands, which the caller frees. */
 PLOTCORE_API plotcore_scene* plotcore_scene_new(plotcore_figure* figure);
 /* ...or as `request` asks for it; null asks for what plotcore_scene_new does. */
@@ -911,6 +933,12 @@ PLOTCORE_API void plotcore_scene_view(const plotcore_scene* scene, double* x0, d
  * Both live as long as the scene. */
 PLOTCORE_API const char* plotcore_scene_message(const plotcore_scene* scene);
 PLOTCORE_API const char* plotcore_scene_message_title(const plotcore_scene* scene);
+
+/* The lines generation the scene's lines are of, and whether they were left
+ * out because they are the ones the request said it holds: then the scene has
+ * no lines, and the host paints the ones it kept. */
+PLOTCORE_API uint64_t plotcore_scene_lines_generation(const plotcore_scene* scene);
+PLOTCORE_API int32_t plotcore_scene_lines_left_out(const plotcore_scene* scene);
 
 PLOTCORE_API int64_t plotcore_scene_line_count(const plotcore_scene* scene);
 PLOTCORE_API plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,

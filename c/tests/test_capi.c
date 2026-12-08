@@ -614,7 +614,7 @@ static void contract(void)
     plotcore_scene_free(scene);
     /* A host that paints no images is handed markers. */
     plotcore_scene_request markersOnly = {
-        PLOTCORE_FORM_ALL & ~PLOTCORE_FORM_IMAGE, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0};
+        PLOTCORE_FORM_ALL & ~PLOTCORE_FORM_IMAGE, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0};
     scene = plotcore_scene_request_new(figure, &markersOnly);
     CHECK(plotcore_scene_line(scene, 0, &info) == PLOTCORE_OK && info.marker_count == 500);
     plotcore_scene_free(scene);
@@ -1908,10 +1908,60 @@ static void arriving(void)
     plotcore_figure_free(figure);
 }
 
+/* --- a scene not made again ---------------------------------------------------- */
+
+static void generations(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    double values[5000];
+    for (int i = 0; i < 5000; ++i) {
+        values[i] = (double)(i % 97);
+    }
+    CHECK(plotcore_add_line(figure, values, 5000, "a", NULL) == PLOTCORE_OK);
+    plotcore_scene_request request = {0};
+    request.forms = PLOTCORE_FORM_ALL;
+    plotcore_scene* scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 0);
+    CHECK(plotcore_scene_line_count(scene) == 1);
+    const uint64_t lines = plotcore_scene_lines_generation(scene);
+    CHECK(lines != 0 && lines == plotcore_lines_generation(figure));
+    plotcore_scene_free(scene);
+
+    /* Nothing changed: the same generation, and a scene without its lines. */
+    const uint64_t all = plotcore_generation(figure);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    CHECK(plotcore_generation(figure) == all);
+    request.lines_held = lines;
+    scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 1);
+    CHECK(plotcore_scene_line_count(scene) == 0);
+    CHECK(plotcore_lines_drawn(figure) == 1);
+    plotcore_scene_free(scene);
+
+    /* The pointer moves the scene, not its lines; a setting moves both. */
+    CHECK(plotcore_hover(figure, 300, 150) == PLOTCORE_OK);
+    CHECK(plotcore_generation(figure) != all);
+    CHECK(plotcore_lines_generation(figure) == lines);
+    scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 1);
+    plotcore_scene_free(scene);
+    CHECK(plotcore_set_bool(figure, "markers", 0) == PLOTCORE_OK);
+    CHECK(plotcore_lines_generation(figure) != lines);
+    scene = plotcore_scene_request_new(figure, &request);
+    CHECK(scene != NULL && plotcore_scene_lines_left_out(scene) == 0);
+    CHECK(plotcore_scene_line_count(scene) == 1);
+    CHECK(plotcore_lines_drawn(figure) == 2);
+    plotcore_scene_free(scene);
+    plotcore_figure_free(figure);
+}
+
 int main(int argc, char** argv)
 {
     contract();
     arriving();
+    generations();
     if (argc >= 3) {
         Out out = {NULL, 0, 0};
         put(&out, "%s", "");

@@ -2405,7 +2405,33 @@ plotcore_scene* plotcore_scene_request_new(plotcore_figure* figure,
     if (request->pinned != 0) {
         asked.reading = PinnedSample{request->reading_line, request->reading_x, request->reading_y};
     }
+    asked.linesHeld = request->lines_held;
     return snapshot(figure, asked);
+}
+
+uint64_t plotcore_generation(const plotcore_figure* figure)
+{
+    return figure != nullptr ? figure->figure.generation() : 0;
+}
+
+uint64_t plotcore_lines_generation(const plotcore_figure* figure)
+{
+    return figure != nullptr ? figure->figure.linesGeneration() : 0;
+}
+
+int64_t plotcore_lines_drawn(const plotcore_figure* figure)
+{
+    return figure != nullptr ? figure->figure.linesDrawn() : 0;
+}
+
+uint64_t plotcore_scene_lines_generation(const plotcore_scene* scene)
+{
+    return scene != nullptr ? scene->scene.linesGeneration : 0;
+}
+
+int32_t plotcore_scene_lines_left_out(const plotcore_scene* scene)
+{
+    return scene != nullptr && scene->scene.linesLeftOut ? 1 : 0;
 }
 
 void plotcore_scene_free(plotcore_scene* scene)

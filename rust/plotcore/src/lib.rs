@@ -585,6 +585,11 @@ pub struct SceneRequest {
     pub transparent: bool,
     /// The crosshair on this sample of this line: (line, x, y).
     pub reading: Option<(i32, f64, f64)>,
+    /// The [`Scene::lines_generation`] of the lines the host kept, or 0 for
+    /// none. While the lines are still at it and `forms` are the same, the
+    /// scene leaves them out and lays out everything else as it would with
+    /// them -- the frame, the legend, the reading under the pointer.
+    pub lines_held: u64,
 }
 
 impl Default for SceneRequest {
@@ -596,6 +601,7 @@ impl Default for SceneRequest {
             paper: false,
             transparent: false,
             reading: None,
+            lines_held: 0,
         }
     }
 }
@@ -671,6 +677,11 @@ pub struct Scene {
     pub band: Option<Rect>,
     /// The colour bar, while it is drawn.
     pub colour_axis: Option<ColourAxis>,
+    /// What the lines are at, and whether they were left out because they
+    /// are the ones the request said it holds ([`SceneRequest::lines_held`]):
+    /// then `lines` is empty, and the host paints the ones it kept.
+    pub lines_generation: u64,
+    pub lines_left_out: bool,
 }
 
 impl Scene {
@@ -779,6 +790,8 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
         sys::plotcore_scene_view(scene, x0, x1, y0, y1);
         out.message = text_of(sys::plotcore_scene_message(scene));
         out.message_title = text_of(sys::plotcore_scene_message_title(scene));
+        out.lines_generation = sys::plotcore_scene_lines_generation(scene);
+        out.lines_left_out = sys::plotcore_scene_lines_left_out(scene) != 0;
         for index in 0..sys::plotcore_scene_line_count(scene) {
             let mut info = sys::plotcore_line_info::default();
             sys::plotcore_scene_line(scene, index, &mut info);
@@ -1714,6 +1727,27 @@ impl Figure {
         unsafe { sys::plotcore_held_bytes(self.raw()) }
     }
 
+    /// A number that changes whenever a scene asked for now could differ from
+    /// one asked for before, and stays put while nothing has changed: a host
+    /// that keeps what it painted paints it again while this is what it was,
+    /// and asks for no scene.
+    pub fn generation(&self) -> u64 {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_generation(self.raw()) }
+    }
+
+    /// The same for the lines alone: everything but the pointer.
+    pub fn lines_generation(&self) -> u64 {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_lines_generation(self.raw()) }
+    }
+
+    /// How many times the lines have been drawn.
+    pub fn lines_drawn(&self) -> i64 {
+        // SAFETY: plain arguments.
+        unsafe { sys::plotcore_lines_drawn(self.raw()) }
+    }
+
     // --- settings
 
     pub fn set_bool(&mut self, name: &str, value: bool) -> Result<()> {
@@ -2038,6 +2072,7 @@ impl Figure {
             forms: request.forms,
             paper: request.paper as i32,
             transparent: request.transparent as i32,
+            lines_held: request.lines_held,
             ..Default::default()
         };
         if let Some((width, height)) = request.picture {

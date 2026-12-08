@@ -182,6 +182,18 @@ public:
     /// A pan, a reset: nowhere in particular any more.
     virtual void clearFocus() {}
 
+    /// What the lines are at: a number that changes whenever anything a figure
+    /// draws of them could -- a line added, removed or appended to, a name, a
+    /// time base, a budget -- and stays put while nothing has. The news above
+    /// is not such a change: it is the figure's, which knows it already.
+    ///
+    /// A figure asks once a frame, to know whether the lines it drew last are
+    /// the lines it would draw now (Figure::linesGeneration), and a host that
+    /// holds them draws them again rather than asking for them again. 0, the
+    /// default, says the source cannot tell: then every frame is drawn whole,
+    /// which is what a source that reads on a thread of its own wants.
+    [[nodiscard]] virtual std::uint64_t generation() const { return 0; }
+
     // --- the picture -----------------------------------------------------------
     /// The line as it is drawn now, folded for the view and the pane, with the
     /// element of each extreme. Its arrays are the source's and must stay

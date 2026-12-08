@@ -26,7 +26,7 @@ def figure_of(*lines, width=800, height=500):
 
 
 def test_the_library_is_the_one_this_package_speaks_to():
-    assert plotcore.abi_version() == 5
+    assert plotcore.abi_version() == 6
     assert plotcore.version() == "0.3.0"
     assert plotcore.palette_names() == ["okabe-ito", "tol bright", "tol muted", "spectrum", "safe"]
     assert plotcore.ramp_names()[1] == "viridis"
@@ -86,6 +86,25 @@ def test_a_line_reserved_is_numbered_first_and_drawn_as_it_arrives():
     figure.append_line(first, np.arange(30_000.0, 300_000.0))
     figure.finish_line(first)
     assert figure.line(first).length == 300_000
+
+
+def test_a_scene_leaves_out_the_lines_a_host_holds_until_they_change():
+    figure = figure_of(np.sin(np.arange(5000.0) / 100.0))
+    first = figure.scene()
+    assert not first.lines_left_out and len(first.lines) == 1
+    generation = figure.generation
+    assert figure.generation == generation
+    figure.hover(300.0, 200.0)
+    assert figure.generation != generation
+    assert figure.lines_generation == first.lines_generation
+    held = figure.scene(lines_held=first.lines_generation)
+    assert held.lines_left_out and held.lines == []
+    assert held.reading.valid
+    assert figure.lines_drawn == 1
+    figure.settings["markers"] = False
+    again = figure.scene(lines_held=first.lines_generation)
+    assert not again.lines_left_out and len(again.lines) == 1
+    assert figure.lines_drawn == 2
 
 
 def test_settings_are_named_and_read_back_as_written():

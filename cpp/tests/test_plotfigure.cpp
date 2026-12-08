@@ -6781,3 +6781,175 @@ TEST_CASE("a map on a flipped pane is turned with it", "[grid][figure]")
     figure.hover(tile.x(), tile.y());
     CHECK(figure.scene().reading.value == 21.0);
 }
+
+TEST_CASE("a figure's generation stays put while nothing changes, and moves with what does",
+          "[generation]")
+{
+    const std::vector<double> values = walk(20000);
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()), "walk");
+    (void)figure.scene();
+    const auto still = [&]() {
+        const std::uint64_t all = figure.generation();
+        const std::uint64_t lines = figure.linesGeneration();
+        return std::pair{all, lines};
+    };
+    auto [all, lines] = still();
+    // A scene, a size handed over again and a question are not changes.
+    (void)figure.scene();
+    figure.setSize(800.0, 400.0);
+    (void)figure.zoom();
+    (void)figure.pointAt(400.0, 200.0);
+    (void)figure.dataAt(400.0, 200.0);
+    REQUIRE(still() == std::pair{all, lines});
+
+    // The pointer moves the scene and not its lines.
+    figure.hover(300.0, 200.0);
+    auto [hovered, hoveredLines] = still();
+    CHECK(hovered != all);
+    CHECK(hoveredLines == lines);
+    figure.hover(300.0, 200.0);
+    CHECK(still() == std::pair{hovered, hoveredLines});
+    figure.leave();
+    CHECK(figure.generation() != hovered);
+    CHECK(figure.linesGeneration() == lines);
+
+    // Everything else moves both.
+    const auto moves = [&](const char* what, auto change) {
+        INFO(what);
+        const auto [before, beforeLines] = still();
+        change();
+        const auto [after, afterLines] = still();
+        CHECK(after != before);
+        CHECK(afterLines != beforeLines);
+    };
+    moves("a size", [&] { figure.setSize(700.0, 400.0); });
+    moves("a setting", [&] {
+        FigureSettings settings = figure.settings();
+        settings.markers = !settings.markers;
+        figure.setSettings(settings);
+    });
+    moves("a line's setting", [&] {
+        LineSettings own = figure.lineSettings(0);
+        own.width = 3.0;
+        figure.setLineSettings(0, own);
+    });
+    moves("a style", [&] {
+        FigureStyle style = figure.style();
+        style.lineWidth = 2.0;
+        figure.setStyle(style);
+    });
+    moves("a view", [&] { figure.setViewRange(100.0, 900.0, -5.0, 5.0); });
+    moves("a wheel", [&] { figure.wheel(300.0, 200.0, 120.0, Modifiers{}); });
+    moves("a reference", [&] { (void)figure.addReference(ruleAt(Reference::Kind::YRule, 0.5)); });
+    moves("a line added", [&] { (void)figure.plot().addLine(values.data(), 100, "short"); });
+    moves("a line renamed", [&] { figure.plot().setName(1, "shorter"); });
+    moves("a line removed", [&] { figure.removeLine(1); });
+}
+
+TEST_CASE("a source that cannot say what its lines are at has them drawn every frame",
+          "[generation]")
+{
+    const std::vector<double> values = walk(5000);
+    Plot plot;
+    (void)plot.addLine(values.data(), static_cast<long long>(values.size()));
+    CountingSource source(plot);
+    Figure figure = figureOver(source);
+    const Scene first = figure.scene();
+    SceneRequest request;
+    request.linesHeld = first.linesGeneration;
+    const Scene second = figure.scene(request);
+    CHECK_FALSE(second.linesLeftOut);
+    CHECK(second.lines.size() == 1);
+    CHECK(figure.linesDrawn() == 2);
+    CHECK(figure.linesGeneration() != figure.linesGeneration());
+}
+
+TEST_CASE("a scene leaves out the lines the host holds, and lays out the rest as it would with "
+          "them",
+          "[generation]")
+{
+    const std::vector<double> values = walk(200000);
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    (void)figure.plot().addLine(values.data(), static_cast<long long>(values.size()), "walk");
+    const std::vector<double> points = walk(2000, 13);
+    std::vector<double> xs(points.size());
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        xs[i] = static_cast<double>(i) * 100.0;
+    }
+    (void)figure.plot().addPoints(xs.data(), points.data(), static_cast<long long>(xs.size()),
+                                  "cloud");
+    const Scene full = figure.scene();
+    REQUIRE(full.lines.size() == 2);
+    REQUIRE_FALSE(full.linesLeftOut);
+    REQUIRE(figure.linesDrawn() == 1);
+
+    SceneRequest held;
+    held.linesHeld = full.linesGeneration;
+    const auto same = [](const Scene& a, const Scene& b) {
+        CHECK(a.under.size() == b.under.size());
+        CHECK(a.over.size() == b.over.size());
+        const std::vector<TextItem> at = a.texts();
+        const std::vector<TextItem> bt = b.texts();
+        REQUIRE(at.size() == bt.size());
+        for (std::size_t i = 0; i < at.size(); ++i) {
+            CHECK(at[i].text == bt[i].text);
+            CHECK(at[i].at == bt[i].at);
+        }
+        REQUIRE(a.legend.size() == b.legend.size());
+        for (std::size_t i = 0; i < a.legend.size(); ++i) {
+            CHECK(a.legend[i].name == b.legend[i].name);
+            CHECK(a.legend[i].colour == b.legend[i].colour);
+        }
+        CHECK(a.reading.valid == b.reading.valid);
+        CHECK(a.reading.line == b.reading.line);
+        CHECK(a.reading.element == b.reading.element);
+        CHECK(a.reading.at == b.reading.at);
+        CHECK(a.reading.xText == b.reading.xText);
+    };
+
+    // Nothing changed: the lines left out, the rest as it was.
+    const Scene still = figure.scene(held);
+    CHECK(still.linesLeftOut);
+    CHECK(still.lines.empty());
+    CHECK(still.linesGeneration == full.linesGeneration);
+    same(still, full);
+
+    // The pointer moved: read off the lines held, as it is off the lines
+    // drawn -- on the walk and on the cloud.
+    for (const auto& [px, py] : std::vector<std::pair<double, double>>{
+             {300.0, 200.0}, {500.0, 120.0}, {650.0, 300.0}}) {
+        INFO("at " << px << ", " << py);
+        figure.hover(px, py);
+        const Scene readHeld = figure.scene(held);
+        CHECK(readHeld.linesLeftOut);
+        CHECK(readHeld.reading.valid);
+        const long long drawn = figure.linesDrawn();
+        const Scene readDrawn = figure.scene();
+        CHECK(figure.linesDrawn() == drawn + 1);
+        same(readHeld, readDrawn);
+        held.linesHeld = readDrawn.linesGeneration;
+    }
+    figure.leave();
+
+    // Asked for other forms, for a picture, or after a change: drawn. The
+    // other forms are then what is held, so the first forms are drawn once
+    // more before they are left out again; a picture holds nothing.
+    SceneRequest otherForms = held;
+    otherForms.geometry.strips = true;
+    CHECK_FALSE(figure.scene(otherForms).linesLeftOut);
+    CHECK_FALSE(figure.scene(held).linesLeftOut);
+    SceneRequest picture = held;
+    picture.picture = true;
+    CHECK_FALSE(figure.scene(picture).linesLeftOut);
+    CHECK(figure.scene(held).linesLeftOut);
+    FigureSettings settings = figure.settings();
+    settings.markers = !settings.markers;
+    figure.setSettings(settings);
+    const Scene changed = figure.scene(held);
+    CHECK_FALSE(changed.linesLeftOut);
+    CHECK(changed.lines.size() == 2);
+    CHECK(changed.linesGeneration != held.linesHeld);
+}

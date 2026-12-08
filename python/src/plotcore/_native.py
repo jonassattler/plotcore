@@ -30,7 +30,7 @@ from ctypes import (
 )
 from pathlib import Path
 
-ABI_VERSION = 5
+ABI_VERSION = 6
 
 
 class Rgba(Structure):
@@ -121,6 +121,7 @@ class SceneRequest(Structure):
         ("pixel_ratio", c_double),
         ("reading_x", c_double),
         ("reading_y", c_double),
+        ("lines_held", c_uint64),
     ]
 
 
@@ -319,6 +320,11 @@ _DECLARATIONS = {
     "plotcore_restore": (_status, [_figure, c_char_p]),
     "plotcore_scene_new": (_scene, [_figure]),
     "plotcore_scene_request_new": (_scene, [_figure, POINTER(SceneRequest)]),
+    "plotcore_generation": (c_uint64, [_figure]),
+    "plotcore_lines_generation": (c_uint64, [_figure]),
+    "plotcore_lines_drawn": (c_int64, [_figure]),
+    "plotcore_scene_lines_generation": (c_uint64, [_scene]),
+    "plotcore_scene_lines_left_out": (c_int32, [_scene]),
     "plotcore_scene_free": (None, [_scene]),
     "plotcore_scene_size": (None, [_scene, _doubles, _doubles]),
     "plotcore_scene_ground": (Rgba, [_scene]),

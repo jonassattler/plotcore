@@ -14,7 +14,7 @@
 
 use std::ffi::{c_char, c_double, c_int, c_void};
 
-pub const PLOTCORE_ABI_VERSION: i32 = 5;
+pub const PLOTCORE_ABI_VERSION: i32 = 6;
 
 pub type plotcore_status = c_int;
 pub const PLOTCORE_OK: plotcore_status = 0;
@@ -212,6 +212,7 @@ pub struct plotcore_scene_request {
     pub pixel_ratio: c_double,
     pub reading_x: c_double,
     pub reading_y: c_double,
+    pub lines_held: u64,
 }
 
 #[repr(C)]
@@ -816,6 +817,11 @@ unsafe extern "C" {
 
     // --- one frame
     pub fn plotcore_scene_new(figure: *mut plotcore_figure) -> *mut plotcore_scene;
+    pub fn plotcore_generation(figure: *const plotcore_figure) -> u64;
+    pub fn plotcore_lines_generation(figure: *const plotcore_figure) -> u64;
+    pub fn plotcore_lines_drawn(figure: *const plotcore_figure) -> i64;
+    pub fn plotcore_scene_lines_generation(scene: *const plotcore_scene) -> u64;
+    pub fn plotcore_scene_lines_left_out(scene: *const plotcore_scene) -> i32;
     pub fn plotcore_scene_request_new(
         figure: *mut plotcore_figure,
         request: *const plotcore_scene_request,

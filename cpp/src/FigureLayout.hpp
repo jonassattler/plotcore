@@ -59,6 +59,26 @@ struct Figure::LineWindow
     double baseHigh = 1.0;
 };
 
+/// What a scene's lines leave behind for the rest of it: what the reading
+/// picks from, the legend's rows before they are laid out, and the marks the
+/// lines found places for -- as the last scene that drew its lines left them,
+/// at its lines generation and in the forms it was asked for. The lines'
+/// own buffers (`projected` points into the source's folds) stay what they
+/// were while the lines generation does: nothing folds them again but a
+/// change that moves it.
+struct Figure::HeldLines
+{
+    std::uint64_t generation = 0;
+    SceneOptions geometry;
+    std::vector<PlotLine> projected;
+    std::vector<PlotAxis> axes;
+    std::vector<LineWindow> windows;
+    std::vector<LegendEntry> legend;
+    std::vector<std::pair<Point, double>> selectionMarks;
+    std::vector<int> inked;
+    std::vector<Labelled> labelled;
+};
+
 /// Everything the frame is laid out from.
 struct Figure::Layout
 {

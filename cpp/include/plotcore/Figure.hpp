@@ -61,6 +61,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -906,6 +907,12 @@ struct Scene
     std::vector<SceneAxis> sideAxes;
     /// The colour axis, while its bar is drawn: `box` is the bar.
     std::optional<SceneAxis> colourAxis;
+    /// What the lines are at (Figure::linesGeneration): the scene's lines
+    /// are the figure's lines at this generation. A host that keeps them
+    /// hands it back (SceneRequest::linesHeld), and `linesLeftOut` says the
+    /// lines were left out of this scene because they are the ones it holds.
+    std::uint64_t linesGeneration = 0;
+    bool linesLeftOut = false;
 
     /// The texts painted over the lines, in order: what a test reads the
     /// numbers off.
@@ -934,6 +941,8 @@ struct SceneOptions
     /// triangles, and an area is no more bars than the pane has columns; and
     /// `ringValues` with `values`. One that does not is handed the edge alone.
     bool areas = true;
+
+    friend bool operator==(const SceneOptions&, const SceneOptions&) = default;
 };
 
 /// A sample to draw the crosshair on, named rather than pointed at: the line,
@@ -975,6 +984,14 @@ struct SceneRequest
     /// The crosshair on this sample, placed by the picture's own axes
     /// (PlotFrame.givenReading).
     std::optional<PinnedSample> reading;
+    /// The lines generation of the lines the host holds, from the last scene
+    /// it was handed (Scene::linesGeneration); 0 for none. While the lines
+    /// are still at it, and this asks for the forms they were drawn in, the
+    /// scene leaves them out (Scene::linesLeftOut) and lays out everything
+    /// else as it was laid out with them -- the frame, the legend, and the
+    /// reading under the pointer, which is read off what they drew. A picture
+    /// is never left without its lines.
+    std::uint64_t linesHeld = 0;
 };
 
 /// One of the two common axes.
@@ -1016,6 +1033,11 @@ class Figure
 {
 public:
     Figure();
+    ~Figure();
+    Figure(Figure&&) noexcept;
+    Figure& operator=(Figure&&) noexcept;
+    Figure(const Figure&) = delete;
+    Figure& operator=(const Figure&) = delete;
 
     /// The figure's own lines, which it draws unless it is handed a source.
     [[nodiscard]] Plot& plot() { return plot_; }
@@ -1107,6 +1129,27 @@ public:
     // --- the picture -------------------------------------------------------
     [[nodiscard]] Scene scene() { return scene(SceneRequest{}); }
     [[nodiscard]] Scene scene(const SceneRequest& request);
+
+    /// A number that changes whenever a scene asked for now could differ from
+    /// one asked for before -- the lines, the settings, the style, the size,
+    /// the measure, the view, the selection, the references, the pointer --
+    /// and stays put while none of them has. A host that keeps what it painted
+    /// paints it again while this is what it was, and asks for no scene.
+    ///
+    /// 6.9 of docs/metasim-needs.md: a figure that is shown is asked for its
+    /// scene in every frame, and 200 lines of 500 points cost 8.4 ms of an
+    /// 8 ms frame, whether anything had moved or not -- which a page of 36
+    /// figures, or two or three beside each other, pays for each of them.
+    [[nodiscard]] std::uint64_t generation() const;
+    /// The same for the lines alone: everything generation() follows but the
+    /// pointer, which moves only the reading, the crosshair and the band, and
+    /// those are laid out from what the lines drew last (SceneRequest::
+    /// linesHeld). A source that cannot say what it is at
+    /// (LineSource::generation) moves this on every asking.
+    [[nodiscard]] std::uint64_t linesGeneration() const;
+    /// How many times the lines have been drawn: what a test counts a frame
+    /// that left them out by.
+    [[nodiscard]] long long linesDrawn() const { return linesDrawn_; }
 
     /// A value on an axis, written as that axis writes its ticks -- to the
     /// decimals the span on screen asks for, logarithmically where the axis
@@ -1425,6 +1468,24 @@ private:
     Button bandWith_ = Button::Right;
     bool controlClick_ = false;
     std::optional<Point> pointer_;
+    /// What generation() and linesGeneration() count: every change to the
+    /// figure, every move of the pointer, and what each answer was last made
+    /// of -- so that asking twice with nothing between answers the same.
+    std::uint64_t version_ = 1;
+    std::uint64_t pointerVersion_ = 0;
+    mutable std::uint64_t linesGeneration_ = 1;
+    mutable std::uint64_t generation_ = 1;
+    mutable std::uint64_t seenVersion_ = 0;
+    mutable std::uint64_t seenSource_ = 0;
+    mutable std::uint64_t seenLines_ = 0;
+    mutable std::uint64_t seenPointer_ = 0;
+    long long linesDrawn_ = 0;
+    /// A change to the figure: everything drawn may differ.
+    void touched() { ++version_; }
+    /// What the last scene that drew its lines left for the rest of a scene,
+    /// kept for one that leaves them out (SceneRequest::linesHeld).
+    struct HeldLines;
+    std::unique_ptr<HeldLines> heldLines_;
 };
 
 } // namespace plotcore

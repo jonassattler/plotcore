@@ -210,6 +210,9 @@ public:
     /// Device-pixel columns of the pane: one bucket each.
     void setPaneColumns(int columns) override;
     [[nodiscard]] int paneColumns() const { return columns_; }
+    /// Counts every change to what is held, from 1: every call above that can
+    /// change a picture, and none of the figure's news.
+    [[nodiscard]] std::uint64_t generation() const override { return generation_; }
     /// The window of x on screen, and whether the axis is logarithmic -- which
     /// decides what a column is.
     void setView(double xLow, double xHigh, bool xLog) override;
@@ -293,6 +296,7 @@ private:
     bool viewSet_ = false;
     bool xLog_ = false;
     bool drawArriving_ = false;
+    std::uint64_t generation_ = 1;
     mutable long long wholeLineWalks_ = 0;
     mutable long long columnsFolded_ = 0;
 };

@@ -298,6 +298,7 @@ void Plot::fitAll()
 
 int Plot::addLine(const double* values, long long count, std::string name)
 {
+    ++generation_;
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     const long long each = lineBudget() / (lineKindCount() + 1);
@@ -313,6 +314,7 @@ int Plot::addLine(const double* values, long long count, std::string name)
 
 int Plot::beginLine(long long count, std::string name)
 {
+    ++generation_;
     const int line = reserveLine(std::move(name));
     beginReservedLine(line, count);
     return line;
@@ -320,6 +322,7 @@ int Plot::beginLine(long long count, std::string name)
 
 int Plot::reserveLine(std::string name)
 {
+    ++generation_;
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     lines_.push_back(std::move(line));
@@ -328,6 +331,7 @@ int Plot::reserveLine(std::string name)
 
 void Plot::beginReservedLine(int line, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Line || held.finished || held.builder != nullptr) {
         throw std::logic_error("plotcore::Plot: only a reserved line is begun");
@@ -342,6 +346,7 @@ void Plot::beginReservedLine(int line, long long count)
 
 void Plot::appendToLine(int line, const double* values, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.builder != nullptr) {
         held.builder->add(values, count);
@@ -354,6 +359,7 @@ void Plot::appendToLine(int line, const double* values, long long count)
 
 void Plot::setDrawArriving(bool on)
 {
+    ++generation_;
     if (on == drawArriving_) {
         return;
     }
@@ -378,6 +384,7 @@ bool Plot::drawable(const Line& line) const
 
 void Plot::finishLine(int line)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind == LineKind::Points) {
         if (held.finished) {
@@ -409,6 +416,7 @@ void Plot::finishLine(int line)
 
 void Plot::setLineReader(int line, LineReader reader)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Line) {
         throw std::logic_error("plotcore::Plot: only a line reads: every other kind is held whole");
@@ -419,6 +427,7 @@ void Plot::setLineReader(int line, LineReader reader)
 
 int Plot::addPoints(const double* x, const double* y, long long count, std::string name)
 {
+    ++generation_;
     if (count > kMaxScatterPoints) {
         throw std::length_error("plotcore::Plot: a scatter holds at most 2^31 - 2 points");
     }
@@ -430,6 +439,7 @@ int Plot::addPoints(const double* x, const double* y, long long count, std::stri
 
 int Plot::beginPoints(long long count, std::string name)
 {
+    ++generation_;
     if (count > kMaxScatterPoints) {
         throw std::length_error("plotcore::Plot: a scatter holds at most 2^31 - 2 points");
     }
@@ -445,6 +455,7 @@ int Plot::beginPoints(long long count, std::string name)
 
 void Plot::appendPoints(int line, const double* x, const double* y, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || held.finished) {
         throw std::logic_error("plotcore::Plot: points go to a scatter still arriving");
@@ -464,6 +475,7 @@ void Plot::appendPoints(int line, const double* x, const double* y, long long co
 
 void Plot::setPointValues(int line, const double* values, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: values go to a finished scatter");
@@ -483,6 +495,7 @@ void Plot::setPointValues(int line, const double* values, long long count)
 
 void Plot::setPointColours(int line, const std::uint8_t* rgba, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: colours go to a finished scatter");
@@ -500,6 +513,7 @@ void Plot::setPointColours(int line, const std::uint8_t* rgba, long long count)
 
 void Plot::setPointLabels(int line, std::vector<std::string> labels)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: labels go to a finished scatter");
@@ -518,6 +532,7 @@ const std::vector<std::string>* Plot::pointLabels(int line) const
 
 int Plot::addPath(const double* x, const double* y, long long count, std::string name)
 {
+    ++generation_;
     if (count < 0) {
         throw std::invalid_argument("plotcore::Plot: a path has no fewer than no points");
     }
@@ -560,6 +575,7 @@ std::optional<PathPoints> Plot::drawPath(int line) const
 
 int Plot::addBins(const double* edges, const double* counts, long long count, std::string name)
 {
+    ++generation_;
     if (count < 0) {
         throw std::invalid_argument("plotcore::Plot: a histogram has no fewer than no bins");
     }
@@ -605,6 +621,7 @@ int Plot::addBins(const double* edges, const double* counts, long long count, st
 
 int Plot::addBand(const double* low, const double* high, long long count, std::string name)
 {
+    ++generation_;
     if (count < 0) {
         throw std::invalid_argument("plotcore::Plot: a band has no fewer than no samples");
     }
@@ -741,6 +758,7 @@ bool ascendingNodes(const double* nodes, long long count)
 void Plot::setGrid(int line, const double* x, long long xCount, const double* y, long long yCount,
                    const double* values)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Grid) {
         throw std::logic_error("plotcore::Plot: only a map is a grid of values");
@@ -787,6 +805,7 @@ void Plot::setGrid(int line, const double* x, long long xCount, const double* y,
 int Plot::addGrid(const double* x, long long xCount, const double* y, long long yCount,
                   const double* values, std::string name)
 {
+    ++generation_;
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Grid;
@@ -804,6 +823,7 @@ int Plot::addGrid(const double* x, long long xCount, const double* y, long long 
 
 void Plot::setGridMask(int line, const std::uint8_t* mask, long long count, Rgba colour, bool hatch)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind != LineKind::Grid) {
         throw std::logic_error("plotcore::Plot: only a map's tiles are masked");
@@ -860,12 +880,14 @@ const PointTree* Plot::drawPoints(int line, bool xLog, bool yLog) const
 
 void Plot::removeLine(int line)
 {
+    ++generation_;
     (void)at(line);
     lines_.erase(lines_.begin() + line);
 }
 
 void Plot::clear()
 {
+    ++generation_;
     lines_.clear();
 }
 
@@ -876,6 +898,7 @@ std::string Plot::name(int line) const
 
 void Plot::setName(int line, std::string name)
 {
+    ++generation_;
     at(line).name = std::move(name);
 }
 
@@ -902,6 +925,7 @@ bool Plot::ready(int line) const
 
 void Plot::setIndexAxis(double start, double step)
 {
+    ++generation_;
     if (!std::isfinite(start) || !std::isfinite(step) || step == 0.0) {
         return;
     }
@@ -914,6 +938,7 @@ void Plot::setIndexAxis(double start, double step)
 
 void Plot::setTime(const double* values, long long count)
 {
+    ++generation_;
     time_.assign(values, values + std::max<long long>(values == nullptr ? 0 : count, 0));
     orderOf(time_, timeSorted_, timeAscending_);
     for (const std::unique_ptr<Line>& line : lines_) {
@@ -923,6 +948,7 @@ void Plot::setTime(const double* values, long long count)
 
 void Plot::setLineTime(int line, const double* values, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.pointed()) {
         throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
@@ -935,6 +961,7 @@ void Plot::setLineTime(int line, const double* values, long long count)
 
 void Plot::setLineIndexAxis(int line, double start, double step)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.pointed()) {
         throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own");
@@ -959,6 +986,7 @@ double Plot::stepOf(const Line& line) const
 
 void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
 {
+    ++generation_;
     Line& held = at(line);
     if (held.kind == LineKind::Points) {
         throw std::logic_error("plotcore::Plot: a scatter's points join nothing to dash");
@@ -1113,12 +1141,14 @@ const std::vector<double>* Plot::timeOf(const Line& line) const
 
 void Plot::setAppetite(Appetite appetite)
 {
+    ++generation_;
     appetite_ = appetite;
     fitAll();
 }
 
 void Plot::setBudgetBytes(long long bytes)
 {
+    ++generation_;
     budgetBytes_ = std::max<long long>(bytes, 0);
     fitAll();
 }

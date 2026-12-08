@@ -763,6 +763,24 @@ class Figure:
     def held_bytes(self) -> int:
         return int(_lib.plotcore_held_bytes(self._handle))
 
+    @property
+    def generation(self) -> int:
+        """A number that changes whenever a scene asked for now could differ
+        from one asked for before, and stays put while nothing has changed: a
+        host that keeps what it painted paints it again while this is what it
+        was, and asks for no scene."""
+        return int(_lib.plotcore_generation(self._handle))
+
+    @property
+    def lines_generation(self) -> int:
+        """The same for the lines alone: everything but the pointer."""
+        return int(_lib.plotcore_lines_generation(self._handle))
+
+    @property
+    def lines_drawn(self) -> int:
+        """How many times the lines have been drawn."""
+        return int(_lib.plotcore_lines_drawn(self._handle))
+
     # --- the pane -----------------------------------------------------------
 
     def set_size(self, width: float, height: float, pixel_ratio: float = 1.0) -> None:
@@ -909,6 +927,7 @@ class Figure:
         paper: bool = False,
         transparent: bool = False,
         reading: Optional[Tuple[int, float, float]] = None,
+        lines_held: int = 0,
     ) -> Scene:
         """The picture as it stands: the lines in the `forms` asked for
         (FORM_* or-ed together), and the marks to paint around them.
@@ -917,7 +936,12 @@ class Figure:
         -- for an image to take away -- from what the lines hold for the pane,
         with no band, and with the crosshair only on the sample `reading`
         names as (line, x, y). `paper` draws the light scope's picture and
-        `transparent` leaves out the ground."""
+        `transparent` leaves out the ground.
+
+        `lines_held` is the `lines_generation` of the last scene whose lines
+        the caller kept. While the lines are still at it, and the forms are
+        the same, the scene leaves them out (`lines_left_out`) and lays out
+        everything else as it would with them."""
         request = _native.SceneRequest()
         request.forms = int(forms)
         request.paper = int(paper)
@@ -930,6 +954,7 @@ class Figure:
             request.pinned = 1
             request.reading_line = int(reading[0])
             request.reading_x, request.reading_y = float(reading[1]), float(reading[2])
+        request.lines_held = int(lines_held)
         handle = _lib.plotcore_scene_request_new(self._handle, ctypes.byref(request))
         if not handle:
             message = _lib.plotcore_last_error() or b""
