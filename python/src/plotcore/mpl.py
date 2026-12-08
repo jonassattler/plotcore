@@ -168,8 +168,10 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
     for line in scene.lines:
         if line.kind == LineKind.GRID:
             # Its image, as a dense scatter's is painted; a map is never
-            # anything else. Its swatch is the middle of the colour axis's map.
-            _points(scene, line, ax, area, points, flipped)
+            # anything else. It is the ground, under every area -- a
+            # collection, at 1 -- and every line. Its swatch is the middle of
+            # the colour axis's map.
+            _points(scene, line, ax, area, points, flipped, zorder=0.9)
             if line.line in entries:
                 stops = palette(figure.settings["colourMap"]) or palette("viridis")
                 swatch = Patch(facecolor=stops[len(stops) // 2], edgecolor="none",
@@ -322,7 +324,7 @@ def _scattered(ax, xs, ys, line, colours, points: float, **more):
                       edgecolors="none", **more)
 
 
-def _points(scene: Scene, line, ax, area, points: float, flipped: bool):
+def _points(scene: Scene, line, ax, area, points: float, flipped: bool, zorder: float = 2):
     """A scatter onto `ax`: its image in the axes' own box, which is the pane, or
     its dots at their values, each in its colour -- the collection, for the
     legend, or None."""
@@ -338,7 +340,7 @@ def _points(scene: Scene, line, ax, area, points: float, flipped: bool):
         top = 1.0 - (r.y - area.y) / area.height
         bottom = 1.0 - (r.y + r.height - area.y) / area.height
         ax.imshow(np.clip(rgba, 0.0, 1.0), extent=(left, right, bottom, top),
-                  transform=ax.transAxes, interpolation="nearest", aspect="auto", zorder=2)
+                  transform=ax.transAxes, interpolation="nearest", aspect="auto", zorder=zorder)
         return None
     if not len(line.markers) or not len(line.marker_values):
         return None

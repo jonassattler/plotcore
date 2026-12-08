@@ -36,7 +36,7 @@ except ImportError as error:  # pragma: no cover -- said once, plainly
     raise ImportError("plotcore.qt needs PyQt6: pip install plotcore[qt]") from error
 
 from .figure import Button, Figure, Modifiers
-from .scene import MARKER_SQUARE, Align, Mark, MarkerShape, MarkKind, Scene, TextRole
+from .scene import MARKER_SQUARE, Align, LineKind, Mark, MarkerShape, MarkKind, Scene, TextRole
 
 def _qcolor(colour) -> QColor:
     return QColor.fromRgbF(*(float(c) for c in colour))
@@ -216,6 +216,18 @@ class PlotWidget(QWidget):
                              text.exponent)
         painter.restore()
 
+    @staticmethod
+    def _blit(painter: QPainter, image) -> None:
+        """An image plotcore painted into the pane's own device pixels: blitted
+        onto them, and nothing about it decided here."""
+        pixels = image.pixels
+        height, width = pixels.shape[:2]
+        picture = QImage(pixels.tobytes(), width, height, 4 * width,
+                         QImage.Format.Format_RGBA8888_Premultiplied)
+        r = image.rect
+        painter.drawImage(QRectF(r.x, r.y, r.width, r.height), picture,
+                          QRectF(0, 0, width, height))
+
     def _paint_mark(self, painter: QPainter, mark: Mark, area: QRectF) -> None:
         painter.save()
         if mark.clipped:
@@ -282,6 +294,10 @@ class PlotWidget(QWidget):
         painter.save()
         painter.setClipRect(area)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # A map's image is the ground, under every area and every line.
+        for line in scene.lines:
+            if line.kind == LineKind.GRID and line.image is not None:
+                self._blit(painter, line.image)
         # Every line's area before any line, so a line drawn over a histogram
         # reads through it: each stretch one ring, filled whole, so no seam
         # shows between its bars.
@@ -314,16 +330,9 @@ class PlotWidget(QWidget):
                     painter.drawPoint(QPointF(run[0, 0], run[0, 1]))
                     continue
                 painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in run]))
-            if line.image is not None:
-                # A dense scatter, painted by plotcore into the pane's own device
-                # pixels: blitted onto them, and nothing about it decided here.
-                pixels = line.image.pixels
-                height, width = pixels.shape[:2]
-                picture = QImage(pixels.tobytes(), width, height, 4 * width,
-                                 QImage.Format.Format_RGBA8888_Premultiplied)
-                r = line.image.rect
-                painter.drawImage(QRectF(r.x, r.y, r.width, r.height), picture,
-                                  QRectF(0, 0, width, height))
+            if line.image is not None and line.kind != LineKind.GRID:
+                # A dense scatter, in its place among the lines.
+                self._blit(painter, line.image)
             if len(line.markers):
                 # A scatter's markers each in a colour of their own, when they
                 # have one, in the order given: the later over the earlier.

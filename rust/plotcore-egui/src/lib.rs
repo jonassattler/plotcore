@@ -31,7 +31,7 @@ use egui::{
     Vec2,
 };
 use plotcore::{
-    Align, Button, Figure, Image, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
+    Align, Button, Figure, Image, LineKind, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
     SceneRequest, TextRole, FORM_AREAS, FORM_BARS, FORM_IMAGE, FORM_RUNS, FORM_TRIANGLES,
     MARKER_SQUARE,
 };
@@ -527,6 +527,28 @@ pub fn paint_scene(
         paint_mark(painter, &pane, offset, mark, fonts);
     }
 
+    // A map's image is the ground, under every area and every line.
+    let mut slot = 0;
+    let mut blit = |image: &Image, slot: usize| {
+        // On the device pixels it was painted for: its corner is one, and the
+        // offset is put on one first, as the bars' is.
+        let scale = painter.pixels_per_point();
+        let origin = (offset * scale).round() / scale;
+        let at = Rect::from_min_size(
+            Pos2::new(image.rect.x as f32, image.rect.y as f32) + origin,
+            Vec2::new(image.rect.width as f32, image.rect.height as f32),
+        );
+        let texture = pictures.texture(painter.ctx(), slot, image);
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        pane.image(texture, at, whole, Color32::WHITE);
+    };
+    for line in &scene.lines {
+        if let (LineKind::Grid, Some(image)) = (line.kind, &line.image) {
+            blit(image, slot);
+            slot += 1;
+        }
+    }
+
     // Every line's area before any line, so a line drawn over a histogram
     // reads through it: triangles, since egui fills a path only where it is
     // convex, and one mesh, so no seam is blended twice.
@@ -545,22 +567,12 @@ pub fn paint_scene(
         pane.add(Shape::mesh(areas));
     }
 
-    let mut slot = 0;
     for line in &scene.lines {
         let ink = colour(line.colour);
-        if let Some(image) = &line.image {
-            // On the device pixels it was painted for: its corner is one, and
-            // the offset is put on one first, as the bars' is.
-            let scale = painter.pixels_per_point();
-            let origin = (offset * scale).round() / scale;
-            let at = Rect::from_min_size(
-                Pos2::new(image.rect.x as f32, image.rect.y as f32) + origin,
-                Vec2::new(image.rect.width as f32, image.rect.height as f32),
-            );
-            let texture = pictures.texture(painter.ctx(), slot, image);
+        if let Some(image) = line.image.as_ref().filter(|_| line.kind != LineKind::Grid) {
+            // A dense scatter, in its place among the lines.
+            blit(image, slot);
             slot += 1;
-            let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-            pane.image(texture, at, whole, Color32::WHITE);
         }
         if !line.bars.is_empty() {
             pane.add(Shape::mesh(bars_mesh(&line.bars, offset, ink, painter.pixels_per_point())));

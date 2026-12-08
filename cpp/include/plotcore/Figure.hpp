@@ -752,7 +752,9 @@ struct DrawnLine
     std::vector<Point> markerValues;
     /// A scatter drawn as an image of the pane, in place of markers; a map,
     /// which is never drawn otherwise -- a host that asks for no images is
-    /// handed nothing of one.
+    /// handed nothing of one. A map's image is the ground the rest is drawn
+    /// on: a host paints every map's image first, then every line's area,
+    /// then every line, a scatter's image in its place among them.
     std::optional<PaneImage> image;
     /// An area -- a histogram's bars, a band -- filled in `fill`, under every line: a
     /// host paints every line's area first, and then every line. As
