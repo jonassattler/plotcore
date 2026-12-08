@@ -604,6 +604,14 @@ fn run(script: &str) -> Vec<String> {
                 figure.add_line(&values, rest(line, 1 + used)).map(|_| ())
             }
             "remove" => figure.remove_line(index(w[1])),
+            "reserve" => figure.reserve_line(rest(line, 1)).map(|_| ()),
+            "begin_reserved" => figure.begin_reserved_line(index(w[1]), w[2].parse().unwrap()),
+            "append" => {
+                let (values, _) = generate(&w[4..]);
+                let (from, to): (usize, usize) = (w[2].parse().unwrap(), w[3].parse().unwrap());
+                figure.append_line(index(w[1]), &values[from..to])
+            }
+            "finish" => figure.finish_line(index(w[1])),
             "clear" => figure.clear(),
             "time" if w[1] == "none" => figure.set_time(None),
             "time" => figure.set_time(Some(&generate(&w[1..]).0)),

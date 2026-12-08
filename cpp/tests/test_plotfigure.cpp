@@ -286,6 +286,111 @@ TEST_CASE("a line streamed in pieces is the line copied in whole", "[plot]")
     }
 }
 
+TEST_CASE("a line reserved holds its number, settings and colour before its length is known",
+          "[plot]")
+{
+    // A host that reads lines in their order learns each one's length from
+    // its first block, and wants them numbered -- and coloured, and named in
+    // the legend -- in that order whichever block lands first.
+    const std::vector<double> values = walk(5000);
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    Plot& plot = figure.plot();
+    const int first = plot.reserveLine("first");
+    const int second = plot.addLine(values.data(), 5000, "second");
+    REQUIRE(first == 0);
+    REQUIRE(second == 1);
+    REQUIRE_FALSE(plot.ready(first));
+    REQUIRE(plot.length(first) == 0);
+    LineSettings own = figure.lineSettings(first);
+    own.ownAxis = true;
+    figure.setLineSettings(first, own);
+
+    // Not drawn, not in the legend, no extent: the second is all there is.
+    const Scene before = figure.scene();
+    REQUIRE(before.lines.size() == 1);
+    REQUIRE(before.lines[0].line == second);
+    const Rgba secondColour = before.lines[0].colour;
+
+    plot.beginReservedLine(first, 3000);
+    REQUIRE_THROWS_AS(plot.beginReservedLine(first, 3000), std::logic_error);
+    REQUIRE_THROWS_AS(plot.beginReservedLine(second, 3000), std::logic_error);
+    plot.appendToLine(first, values.data(), 3000);
+    plot.finishLine(first);
+    const Scene after = figure.scene();
+    REQUIRE(after.lines.size() == 2);
+    REQUIRE(after.lines[0].line == first);
+    CHECK(after.lines[1].colour == secondColour);
+    CHECK(after.lines[0].colour != secondColour);
+    CHECK(figure.lineSettings(first).ownAxis);
+    CHECK(plot.name(first) == "first");
+    CHECK(plot.length(first) == 3000);
+}
+
+TEST_CASE("a line drawn as it arrives fills in along the axis of its whole length", "[plot]")
+{
+    const std::vector<double> values = walk(400000);
+    const auto length = static_cast<long long>(values.size());
+    Figure figure;
+    figure.setSize(800.0, 400.0);
+    Plot& plot = figure.plot();
+    const int line = plot.beginLine(length, "arriving");
+    plot.appendToLine(line, values.data(), length / 4);
+    // Off, as it was: a line is drawn once it is all there.
+    REQUIRE_FALSE(plot.ready(line));
+    REQUIRE(figure.scene().lines.empty());
+    // It is held all the same, and counted.
+    CHECK(plot.heldDoubles() >= length / 4);
+
+    plot.setDrawArriving(true);
+    REQUIRE(plot.ready(line));
+    const auto drawnTo = [&]() {
+        const Scene scene = figure.scene();
+        REQUIRE(scene.lines.size() == 1);
+        double furthest = -1.0;
+        for (const std::vector<Point>& run : scene.lines[0].values) {
+            for (const Point& point : run) {
+                furthest = std::max(furthest, point.x());
+            }
+        }
+        return furthest;
+    };
+    // A quarter drawn, on an axis of the whole line: the axis stays still as
+    // the rest fills it.
+    const double quarter = drawnTo();
+    CHECK(quarter <= static_cast<double>(length / 4));
+    CHECK(quarter > static_cast<double>(length / 4) * 0.9);
+    CHECK(figure.camera().viewMaxX() >= static_cast<double>(length - 1));
+    const double xMax = figure.camera().viewMaxX();
+    plot.appendToLine(line, values.data() + length / 4, length / 4);
+    const double half = drawnTo();
+    CHECK(half > quarter * 1.8);
+    CHECK(figure.camera().viewMaxX() == xMax);
+    // A closer look at what has not arrived draws what has, and asks for no
+    // sample past it.
+    figure.setViewRange(static_cast<double>(length) * 0.45, static_cast<double>(length) * 0.55,
+                        -1e6, 1e6);
+    CHECK(drawnTo() <= static_cast<double>(length / 2));
+    CHECK_FALSE(plot.sampleAt(line, length / 2 + 10).has_value());
+    REQUIRE(plot.sampleAt(line, 10).has_value());
+
+    // Finished, it is the line copied in whole.
+    plot.appendToLine(line, values.data() + length / 2, length - length / 2);
+    plot.finishLine(line);
+    const int whole = plot.addLine(values.data(), length);
+    plot.setPaneColumns(512);
+    for (const auto& [low, high] :
+         std::vector<std::pair<double, double>>{{0.0, 400000.0}, {1000.0, 9000.0}, {5.0, 70.0}}) {
+        plot.setView(low, high, false);
+        const PlotLine a = plot.drawLine(whole);
+        const PlotLine b = plot.drawLine(line);
+        REQUIRE(a.count == b.count);
+        for (long long i = 0; i < a.count; ++i) {
+            REQUIRE(a.values[i] == b.values[i]);
+        }
+    }
+}
+
 TEST_CASE("a line over its budget is held coarser, and only a reader reaches below", "[plot]")
 {
     const std::vector<double> values = walk(1 << 20);

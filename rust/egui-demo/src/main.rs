@@ -257,9 +257,12 @@ impl DemoApp {
 
     fn start_stream(&mut self) {
         // A line that arrives in pieces is folded as it lands and drawn once
-        // it is whole -- what a reader of a socket or a slow file would do.
+        // it is whole -- or as it lands, while drawArriving is on -- what a
+        // reader of a socket or a slow file would do. Its place is reserved
+        // first and its length given with its first piece, as a reader that
+        // learns a line's length from its first block would.
         let values = signals::random_walk(5_000_000, 77).values;
-        if let Ok(line) = self.figure().begin_line(values.len(), "streamed") {
+        if let Ok(line) = self.figure().reserve_line("streamed") {
             self.line_times.push(0);
             self.stream = Some(Stream { line, at: 0, values });
         }
@@ -267,6 +270,9 @@ impl DemoApp {
 
     fn stream_step(&mut self) {
         let Some(stream) = self.stream.as_mut() else { return };
+        if stream.at == 0 {
+            let _ = self.view.figure.begin_reserved_line(stream.line, stream.values.len());
+        }
         let end = (stream.at + 100_000).min(stream.values.len());
         let _ = self.view.figure.append_line(stream.line, &stream.values[stream.at..end]);
         stream.at = end;
@@ -359,12 +365,18 @@ impl DemoApp {
                 self.add_points(self.cloud);
             }
         });
-        if ui
-            .add_enabled(self.stream.is_none(), egui::Button::new("Stream five million samples"))
-            .clicked()
-        {
-            self.start_stream();
-        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    self.stream.is_none(),
+                    egui::Button::new("Stream five million samples"),
+                )
+                .clicked()
+            {
+                self.start_stream();
+            }
+            toggle(ui, &mut self.view.figure, "drawArriving", "drawn as it arrives");
+        });
         ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut self.open_path).on_hover_text(".npy or CSV");
             if ui.button("Open").clicked() {
@@ -1656,11 +1668,39 @@ mod self_test {
         walk.check(walk.app.view.figure.view() == before, "a view reads back as the same window");
 
         walk.app.start_stream();
+        let whole = walk.app.stream.as_ref().map_or(-1, |stream| stream.line);
         while walk.app.stream.is_some() {
             walk.frame(vec![]);
         }
         let scene = walk.frame(vec![]);
         walk.check(scene.lines.len() == 9, "a line streamed in pieces is drawn once it is whole");
+        // The same again, drawn as it arrives: a tenth of it in, on the axis of
+        // the whole of it -- so a tenth of the way to where the first one ends.
+        walk.app.view.figure.set_bool("drawArriving", true).unwrap();
+        walk.app.view.figure.reset_view().unwrap();
+        walk.app.start_stream();
+        let streamed = walk.app.stream.as_ref().map_or(-1, |stream| stream.line);
+        let mut arriving = walk.frame(vec![]);
+        while walk.app.stream.as_ref().is_some_and(|stream| stream.at < 500_000) {
+            arriving = walk.frame(vec![]);
+        }
+        let right = |line: i32| {
+            arriving
+                .lines
+                .iter()
+                .filter(|drawn| drawn.line == line)
+                .flat_map(|drawn| drawn.runs.iter().flatten())
+                .fold(f64::NAN, |far, point| far.max(point[0]))
+        };
+        let share = (right(streamed) - arriving.area.x) / (right(whole) - arriving.area.x);
+        walk.check(
+            share > 0.05 && share < 0.2,
+            "a line drawn as it arrives, on the axis of its whole length",
+        );
+        while walk.app.stream.is_some() {
+            walk.frame(vec![]);
+        }
+        walk.app.view.figure.set_bool("drawArriving", false).unwrap();
 
         // Scatters: a million points drawn as an image of the pane; a spiral of
         // colours of its own as markers; a click that selects; a band that

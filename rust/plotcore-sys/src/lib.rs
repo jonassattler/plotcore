@@ -324,6 +324,16 @@ unsafe extern "C" {
         count: i64,
     ) -> plotcore_status;
     pub fn plotcore_finish_line(figure: *mut plotcore_figure, line: i32) -> plotcore_status;
+    pub fn plotcore_reserve_line(
+        figure: *mut plotcore_figure,
+        name: *const c_char,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_begin_reserved_line(
+        figure: *mut plotcore_figure,
+        line: i32,
+        count: i64,
+    ) -> plotcore_status;
     pub fn plotcore_set_line_reader(
         figure: *mut plotcore_figure,
         line: i32,

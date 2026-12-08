@@ -65,6 +65,29 @@ def test_a_line_streamed_in_is_drawn_once_it_is_whole():
     assert refused.value.status == 3
 
 
+def test_a_line_reserved_is_numbered_first_and_drawn_as_it_arrives():
+    figure = plotcore.Figure()
+    figure.set_size(600, 300)
+    first = figure.reserve_line("first")
+    second = figure.add_line(np.arange(1000.0), "second")
+    assert (first, second) == (0, 1)
+    assert not figure.line(first).ready
+    with pytest.raises(plotcore.Error):
+        figure.append_line(first, [1.0])
+    figure.begin_reserved_line(first, 300_000)
+    figure.append_line(first, np.arange(30_000.0))
+    assert [line.line for line in figure.scene().lines] == [second]
+    figure.settings["drawArriving"] = True
+    assert figure.settings["drawArriving"] is True
+    scene = figure.scene()
+    assert [line.line for line in scene.lines] == [first, second]
+    # On an x axis of the whole line, a tenth of the way along it.
+    assert scene.view[1] >= 299_999
+    figure.append_line(first, np.arange(30_000.0, 300_000.0))
+    figure.finish_line(first)
+    assert figure.line(first).length == 300_000
+
+
 def test_settings_are_named_and_read_back_as_written():
     figure = figure_of(np.arange(10.0))
     figure.settings["xLog"] = True

@@ -270,6 +270,9 @@ long long Plot::heldDoubles() const
     long long held = 0;
     for (const std::unique_ptr<Line>& line : lines_) {
         held += static_cast<long long>(line->pyramid.doubles() + line->time.size());
+        if (line->builder != nullptr) {
+            held += static_cast<long long>(line->builder->doubles());
+        }
     }
     return held + pointDoubles();
 }
@@ -310,14 +313,31 @@ int Plot::addLine(const double* values, long long count, std::string name)
 
 int Plot::beginLine(long long count, std::string name)
 {
+    const int line = reserveLine(std::move(name));
+    beginReservedLine(line, count);
+    return line;
+}
+
+int Plot::reserveLine(std::string name)
+{
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
-    const long long length = std::max<long long>(count, 0);
-    const long long each = lineBudget() / (lineKindCount() + 1);
-    line->builder = std::make_unique<PyramidBuilder>(length, baseBucketFor(length, each));
-    line->length = length;
     lines_.push_back(std::move(line));
     return lineCount() - 1;
+}
+
+void Plot::beginReservedLine(int line, long long count)
+{
+    Line& held = at(line);
+    if (held.kind != LineKind::Line || held.finished || held.builder != nullptr) {
+        throw std::logic_error("plotcore::Plot: only a reserved line is begun");
+    }
+    const long long length = std::max<long long>(count, 0);
+    // Its share is counted among the lines held, as a line begun with its
+    // number would have been: a reserved line is one of them already.
+    const long long each = lineBudget() / std::max(lineKindCount(), 1);
+    held.builder = std::make_unique<PyramidBuilder>(length, baseBucketFor(length, each));
+    held.length = length;
 }
 
 void Plot::appendToLine(int line, const double* values, long long count)
@@ -325,7 +345,35 @@ void Plot::appendToLine(int line, const double* values, long long count)
     Line& held = at(line);
     if (held.builder != nullptr) {
         held.builder->add(values, count);
+        if (drawArriving_) {
+            // What it spans and every fold of it are of less of the line.
+            held.forget();
+        }
     }
+}
+
+void Plot::setDrawArriving(bool on)
+{
+    if (on == drawArriving_) {
+        return;
+    }
+    drawArriving_ = on;
+    for (const std::unique_ptr<Line>& line : lines_) {
+        if (line->builder != nullptr) {
+            line->forget();
+        }
+    }
+}
+
+const LinePyramid& Plot::drawnOf(const Line& line) const
+{
+    return drawArriving_ && line.builder != nullptr ? line.builder->sofar() : line.pyramid;
+}
+
+bool Plot::drawable(const Line& line) const
+{
+    return line.finished ||
+           (drawArriving_ && line.builder != nullptr && line.builder->folded() > 0);
 }
 
 void Plot::finishLine(int line)
@@ -836,9 +884,20 @@ long long Plot::length(int line) const
     return at(line).length;
 }
 
-bool Plot::ready(int line) const
+bool Plot::finished(int line) const
 {
     return at(line).finished;
+}
+
+bool Plot::reserved(int line) const
+{
+    const Line& held = at(line);
+    return held.kind == LineKind::Line && !held.finished && held.builder == nullptr;
+}
+
+bool Plot::ready(int line) const
+{
+    return drawable(at(line));
 }
 
 void Plot::setIndexAxis(double start, double step)
@@ -940,7 +999,7 @@ double Plot::xOfElement(const Line& line, long long i) const
 std::optional<Point> Plot::sampleAt(int line, long long element) const
 {
     const Line& held = at(line);
-    if (!held.finished || element < 0 || element >= held.length) {
+    if (!drawable(held) || element < 0 || element >= held.length) {
         return std::nullopt;
     }
     if (held.kind == LineKind::Points) {
@@ -988,9 +1047,13 @@ std::optional<Point> Plot::sampleAt(int line, long long element) const
                                           (held.binEdges[at] + held.binEdges[at + 1]) / 2.0, count))
                                     : std::nullopt;
     }
+    const LinePyramid& pyramid = drawnOf(held);
+    if (element >= pyramid.length) {
+        return std::nullopt; // still to arrive
+    }
     double value = std::numeric_limits<double>::quiet_NaN();
-    if (held.pyramid.baseBucket() == 1) {
-        value = held.pyramid.levels.front().values[static_cast<std::size_t>(element)];
+    if (pyramid.baseBucket() == 1) {
+        value = pyramid.levels.front().values[static_cast<std::size_t>(element)];
     }
     else if (!held.reader || !held.reader(element, 1, &value)) {
         return std::nullopt;
@@ -1062,7 +1125,7 @@ void Plot::setBudgetBytes(long long bytes)
 
 long long Plot::baseBucket(int line) const
 {
-    return at(line).pyramid.baseBucket();
+    return drawnOf(at(line)).baseBucket();
 }
 
 void Plot::setPaneColumns(int columns)
@@ -1089,18 +1152,18 @@ LineExtent Plot::extent(int line) const
         return held.finished ? held.pointY : LineExtent{};
     }
     LineExtent found;
-    if (!held.finished || held.pyramid.empty()) {
+    if (!drawable(held) || drawnOf(held).empty()) {
         return found;
     }
     if (held.extent.has_value()) {
         return *held.extent;
     }
     ++wholeLineWalks_;
-    const Extremes all = extremesOver(held.pyramid, 0, held.pyramid.length);
+    const Extremes all = extremesOver(drawnOf(held), 0, drawnOf(held).length);
     found.finite = all.found();
     found.minimum = all.lowest;
     found.maximum = all.highest;
-    found.positive = smallestPositive(held.pyramid, found.positiveMinimum);
+    found.positive = smallestPositive(drawnOf(held), found.positiveMinimum);
     if (held.kind == LineKind::Band) {
         // From the least of the low curve to the greatest of the high one.
         const Extremes up = extremesOver(held.upper, 0, held.upper.length);
@@ -1210,7 +1273,8 @@ void Plot::foldSummary(Line& line) const
     }
     line.summary.clear();
     line.summaryAt.clear();
-    if (!fillWhole(line.pyramid, columns_, line.summary, line.stride, line.step, &line.summaryAt)) {
+    if (!fillWhole(drawnOf(line), columns_, line.summary, line.stride, line.step,
+                   &line.summaryAt)) {
         line.stride = 1;
         line.step = 1.0;
     }
@@ -1225,18 +1289,18 @@ void Plot::foldCloser(Line& line) const
         line.window.reset();
         return;
     }
-    const auto length = static_cast<double>(line.length);
+    const auto length = static_cast<double>(drawnOf(line).length);
     low = std::clamp(low, 0.0, length);
     high = std::clamp(high, 0.0, length);
     // The drawn run's resolution, as the viewer's: a run twice the pane, at
     // the bucket that puts one of them on each column of it.
     const int buckets = 2 * columns_;
-    std::optional<PlotWindow> want = windowFor(low, high, line.length, buckets);
+    std::optional<PlotWindow> want = windowFor(low, high, drawnOf(line).length, buckets);
     if (!want.has_value()) {
         line.window.reset();
         return;
     }
-    const long long base = line.pyramid.baseBucket();
+    const long long base = drawnOf(line).baseBucket();
     if (want->bucket < base && !line.reader) {
         // Finer than anything held, and nothing to read it from: the finest
         // run the pyramid can fold, which is a run at its base. Asked for as
@@ -1246,8 +1310,8 @@ void Plot::foldCloser(Line& line) const
         // wanted bucket fell is not: the rounding can leave it short again,
         // and the closer look then fell all the way back to the summary --
         // two points across a window of a hundred elements.
-        want =
-            windowFor(low, low + static_cast<double>(base) * buckets / 2.0, line.length, buckets);
+        want = windowFor(low, low + static_cast<double>(base) * buckets / 2.0, drawnOf(line).length,
+                         buckets);
         if (!want.has_value() || want->bucket != base) {
             line.window.reset();
             return;
@@ -1259,7 +1323,7 @@ void Plot::foldCloser(Line& line) const
     line.closer.clear();
     line.closerAt.clear();
     if (want->bucket >= base) {
-        if (!fillWindow(line.pyramid, *want, line.closer, &line.closerAt)) {
+        if (!fillWindow(drawnOf(line), *want, line.closer, &line.closerAt)) {
             line.window.reset();
             return;
         }
@@ -1269,8 +1333,8 @@ void Plot::foldCloser(Line& line) const
         // element after it, where the line has one, because that is the seam
         // of the run's last bucket (see Levels.hpp). A run drawn sample for
         // sample has no buckets and needs none.
-        const long long take = std::min(want->span, line.length - want->first);
-        const bool seamed = want->bucket > 1 && want->first + take < line.length;
+        const long long take = std::min(want->span, drawnOf(line).length - want->first);
+        const bool seamed = want->bucket > 1 && want->first + take < drawnOf(line).length;
         std::vector<double> raw(static_cast<std::size_t>(std::max<long long>(take, 0)) +
                                 (seamed ? 1 : 0));
         if (take <= 0 ||
@@ -1317,7 +1381,7 @@ bool Plot::foldLog(Line& line) const
             return false;
         }
         const long long count =
-            std::min<long long>(line.length, static_cast<long long>(time->size()));
+            std::min<long long>(drawnOf(line).length, static_cast<long long>(time->size()));
         for (long long k = line.grid.columns->first; k <= line.grid.columns->last; ++k) {
             edges.push_back(
                 static_cast<double>(before(*time, count, ascending, line.grid.columns->edge(k))));
@@ -1327,7 +1391,7 @@ bool Plot::foldLog(Line& line) const
         }
     }
     ColumnFold fold;
-    foldColumns(line.pyramid, edges, fold);
+    foldColumns(drawnOf(line), edges, fold);
     line.foldValues = std::move(fold.values);
     line.foldXs.resize(fold.positions.size());
     for (std::size_t i = 0; i < fold.positions.size(); ++i) {
@@ -1351,7 +1415,7 @@ PlotLine Plot::drawLine(int line) const
 {
     const Line& held = at(line);
     PlotLine drawn;
-    if (!held.finished || held.pyramid.empty() || held.kind != LineKind::Line) {
+    if (!drawable(held) || drawnOf(held).empty() || held.kind != LineKind::Line) {
         return drawn;
     }
     auto& line_ = const_cast<Line&>(held);
@@ -1368,8 +1432,8 @@ PlotLine Plot::drawLine(int line) const
         double low = 0.0;
         double high = 0.0;
         if (positionsOf(held, viewLow_, viewHigh_, low, high) &&
-            held.window->covers(std::clamp(low, 0.0, static_cast<double>(held.length)),
-                                std::clamp(high, 0.0, static_cast<double>(held.length)))) {
+            held.window->covers(std::clamp(low, 0.0, static_cast<double>(drawnOf(held).length)),
+                                std::clamp(high, 0.0, static_cast<double>(drawnOf(held).length)))) {
             drawn.values = held.closer.data();
             drawn.count = static_cast<long long>(held.closer.size());
             drawn.positionStart = static_cast<double>(held.window->first);
@@ -1395,12 +1459,13 @@ PlotLine Plot::drawLine(int line) const
 DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
 {
     const Line& held = at(line);
-    if (!held.finished || held.pyramid.empty() || grid.count <= 0 || held.kind != LineKind::Line) {
+    if (!drawable(held) || drawnOf(held).empty() || grid.count <= 0 ||
+        held.kind != LineKind::Line) {
         return {};
     }
     const std::vector<double>* time = timeOf(held);
     bool ascending = true;
-    long long count = held.length;
+    long long count = drawnOf(held).length;
     if (time != nullptr) {
         // A time base that doubles back has no column a run of elements could
         // be: the samples of one pixel are from all over the line.
@@ -1408,7 +1473,7 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
             return {};
         }
         ascending = time == &held.time ? held.timeAscending : timeAscending_;
-        count = std::min<long long>(held.length, static_cast<long long>(time->size()));
+        count = std::min<long long>(drawnOf(held).length, static_cast<long long>(time->size()));
     }
     // The element an edge falls before. Each element is in exactly one column,
     // whichever way the line runs along x: a line running right to left has
@@ -1457,7 +1522,7 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
     // under a sample a pixel, the sparse end of a logarithmic axis, and a
     // pause in a time base. One narrower than a base bucket would come out as
     // that bucket, wider than itself, and its neighbours would too.
-    const long long base = held.pyramid.baseBucket();
+    const long long base = drawnOf(held).baseBucket();
     const auto fresh = static_cast<std::size_t>(to - from);
     std::vector<long long> edges(fresh + 1);
     for (std::size_t i = 0; i <= fresh; ++i) {
@@ -1486,7 +1551,7 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
                     ? kColumnThin
                     : (first < last && (first == 0 || last == count) ? kColumnCut : kColumnWhole);
             if (first < last && held.barKinds[column] != kColumnThin) {
-                const Extremes found = extremesOver(held.pyramid, first, last);
+                const Extremes found = extremesOver(drawnOf(held), first, last);
                 if (found.found()) {
                     low = found.lowest;
                     high = found.highest;

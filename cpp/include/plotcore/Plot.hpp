@@ -63,10 +63,31 @@ public:
     /// Copy `count` values in as a new line; its index.
     int addLine(const double* values, long long count, std::string name = {});
     /// A line that arrives in pieces: `count` elements, appended in order and
-    /// folded as they land, then finished. Not drawn until it is.
+    /// folded as they land, then finished. Not drawn until it is, unless the
+    /// plot draws lines as they arrive.
     int beginLine(long long count, std::string name = {});
     void appendToLine(int line, const double* values, long long count);
     void finishLine(int line);
+    /// A line's place before its data: its number, and with it its settings
+    /// and its series, held for a line whose length is not known yet -- a host
+    /// reading lines in their order learns each one's from its first block.
+    /// Not drawn, and no extent, until it is begun and then drawn as any line
+    /// arriving is.
+    int reserveLine(std::string name = {});
+    /// Begin the reserved line `line` at `count` elements, as beginLine would.
+    void beginReservedLine(int line, long long count);
+    /// Draw every line still arriving as what has been folded of it so far,
+    /// on the x axis of its whole length -- a line filling in, rather than a
+    /// count of the lines in. Off by default: a line is drawn once it is all
+    /// there.
+    void setDrawArriving(bool on);
+    [[nodiscard]] bool drawArriving() const { return drawArriving_; }
+    /// Whether a line is all there: added whole, or finished. ready() is
+    /// whether it can be drawn, which a line still arriving is while arriving
+    /// lines are drawn.
+    [[nodiscard]] bool finished(int line) const;
+    /// Whether a line is reserved and not yet begun.
+    [[nodiscard]] bool reserved(int line) const;
     /// Where a closer look finer than the line's base reads from. A scatter
     /// has none: it is held whole.
     void setLineReader(int line, LineReader reader);
@@ -228,6 +249,12 @@ private:
 
     [[nodiscard]] Line& at(int line);
     [[nodiscard]] const Line& at(int line) const;
+    /// The pyramid a line is drawn from: its own, or while it arrives and
+    /// arriving lines are drawn, what is folded of it so far.
+    [[nodiscard]] const LinePyramid& drawnOf(const Line& line) const;
+    /// Whether a line can be drawn: finished, or arriving with something
+    /// folded while arriving lines are drawn.
+    [[nodiscard]] bool drawable(const Line& line) const;
     [[nodiscard]] long long share() const;
     /// Lines that are not scatters: what the budget's share is divided by.
     [[nodiscard]] int lineKindCount() const;
@@ -265,6 +292,7 @@ private:
     double viewHigh_ = 0.0;
     bool viewSet_ = false;
     bool xLog_ = false;
+    bool drawArriving_ = false;
     mutable long long wholeLineWalks_ = 0;
     mutable long long columnsFolded_ = 0;
 };

@@ -442,9 +442,17 @@ PLOTCORE_API void plotcore_figure_free(plotcore_figure* figure);
 PLOTCORE_API plotcore_status plotcore_add_line(plotcore_figure* figure, const double* values,
                                                int64_t count, const char* name, int32_t* line);
 /* A line that arrives in pieces: `count` elements, appended in order, then
- * finished. Not drawn until it is. */
+ * finished. Not drawn until it is, unless "drawArriving" is set. */
 PLOTCORE_API plotcore_status plotcore_begin_line(plotcore_figure* figure, int64_t count,
                                                  const char* name, int32_t* line);
+/* A line's place before its length is known: its index, written to `line`,
+ * and with it its settings and its colour, held while the lines before and
+ * after it arrive. Not drawn until plotcore_begin_reserved_line gives it its
+ * length, and then as a line begun with plotcore_begin_line. */
+PLOTCORE_API plotcore_status plotcore_reserve_line(plotcore_figure* figure, const char* name,
+                                                   int32_t* line);
+PLOTCORE_API plotcore_status plotcore_begin_reserved_line(plotcore_figure* figure, int32_t line,
+                                                          int64_t count);
 PLOTCORE_API plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line,
                                                   const double* values, int64_t count);
 PLOTCORE_API plotcore_status plotcore_finish_line(plotcore_figure* figure, int32_t line);
@@ -695,6 +703,10 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *   reaching left over the gutter), legendHeight (the share of the pane's
  *   height, 0 for as tall as its rows) and legendUnits (1: a name cut to fit
  *   keeps its trailing " [units]" whole).
+ *
+ * One more bool is the lines' and not the view's, and no saved view writes
+ * it: drawArriving, off until set, draws every line still arriving as what
+ * has been appended of it so far, on an x axis of its whole length.
  *
  * Four of the plot's settings are a host's to decline: `readout` writes the
  * reading under the pointer in the pane, `bandReadout` writes a band's

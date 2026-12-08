@@ -110,6 +110,7 @@ private:
     QComboBox* xAxis_ = nullptr;
     QComboBox* appetite_ = nullptr;
     QPushButton* stream_ = nullptr;
+    QCheckBox* arriving_ = nullptr;
     QTimer streamTimer_;
     int streamLine_ = -1;
     long long streamAt_ = 0;

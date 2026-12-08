@@ -194,6 +194,26 @@ public:
     /// How many elements have been added.
     [[nodiscard]] long long taken() const { return taken_; }
 
+    /// How many of them are in the base: whole buckets, the rest carried.
+    [[nodiscard]] long long folded() const { return folded_; }
+
+    /// The pyramid of what is folded so far, a line `folded()` elements long:
+    /// for a host that draws a line as it arrives (Plot::setDrawArriving).
+    ///
+    /// The levels above the base are brought up to the base on the asking, not
+    /// as each read lands -- that is the chunk by chunk build finish() argues
+    /// against, and a host that never asks pays nothing for this. A bucket of
+    /// a level is folded once, when every bucket under it is final; only the
+    /// last bucket or two of each level, which the next read can still change
+    /// (a seam not yet joined, a bucket not yet whole), are folded again on
+    /// every asking, and an asking with nothing new folded is free. finish()
+    /// throws these levels away and builds them whole, so what it hands over
+    /// is what it was without this, to the bit.
+    [[nodiscard]] const LinePyramid& sofar();
+
+    /// What it holds, in doubles: the pyramid so far and what is carried.
+    [[nodiscard]] std::size_t doubles() const;
+
     /// Close the base's last bucket, build every level above it, and hand the
     /// pyramid over.
     ///
@@ -218,6 +238,13 @@ private:
     double exit_ = std::numeric_limits<double>::quiet_NaN();
     /// Elements read but not yet folded into the base.
     std::vector<double> carry_;
+    /// The length the builder was made for; pyramid_.length is what sofar()
+    /// last answered for until finish().
+    long long declared_ = 0;
+    /// What sofar() last brought the levels up to, in folded elements, and
+    /// how many buckets of each level above the base are final.
+    long long sofar_ = -1;
+    std::vector<long long> final_;
 };
 
 /// A whole pyramid out of one contiguous buffer of raw elements.

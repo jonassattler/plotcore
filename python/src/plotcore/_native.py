@@ -190,6 +190,8 @@ _DECLARATIONS = {
     "plotcore_begin_line": (_status, [_figure, c_int64, c_char_p, POINTER(c_int32)]),
     "plotcore_append_line": (_status, [_figure, c_int32, _doubles, c_int64]),
     "plotcore_finish_line": (_status, [_figure, c_int32]),
+    "plotcore_reserve_line": (_status, [_figure, c_char_p, POINTER(c_int32)]),
+    "plotcore_begin_reserved_line": (_status, [_figure, c_int32, c_int64]),
     "plotcore_set_line_reader": (_status, [_figure, c_int32, READER, c_void_p, FREE_CONTEXT]),
     "plotcore_remove_line": (_status, [_figure, c_int32]),
     "plotcore_clear": (_status, [_figure]),

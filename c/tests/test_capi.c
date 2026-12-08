@@ -1492,6 +1492,29 @@ static int runScript(const char* path, Out* out)
         else if (strcmp(command, "remove") == 0) {
             status = plotcore_remove_line(figure, atoi(words[1]));
         }
+        else if (strcmp(command, "reserve") == 0) {
+            status = plotcore_reserve_line(figure, rest(line, 1), NULL);
+        }
+        else if (strcmp(command, "begin_reserved") == 0) {
+            status = plotcore_begin_reserved_line(figure, atoi(words[1]), atoll(words[2]));
+        }
+        else if (strcmp(command, "append") == 0) {
+            int64_t n = 0;
+            int used = 0;
+            double* values = generate(words + 4, count - 4, &n, &used);
+            const int64_t from = atoll(words[2]);
+            const int64_t to = atoll(words[3]);
+            if (values == NULL || from < 0 || to > n || to < from) {
+                status = PLOTCORE_ERROR_ARGUMENT;
+            }
+            else {
+                status = plotcore_append_line(figure, atoi(words[1]), values + from, to - from);
+            }
+            free(values);
+        }
+        else if (strcmp(command, "finish") == 0) {
+            status = plotcore_finish_line(figure, atoi(words[1]));
+        }
         else if (strcmp(command, "clear") == 0) {
             status = plotcore_clear(figure);
         }
@@ -1843,9 +1866,52 @@ static int compareDigests(char* expected, char* actual)
     return 1;
 }
 
+/* --- lines before their length, and as they arrive ------------------------- */
+
+static void arriving(void)
+{
+    plotcore_figure* figure = plotcore_figure_new();
+    CHECK(figure != NULL);
+    CHECK(plotcore_set_size(figure, 600, 300, 1) == PLOTCORE_OK);
+    double values[1000];
+    for (int i = 0; i < 1000; ++i) {
+        values[i] = (double)(i % 37);
+    }
+    /* A reserved line holds its number while the one after it arrives. */
+    int32_t first = -1;
+    int32_t second = -1;
+    CHECK(plotcore_reserve_line(figure, "first", &first) == PLOTCORE_OK && first == 0);
+    CHECK(plotcore_add_line(figure, values, 1000, "second", &second) == PLOTCORE_OK && second == 1);
+    CHECK(plotcore_line_ready(figure, first) == 0);
+    CHECK(plotcore_append_line(figure, first, values, 10) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_finish_line(figure, first) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_begin_reserved_line(figure, second, 10) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_begin_reserved_line(figure, first, -1) == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_begin_reserved_line(figure, first, 1000) == PLOTCORE_OK);
+    CHECK(plotcore_begin_reserved_line(figure, first, 1000) == PLOTCORE_ERROR_STATE);
+
+    /* Drawn as it arrives once asked to be, and finished as any line is. */
+    CHECK(plotcore_append_line(figure, first, values, 400) == PLOTCORE_OK);
+    CHECK(plotcore_line_ready(figure, first) == 0);
+    int32_t on = -1;
+    CHECK(plotcore_get_bool(figure, "drawArriving", &on) == PLOTCORE_OK && on == 0);
+    CHECK(plotcore_set_bool(figure, "drawArriving", 1) == PLOTCORE_OK);
+    CHECK(plotcore_get_bool(figure, "drawArriving", &on) == PLOTCORE_OK && on == 1);
+    CHECK(plotcore_line_ready(figure, first) == 1);
+    plotcore_scene* scene = plotcore_scene_new(figure);
+    CHECK(scene != NULL && plotcore_scene_line_count(scene) == 2);
+    plotcore_scene_free(scene);
+    CHECK(plotcore_append_line(figure, first, values + 400, 600) == PLOTCORE_OK);
+    CHECK(plotcore_finish_line(figure, first) == PLOTCORE_OK);
+    CHECK(plotcore_finish_line(figure, first) == PLOTCORE_ERROR_STATE);
+    CHECK(plotcore_append_line(figure, first, values, 1) == PLOTCORE_ERROR_STATE);
+    plotcore_figure_free(figure);
+}
+
 int main(int argc, char** argv)
 {
     contract();
+    arriving();
     if (argc >= 3) {
         Out out = {NULL, 0, 0};
         put(&out, "%s", "");

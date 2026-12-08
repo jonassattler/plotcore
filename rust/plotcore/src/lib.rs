@@ -1047,7 +1047,9 @@ impl Figure {
     }
 
     /// A line that arrives in pieces: `count` elements, appended in order and
-    /// then finished. Not drawn until it is.
+    /// then finished. Not drawn until it is, unless the bool setting
+    /// `drawArriving` is on: then what has been appended is drawn, on an x
+    /// axis of the whole line.
     pub fn begin_line(&mut self, count: usize, name: &str) -> Result<i32> {
         let name = c_string(name)?;
         let mut line = 0;
@@ -1068,6 +1070,24 @@ impl Figure {
     pub fn finish_line(&mut self, line: i32) -> Result<()> {
         // SAFETY: plain arguments.
         check(unsafe { sys::plotcore_finish_line(self.raw(), line) })
+    }
+
+    /// A line's place before its length is known: its number, and with it its
+    /// settings and colour, held while the lines around it arrive. Not drawn
+    /// until [`Figure::begin_reserved_line`] gives it its length.
+    pub fn reserve_line(&mut self, name: &str) -> Result<i32> {
+        let name = c_string(name)?;
+        let mut line = 0;
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_reserve_line(self.raw(), name.as_ptr(), &mut line) })?;
+        Ok(line)
+    }
+
+    /// Begin the reserved line `line` at `count` elements, as
+    /// [`Figure::begin_line`] would.
+    pub fn begin_reserved_line(&mut self, line: i32, count: usize) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_begin_reserved_line(self.raw(), line, count as i64) })
     }
 
     /// Where a closer look finer than the line is held at reads from; None
@@ -2217,6 +2237,32 @@ mod tests {
         figure.set_text("wheelZoom", "control").unwrap();
         assert!(!figure.takes_wheel(Modifiers::NONE) && figure.takes_wheel(Modifiers::CONTROL));
         assert!(figure.set_text("wheelZoom", "sometimes").is_err());
+    }
+
+    #[test]
+    fn a_line_reserved_is_numbered_first_and_drawn_as_it_arrives() {
+        let mut figure = Figure::new();
+        figure.set_size(600.0, 300.0, 1.0).unwrap();
+        let first = figure.reserve_line("first").unwrap();
+        let values: Vec<f64> = (0..300_000).map(f64::from).collect();
+        let second = figure.add_line(&values[..1000], "second").unwrap();
+        assert_eq!((first, second), (0, 1));
+        assert!(!figure.line_ready(first));
+        assert!(figure.append_line(first, &values[..1]).is_err());
+        figure.begin_reserved_line(first, values.len()).unwrap();
+        figure.append_line(first, &values[..30_000]).unwrap();
+        let drawn = |figure: &mut Figure| -> Vec<i32> {
+            figure.scene().unwrap().lines.iter().map(|line| line.line).collect()
+        };
+        assert_eq!(drawn(&mut figure), vec![second]);
+        figure.set_bool("drawArriving", true).unwrap();
+        assert!(figure.get_bool("drawArriving").unwrap());
+        assert_eq!(drawn(&mut figure), vec![first, second]);
+        // On an x axis of the whole line, a tenth of the way along it.
+        assert!(figure.view()[1] >= 299_999.0);
+        figure.append_line(first, &values[30_000..]).unwrap();
+        figure.finish_line(first).unwrap();
+        assert_eq!(figure.line_length(first), 300_000);
     }
 
     #[test]

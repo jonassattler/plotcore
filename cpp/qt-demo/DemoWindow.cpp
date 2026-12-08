@@ -258,7 +258,17 @@ QWidget* DemoWindow::dataPanel()
 
     stream_ = new QPushButton(QStringLiteral("Stream five million samples"));
     connect(stream_, &QPushButton::clicked, this, &DemoWindow::startStream);
-    form->addRow(QString(), stream_);
+    arriving_ = new QCheckBox(QStringLiteral("drawn as it arrives"));
+    arriving_->setToolTip(
+        QStringLiteral("What has arrived of a line, on an axis of its whole length"));
+    connect(arriving_, &QCheckBox::toggled, this, [this](bool on) {
+        plot_->figure().plot().setDrawArriving(on);
+        plot_->update();
+    });
+    auto* streaming = new QHBoxLayout;
+    streaming->addWidget(stream_, 1);
+    streaming->addWidget(arriving_);
+    form->addRow(QString(), streaming);
 
     auto* open = new QPushButton(QStringLiteral("Open .npy or CSV…"));
     connect(open, &QPushButton::clicked, this, &DemoWindow::openFile);
@@ -1173,10 +1183,12 @@ void DemoWindow::openFile()
 void DemoWindow::startStream()
 {
     // A line that arrives in pieces is folded as it lands and drawn once it
-    // is whole -- what a reader of a socket or a slow file would do.
+    // is whole -- or as it lands, while it is drawn as it arrives -- what a
+    // reader of a socket or a slow file would do. Its place is reserved first
+    // and its length given with its first piece, as a reader that learns a
+    // line's length from its first block would.
     streamValues_ = randomWalk(5'000'000, 77).values;
-    streamLine_ =
-        plot_->figure().plot().beginLine(static_cast<long long>(streamValues_.size()), "streamed");
+    streamLine_ = plot_->figure().plot().reserveLine("streamed");
     streamAt_ = 0;
     stream_->setEnabled(false);
     streamTimer_.start();
@@ -1192,10 +1204,16 @@ void DemoWindow::streamStep()
         stream_->setEnabled(true);
         return;
     }
+    if (streamAt_ == 0) {
+        plot.beginReservedLine(streamLine_, static_cast<long long>(streamValues_.size()));
+    }
     const long long count =
         std::min<long long>(piece, static_cast<long long>(streamValues_.size()) - streamAt_);
     plot.appendToLine(streamLine_, streamValues_.data() + streamAt_, count);
     streamAt_ += count;
+    if (plot.drawArriving()) {
+        plot_->update();
+    }
     status_->setText(QStringLiteral("streaming: %1 of %2")
                          .arg(streamAt_)
                          .arg(static_cast<long long>(streamValues_.size())));
@@ -2112,10 +2130,43 @@ int DemoWindow::selfTest(const QString& picture)
 
     // Streamed in pieces.
     startStream();
+    const int wholeStream = streamLine_;
     while (streamTimer_.isActive()) {
         streamStep();
     }
     check(frame().lines.size() == 9, "a line streamed in pieces is drawn once it is whole");
+    // The same again, drawn as it arrives: a tenth of it in, on the axis of
+    // the whole of it -- so a tenth of the way to where the first one ends.
+    arriving_->setChecked(true);
+    plot_->figure().resetView();
+    startStream();
+    const int streamed = streamLine_;
+    while (streamTimer_.isActive() && streamAt_ < 500'000) {
+        streamStep();
+    }
+    const plotcore::Scene arriving = frame();
+    const auto right = [&](int line) {
+        double far = std::numeric_limits<double>::quiet_NaN();
+        for (const plotcore::DrawnLine& drawn : arriving.lines) {
+            if (drawn.line != line) {
+                continue;
+            }
+            for (const std::vector<plotcore::Point>& run : drawn.runs) {
+                for (const plotcore::Point& point : run) {
+                    far = std::isnan(far) ? point.x() : std::max(far, point.x());
+                }
+            }
+        }
+        return far;
+    };
+    const double share =
+        (right(streamed) - arriving.area.x) / (right(wholeStream) - arriving.area.x);
+    check(share > 0.05 && share < 0.2,
+          "a line drawn as it arrives, on the axis of its whole length");
+    while (streamTimer_.isActive()) {
+        streamStep();
+    }
+    arriving_->setChecked(false);
 
     // Scatters: a million points drawn as an image of the pane; a spiral of
     // colours of its own as markers; a click that selects; a band that

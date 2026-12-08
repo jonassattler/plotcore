@@ -170,7 +170,13 @@ class DemoWindow(QMainWindow):
         form.addRow("Points", points)
         self.stream = QPushButton("Stream five million samples")
         self.stream.clicked.connect(self.start_stream)
-        form.addRow("", self.stream)
+        self.arriving = QCheckBox("drawn as it arrives")
+        self.arriving.setToolTip("What has arrived of a line, on an axis of its whole length")
+        self.arriving.toggled.connect(self.draw_arriving)
+        streaming = QHBoxLayout()
+        streaming.addWidget(self.stream, 1)
+        streaming.addWidget(self.arriving)
+        form.addRow("", streaming)
         open_button = QPushButton("Open .npy or CSV…")
         open_button.clicked.connect(self.open_file)
         form.addRow("", open_button)
@@ -807,11 +813,18 @@ class DemoWindow(QMainWindow):
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Cannot open", str(error))
 
+    def draw_arriving(self, on: bool) -> None:
+        self.figure.settings["drawArriving"] = on
+        self.plot.update()
+
     def start_stream(self) -> None:
         # A line that arrives in pieces is folded as it lands and drawn once
-        # it is whole -- what a reader of a socket or a slow file would do.
+        # it is whole -- or as it lands, while it is drawn as it arrives --
+        # what a reader of a socket or a slow file would do. Its place is
+        # reserved first and its length given with its first piece, as a
+        # reader that learns a line's length from its first block would.
         self.stream_values = random_walk(5_000_000, 77)[1]
-        self.stream_line = self.figure.begin_line(len(self.stream_values), "streamed")
+        self.stream_line = self.figure.reserve_line("streamed")
         self.stream_at = 0
         self.stream.setEnabled(False)
         self.stream_timer.start()
@@ -822,9 +835,13 @@ class DemoWindow(QMainWindow):
             self.stream_timer.stop()
             self.stream.setEnabled(True)
             return
+        if self.stream_at == 0:
+            self.figure.begin_reserved_line(self.stream_line, len(self.stream_values))
         end = min(self.stream_at + 100_000, len(self.stream_values))
         self.figure.append_line(self.stream_line, self.stream_values[self.stream_at:end])
         self.stream_at = end
+        if self.arriving.isChecked():
+            self.plot.update()
         self.status.setText(f"streaming: {end} of {len(self.stream_values)}")
         if end >= len(self.stream_values):
             self.figure.finish_line(self.stream_line)
@@ -1576,9 +1593,30 @@ class DemoWindow(QMainWindow):
         check(frame().view == before.view, "a view reads back as the same window")
 
         self.start_stream()
+        whole = self.stream_line
         while self.stream_timer.isActive():
             self._stream_step()
         check(len(frame().lines) == 9, "a line streamed in pieces is drawn once it is whole")
+        # The same again, drawn as it arrives: a tenth of it in, on the axis of
+        # the whole of it -- so a tenth of the way to where the first one ends.
+        self.arriving.setChecked(True)
+        self.figure.reset_view()
+        self.start_stream()
+        streamed = self.stream_line
+        while self.stream_timer.isActive() and self.stream_at < 500_000:
+            self._stream_step()
+        arriving = frame()
+
+        def right(line: int) -> float:
+            return max((float(run[:, 0].max()) for drawn in arriving.lines
+                        if drawn.line == line for run in drawn.runs if len(run)),
+                       default=float("nan"))
+
+        share = (right(streamed) - arriving.area.x) / (right(whole) - arriving.area.x)
+        check(0.05 < share < 0.2, "a line drawn as it arrives, on the axis of its whole length")
+        while self.stream_timer.isActive():
+            self._stream_step()
+        self.arriving.setChecked(False)
 
         # Scatters: a million points drawn as an image of the pane; a spiral of
         # colours of its own as markers; a click that selects; a band that

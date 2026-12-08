@@ -815,3 +815,24 @@ reset
 scene
 set_bool flipped 0
 reset
+
+# --- lines before their length, and as they arrive --------------------------
+# A line reserved before the one after it holds its number and its colour; it
+# is not drawn until it is begun, and not until it is finished unless lines
+# are drawn as they arrive -- then on an x axis of its whole length.
+clear
+reset
+reserve first
+line ramp 400 -2 0.01 second
+scene
+begin_reserved 0 60000
+append 0 0 20000 walk 60000 31
+scene
+set_bool drawArriving 1
+scene
+append 0 20000 45000 walk 60000 31
+scene
+append 0 45000 60000 walk 60000 31
+finish 0
+scene
+set_bool drawArriving 0

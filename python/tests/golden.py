@@ -343,6 +343,15 @@ def run(script: Path) -> List[str]:
                 out.append(f"pick 1 {found[0]} {found[1]} {_g(found[2])} {_g(found[3])}")
         elif command == "remove":
             figure.remove_line(int(w[1]))
+        elif command == "reserve":
+            figure.reserve_line(_rest(line, 1))
+        elif command == "begin_reserved":
+            figure.begin_reserved_line(int(w[1]), int(w[2]))
+        elif command == "append":
+            values, _ = generate(w[4:])
+            figure.append_line(int(w[1]), values[int(w[2]):int(w[3])])
+        elif command == "finish":
+            figure.finish_line(int(w[1]))
         elif command == "clear":
             figure.clear()
         elif command == "time":

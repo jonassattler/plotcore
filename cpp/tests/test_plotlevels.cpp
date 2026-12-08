@@ -931,6 +931,61 @@ TEST_CASE("a pyramid streamed in pieces is the pyramid of the whole line", "[lev
     }
 }
 
+TEST_CASE("a pyramid looked at while it arrives is the pyramid of what has arrived",
+          "[levels][pyramid]")
+{
+    // sofar() folds a level's bucket once, when everything under it is final,
+    // and its last bucket or two again on every asking. A bucket taken for
+    // final while its seam was still to come would be right until the seam
+    // arrived and wrong from then on -- so after every piece, the pyramid so
+    // far is held to the one-buffer build of exactly what is in the base.
+    const std::vector<double> line = testLine(20000);
+    const auto length = static_cast<long long>(line.size());
+    for (const long long base : {1LL, 4LL, 16LL}) {
+        for (const long long piece : {1000LL, 7LL, 1LL}) {
+            INFO("base " << base << " piece " << piece);
+            plotcore::PyramidBuilder builder(length, base);
+            plotcore::PyramidBuilder unseen(length, base);
+            long long asked = 0;
+            for (long long at = 0; at < length; at += piece) {
+                const long long count = std::min(piece, length - at);
+                builder.add(line.data() + at, count);
+                unseen.add(line.data() + at, count);
+                // Every asking while the pieces are large, and now and then
+                // while they are one element: the work is the same, the test
+                // forty times as long.
+                if (piece > 10 || (at / piece) % 37 == 0) {
+                    const plotcore::LinePyramid& sofar = builder.sofar();
+                    const plotcore::LinePyramid whole =
+                        plotcore::pyramidOf(line.data(), builder.folded(), base);
+                    ++asked;
+                    REQUIRE(sofar.length == builder.folded());
+                    if (builder.folded() == 0) {
+                        // Nothing whole yet: empty, as a pyramid of nothing is.
+                        REQUIRE(sofar.empty());
+                        continue;
+                    }
+                    REQUIRE(sofar.levels.size() == whole.levels.size());
+                    for (std::size_t level = 0; level < whole.levels.size(); ++level) {
+                        same(sofar.levels[level].values, whole.levels[level].values);
+                        same(sofar.levels[level].at, whole.levels[level].at);
+                    }
+                }
+            }
+            CHECK(asked > 0);
+            // And looking changes nothing that is handed over at the end.
+            const plotcore::LinePyramid looked = builder.finish();
+            const plotcore::LinePyramid not_looked = unseen.finish();
+            REQUIRE(looked.length == not_looked.length);
+            REQUIRE(looked.levels.size() == not_looked.levels.size());
+            for (std::size_t level = 0; level < looked.levels.size(); ++level) {
+                same(looked.levels[level].values, not_looked.levels[level].values);
+                same(looked.levels[level].at, not_looked.levels[level].at);
+            }
+        }
+    }
+}
+
 TEST_CASE("a pyramid whose reads stopped short answers only for what it holds", "[levels][pyramid]")
 {
     // A pyramid is built for the length the line was said to have, and every

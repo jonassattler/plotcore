@@ -556,6 +556,33 @@ plotcore_status plotcore_begin_line(plotcore_figure* figure, int64_t count, cons
     });
 }
 
+plotcore_status plotcore_reserve_line(plotcore_figure* figure, const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] {
+        const int index = figure->figure.plot().reserveLine(name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_begin_reserved_line(plotcore_figure* figure, int32_t line, int64_t count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (count < 0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a line cannot be shorter than nothing");
+    }
+    if (!figure->figure.plot().reserved(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "the line is not reserved, or begun already");
+    }
+    return guarded([&] {
+        figure->figure.plot().beginReservedLine(line, count);
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line, const double* values,
                                      int64_t count)
 {
@@ -563,8 +590,11 @@ plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line, cons
     if (count < 0 || (values == nullptr && count > 0)) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "no values");
     }
-    if (figure->figure.plot().ready(line)) {
+    if (figure->figure.plot().finished(line)) {
         return fail(PLOTCORE_ERROR_STATE, "the line is finished");
+    }
+    if (figure->figure.plot().reserved(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "the line is reserved: plotcore_begin_reserved_line");
     }
     if (isPoints(figure, line)) {
         return fail(PLOTCORE_ERROR_STATE, "a scatter takes points: plotcore_append_points");
@@ -578,8 +608,11 @@ plotcore_status plotcore_append_line(plotcore_figure* figure, int32_t line, cons
 plotcore_status plotcore_finish_line(plotcore_figure* figure, int32_t line)
 {
     PLOTCORE_NEED_LINE(figure, line)
-    if (figure->figure.plot().ready(line)) {
+    if (figure->figure.plot().finished(line)) {
         return fail(PLOTCORE_ERROR_STATE, "the line is finished");
+    }
+    if (figure->figure.plot().reserved(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "the line is reserved: plotcore_begin_reserved_line");
     }
     return guarded([&] {
         figure->figure.plot().finishLine(line);
@@ -1206,6 +1239,11 @@ plotcore_status plotcore_set_bool(plotcore_figure* figure, const char* name, int
             }
             settings.colours.custom = value != 0;
         }
+        else if (name != nullptr && std::string_view(name) == "drawArriving") {
+            // The lines', not the view's: no saved view writes it.
+            figure->figure.plot().setDrawArriving(value != 0);
+            return PLOTCORE_OK;
+        }
         else {
             return noSetting(name);
         }
@@ -1376,6 +1414,9 @@ plotcore_status plotcore_get_bool(const plotcore_figure* figure, const char* nam
     }
     else if (name != nullptr && std::string_view(name) == "colours.custom") {
         answer = settings.colours.custom;
+    }
+    else if (name != nullptr && std::string_view(name) == "drawArriving") {
+        answer = figure->figure.plot().drawArriving();
     }
     else {
         return noSetting(name);

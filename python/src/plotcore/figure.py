@@ -585,7 +585,9 @@ class Figure:
 
     def begin_line(self, count: int, name: str = "") -> int:
         """A line that arrives in pieces: `count` elements, appended in order
-        and then finished. Not drawn until it is."""
+        and then finished. Not drawn until it is, unless the setting
+        `drawArriving` is on: then what has been appended is drawn, on an x
+        axis of the whole line."""
         line = ctypes.c_int32()
         _check(_lib.plotcore_begin_line(self._handle, int(count), _encode(name),
                                         ctypes.byref(line)))
@@ -597,6 +599,19 @@ class Figure:
 
     def finish_line(self, line: int) -> None:
         _check(_lib.plotcore_finish_line(self._handle, line))
+
+    def reserve_line(self, name: str = "") -> int:
+        """A line's place before its length is known: its number, and with it
+        its settings and colour, held while the lines around it arrive. Not
+        drawn until `begin_reserved_line` gives it its length."""
+        line = ctypes.c_int32()
+        _check(_lib.plotcore_reserve_line(self._handle, _encode(name), ctypes.byref(line)))
+        return line.value
+
+    def begin_reserved_line(self, line: int, count: int) -> None:
+        """Begin the reserved line `line` at `count` elements, as `begin_line`
+        would."""
+        _check(_lib.plotcore_begin_reserved_line(self._handle, line, int(count)))
 
     def set_line_reader(self, line: int,
                         reader: Optional[Callable[[int, int], Sequence[float]]]) -> None:

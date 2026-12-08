@@ -26,6 +26,8 @@ title, a mode) is the rest of the line.
 | `size W H R` | `set_size(W, H, R)` |
 | `line GEN ARGS... NAME` | add a line made by `GEN` (below), named `NAME` |
 | `remove I` / `clear` | `remove_line(I)` / `clear()` |
+| `reserve NAME` / `begin_reserved I N` | `reserve_line(NAME)` / `begin_reserved_line(I, N)` |
+| `append I FROM TO GEN ARGS...` / `finish I` | append the values made by `GEN` from `FROM` up to `TO` to line `I` / `finish_line(I)` |
 | `time GEN ARGS...` / `time none` | the shared time base, or none |
 | `line_time I GEN ARGS...` | line `I`'s own time base |
 | `budget BYTES` | `set_budget_bytes(BYTES)` |
