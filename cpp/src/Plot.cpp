@@ -148,6 +148,7 @@ struct Plot::Line
     std::vector<double> arrivingY;
     LineExtent pointY;
     Span pointX{0.0, 0.0};
+    std::vector<std::string> labels;
     double pointXPositive = 0.0;
     LineExtent values;
 
@@ -421,6 +422,24 @@ void Plot::setPointColours(int line, const std::uint8_t* rgba, long long count)
                    std::span<const std::uint8_t>(rgba, 4 * static_cast<std::size_t>(count)));
 }
 
+void Plot::setPointLabels(int line, std::vector<std::string> labels)
+{
+    Line& held = at(line);
+    if (held.kind != LineKind::Points || !held.finished) {
+        throw std::logic_error("plotcore::Plot: labels go to a finished scatter");
+    }
+    if (!labels.empty() && static_cast<long long>(labels.size()) != held.points.size()) {
+        throw std::invalid_argument("plotcore::Plot: a label a point");
+    }
+    held.labels = std::move(labels);
+}
+
+const std::vector<std::string>* Plot::pointLabels(int line) const
+{
+    const Line& held = at(line);
+    return held.labels.empty() ? nullptr : &held.labels;
+}
+
 LineKind Plot::kind(int line) const
 {
     return at(line).kind;
@@ -565,6 +584,36 @@ double Plot::xOfElement(const Line& line, long long i) const
                    : std::numeric_limits<double>::quiet_NaN();
     }
     return startOf(line) + static_cast<double>(i) * stepOf(line);
+}
+
+std::optional<Point> Plot::sampleAt(int line, long long element) const
+{
+    const Line& held = at(line);
+    if (!held.finished || element < 0 || element >= held.length) {
+        return std::nullopt;
+    }
+    if (held.kind == LineKind::Points) {
+        // The tree is in its own order; a focus is one point, found once.
+        const PointTree& tree = held.points;
+        for (std::size_t slot = 0; slot < tree.element.size(); ++slot) {
+            if (tree.element[slot] == static_cast<std::uint64_t>(element)) {
+                return Point(tree.x[slot], tree.y[slot]);
+            }
+        }
+        return std::nullopt;
+    }
+    double value = std::numeric_limits<double>::quiet_NaN();
+    if (held.pyramid.baseBucket() == 1) {
+        value = held.pyramid.levels.front().values[static_cast<std::size_t>(element)];
+    }
+    else if (!held.reader || !held.reader(element, 1, &value)) {
+        return std::nullopt;
+    }
+    const double x = xOfElement(held, element);
+    if (!std::isfinite(value) || !std::isfinite(x)) {
+        return std::nullopt;
+    }
+    return Point(x, value);
 }
 
 std::vector<Span> Plot::dashedStretches(int line) const

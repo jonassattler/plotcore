@@ -118,6 +118,26 @@ static void contract(void)
     CHECK(plotcore_set_line_bool(figure, 0, "pickable", 0) == PLOTCORE_OK);
     CHECK(plotcore_get_line_bool(figure, 0, "pickable", &pickable) == PLOTCORE_OK && pickable == 0);
     CHECK(plotcore_set_line_bool(figure, 0, "pickable", 1) == PLOTCORE_OK);
+    int emphasised = 1;
+    CHECK(plotcore_get_line_bool(figure, 0, "emphasised", &emphasised) == PLOTCORE_OK &&
+          emphasised == 0);
+    /* A marker by name, filled or not, at a size of its own. */
+    {
+        char shape[16];
+        int64_t written = 0;
+        CHECK(plotcore_get_line_text(figure, 0, "marker", shape, sizeof shape, &written) ==
+                  PLOTCORE_OK &&
+              strcmp(shape, "circle") == 0);
+        CHECK(plotcore_set_line_text(figure, 0, "marker", "star") == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_line_text(figure, 0, "marker", "diamond") == PLOTCORE_OK);
+        CHECK(plotcore_get_line_text(figure, 0, "marker", shape, sizeof shape, &written) ==
+                  PLOTCORE_OK &&
+              strcmp(shape, "diamond") == 0);
+        CHECK(plotcore_set_line_number(figure, 0, "markerSize", -1) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_line_bool(figure, 0, "markerFilled", 0) == PLOTCORE_OK);
+        CHECK(plotcore_set_line_text(figure, 0, "marker", "circle") == PLOTCORE_OK);
+        CHECK(plotcore_set_line_bool(figure, 0, "markerFilled", 1) == PLOTCORE_OK);
+    }
     CHECK(plotcore_set_line_bool(figure, 0, "noSuchThing", 1) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_number(figure, 0, "scale", 0.0) == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_line_text(figure, 0, "noSuchThing", "x") == PLOTCORE_ERROR_ARGUMENT);
@@ -144,6 +164,51 @@ static void contract(void)
     CHECK(plotcore_set_line_index_axis(figure, 0, 3.0, 0.5) == PLOTCORE_OK);
     CHECK(plotcore_line_has_time(figure, 0) == 0);
     CHECK(plotcore_set_line_time(figure, 0, NULL, 0) == PLOTCORE_OK);
+
+    /* References are numbered from 0, keep their numbers, and are drawn on the
+     * data layer. */
+    {
+        int32_t rule = -1;
+        int32_t box = -1;
+        CHECK(plotcore_add_rule(figure, 2, 1.0, NULL, &rule) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_add_rule(figure, 1, 50.0, "nominal", &rule) == PLOTCORE_OK);
+        CHECK(plotcore_add_box(figure, -INFINITY, 500.0, 10.0, 90.0, NULL, &box) == PLOTCORE_OK);
+        CHECK(rule == 0 && box == 1);
+        CHECK(plotcore_set_reference_text(figure, rule, "dash", "dashed") == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_text(figure, rule, "dash", "wavy") == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_reference_text(figure, rule, "across", "middle") == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, rule, "width", -1.0) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_reference_bool(figure, rule, "inFit", 1) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_bool(figure, rule, "nothing", 1) == PLOTCORE_ERROR_ARGUMENT);
+        const plotcore_rgba none = {0, 0, 0, -1};
+        CHECK(plotcore_set_reference_colour(figure, rule, "colour", none) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_bool(figure, 9, "over", 1) == PLOTCORE_ERROR_RANGE);
+        plotcore_scene* drawn = plotcore_scene_new(figure);
+        int64_t data = 0;
+        plotcore_mark mark;
+        for (int64_t i = 0; i < plotcore_scene_under_count(drawn); ++i) {
+            plotcore_scene_under(drawn, i, &mark);
+            data += mark.layer == PLOTCORE_LAYER_DATA;
+        }
+        CHECK(data > 10);
+        plotcore_scene_free(drawn);
+        CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_OK);
+        CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_ERROR_RANGE);
+        CHECK(plotcore_clear_references(figure) == PLOTCORE_OK);
+        CHECK(plotcore_remove_reference(figure, box) == PLOTCORE_ERROR_RANGE);
+    }
+    /* An axis the host names, and its own again. */
+    {
+        const double at[] = {0.0, 500.0, 999.0};
+        const char* said[] = {"first", "middle", "last"};
+        const double nowhere[] = {NAN};
+        CHECK(plotcore_set_ticks(figure, 2, at, said, 3) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_ticks(figure, 0, NULL, said, 3) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_ticks(figure, 0, nowhere, said, 1) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_ticks(figure, 0, at, said, 3) == PLOTCORE_OK);
+        CHECK(plotcore_set_ticks(figure, 0, NULL, NULL, 0) == PLOTCORE_OK);
+    }
 
     /* A line that does not exist is a range, a setting that does not exist an
      * argument, and a call out of order a state. */
@@ -465,6 +530,33 @@ static void contract(void)
     CHECK(plotcore_set_text(figure, "bandButton", "middle") == PLOTCORE_ERROR_ARGUMENT);
     CHECK(plotcore_set_text(figure, "doubleClick", "empty") == PLOTCORE_OK);
     CHECK(plotcore_set_text(figure, "doubleClick", "fit") == PLOTCORE_OK);
+    /* A selection marked rather than dimmed; a focus, which names data and is
+     * no part of a view. */
+    CHECK(plotcore_set_text(figure, "selectionStyle", "glow") == PLOTCORE_ERROR_ARGUMENT);
+    CHECK(plotcore_set_text(figure, "selectionStyle", "mark") == PLOTCORE_OK);
+    {
+        char style[8];
+        int64_t written = 0;
+        CHECK(plotcore_get_text(figure, "selectionStyle", style, sizeof style, &written) ==
+                  PLOTCORE_OK &&
+              strcmp(style, "mark") == 0);
+        double focus = 0;
+        CHECK(plotcore_get_number(figure, "focusLine", &focus) == PLOTCORE_OK && focus == -1);
+        CHECK(plotcore_set_number(figure, "focusLine", 0) == PLOTCORE_OK);
+        CHECK(plotcore_set_number(figure, "focusElement", 7) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "focusElement", &focus) == PLOTCORE_OK && focus == 7);
+        CHECK(plotcore_set_number(figure, "focusLine", NAN) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_number(figure, "focusLine", -1) == PLOTCORE_OK);
+        CHECK(plotcore_get_number(figure, "focusLine", &focus) == PLOTCORE_OK && focus == -1);
+    }
+    CHECK(plotcore_set_text(figure, "selectionStyle", "dim") == PLOTCORE_OK);
+    /* Labels at points: one a point, or none. */
+    {
+        const char* two[] = {"a", "b"};
+        CHECK(plotcore_set_point_labels(figure, 0, two, 2) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_point_labels(figure, 0, NULL, 0) == PLOTCORE_OK);
+        CHECK(plotcore_set_point_labels(figure, 99, NULL, 0) == PLOTCORE_ERROR_RANGE);
+    }
     /* The crosshair reads a point's element and its value. */
     CHECK(plotcore_hover(figure, cx, cy) == PLOTCORE_OK);
     scene = plotcore_scene_new(figure);
@@ -560,7 +652,7 @@ typedef plotcore_status (*MarkAt)(const plotcore_scene*, int64_t, plotcore_mark*
  * line of its own, in the order it is painted. */
 static void marks(Out* out, const char* what, plotcore_scene* scene, int64_t count, MarkAt at)
 {
-    for (int layer = PLOTCORE_LAYER_GRID; layer <= PLOTCORE_LAYER_OVERLAY; ++layer) {
+    for (int layer = PLOTCORE_LAYER_GRID; layer <= PLOTCORE_LAYER_DATA; ++layer) {
         long long segments = 0;
         double x = 0;
         double y = 0;
@@ -599,6 +691,13 @@ static void marks(Out* out, const char* what, plotcore_scene* scene, int64_t cou
         case PLOTCORE_MARK_CIRCLE:
             put(out, "%s circle %d %d " G " " G " " G, what, m.layer, m.clipped, m.x0, m.y0,
                 m.radius);
+            colour(out, m.fill);
+            colour(out, m.stroke);
+            put(out, " " G "\n", m.width);
+            break;
+        case PLOTCORE_MARK_MARKER:
+            put(out, "%s marker %d %d %d " G " " G " " G, what, m.layer, m.clipped, m.shape, m.x0,
+                m.y0, m.radius);
             colour(out, m.fill);
             colour(out, m.stroke);
             put(out, " " G "\n", m.width);
@@ -663,6 +762,11 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
             points, (long long)info.triangle_points, (long long)info.marker_count, sx, sy);
         put(out, "window " G " " G " %d %d %d " G " " G "\n", info.y_low, info.y_high, info.y_log,
             info.own, info.numbered, vx, vy);
+        /* Written only where it is not a filled circle, which every line was. */
+        if (info.marker_shape != PLOTCORE_MARKER_CIRCLE || !info.marker_filled) {
+            put(out, "marker %d %d " G " " G "\n", info.marker_shape, info.marker_filled,
+                info.marker_radius, info.marker_edge);
+        }
         const int64_t bars = plotcore_scene_line_bar_count(scene, i);
         if (bars > 0) {
             const double* corners = plotcore_scene_line_bars(scene, i);
@@ -727,6 +831,9 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
         colour(out, e.colour);
         put(out, " " G " " G " " G " " G " " G " " G " |%s\n", e.x0, e.y0, e.x1, e.y1, e.text_x,
             e.text_y, e.name);
+        if (e.marker_shape != PLOTCORE_MARKER_CIRCLE || !e.marker_filled) {
+            put(out, "legend_marker %d %d\n", e.marker_shape, e.marker_filled);
+        }
     }
     if (legend > 0) {
         const plotcore_rect r = plotcore_scene_legend_rect(scene);
@@ -999,6 +1106,20 @@ static int runScript(const char* path, Out* out)
             status = plotcore_set_point_colours(figure, target, rgba, n);
             free(rgba);
         }
+        else if (strcmp(command, "point_labels") == 0) {
+            const int32_t target = atoi(words[1]);
+            const int64_t n = count > 2 ? plotcore_line_length(figure, target) : 0;
+            char** labels = malloc((size_t)(n > 0 ? n : 1) * sizeof(char*));
+            for (int64_t i = 0; i < n; ++i) {
+                labels[i] = malloc(strlen(words[2]) + 24);
+                sprintf(labels[i], "%s%lld", words[2], (long long)i);
+            }
+            status = plotcore_set_point_labels(figure, target, (const char* const*)labels, n);
+            for (int64_t i = 0; i < n; ++i) {
+                free(labels[i]);
+            }
+            free(labels);
+        }
         else if (strcmp(command, "select") == 0) {
             int64_t chosen[60];
             int k = 0;
@@ -1068,6 +1189,55 @@ static int runScript(const char* path, Out* out)
             status =
                 plotcore_set_line_dashed(figure, atoi(words[1]), count > 0 ? flags : NULL, count);
             free(flags);
+        }
+        else if (strcmp(command, "ticks") == 0) {
+            /* ticks AXIS V:LABEL...; none puts the axis's own back. */
+            double at[64];
+            const char* said[64];
+            int n = 0;
+            for (int i = 2; i < count; ++i, ++n) {
+                char* colon = strchr(words[i], ':');
+                *colon = '\0';
+                at[n] = atof(words[i]);
+                said[n] = colon + 1;
+            }
+            status = plotcore_set_ticks(figure, atoi(words[1]), at, said, n);
+        }
+        else if (strcmp(command, "rule") == 0) {
+            /* rule AXIS VALUE [LABEL]; references are numbered from 0 as added. */
+            status = plotcore_add_rule(figure, atoi(words[1]), atof(words[2]), rest(line, 3), NULL);
+        }
+        else if (strcmp(command, "slope") == 0) {
+            status = plotcore_add_slope(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                        rest(line, 4), NULL);
+        }
+        else if (strcmp(command, "box") == 0) {
+            status = plotcore_add_box(figure, atof(words[1]), atof(words[2]), atof(words[3]),
+                                      atof(words[4]), rest(line, 5), NULL);
+        }
+        else if (strcmp(command, "text") == 0) {
+            status = plotcore_add_text(figure, atof(words[1]), atof(words[2]), rest(line, 3), NULL);
+        }
+        else if (strcmp(command, "reference_bool") == 0) {
+            status = plotcore_set_reference_bool(figure, atoi(words[1]), words[2], atoi(words[3]));
+        }
+        else if (strcmp(command, "reference_number") == 0) {
+            status =
+                plotcore_set_reference_number(figure, atoi(words[1]), words[2], atof(words[3]));
+        }
+        else if (strcmp(command, "reference_text") == 0) {
+            status = plotcore_set_reference_text(figure, atoi(words[1]), words[2], rest(line, 3));
+        }
+        else if (strcmp(command, "reference_colour") == 0) {
+            const plotcore_rgba c = {atof(words[3]), atof(words[4]), atof(words[5]),
+                                     atof(words[6])};
+            status = plotcore_set_reference_colour(figure, atoi(words[1]), words[2], c);
+        }
+        else if (strcmp(command, "remove_reference") == 0) {
+            status = plotcore_remove_reference(figure, atoi(words[1]));
+        }
+        else if (strcmp(command, "clear_references") == 0) {
+            status = plotcore_clear_references(figure);
         }
         else if (strcmp(command, "time") == 0 || strcmp(command, "line_time") == 0) {
             const int own = strcmp(command, "line_time") == 0;

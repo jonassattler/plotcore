@@ -5,6 +5,7 @@
 #include "plotcore/Figure.hpp"
 
 #include "Json.hpp"
+#include "References.hpp"
 #include "plotcore/Format.hpp"
 #include "plotcore/Parallel.hpp"
 #include "plotcore/Projection.hpp"
@@ -14,6 +15,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 // The frame is PlotFrame.qml's, the gestures PlotSurface.qml's; where this
 // file lays something out it names the property of the QML it follows. The
@@ -510,6 +512,12 @@ void Figure::removeLine(int line)
     else if (settings_.highlighted > line) {
         --settings_.highlighted;
     }
+    if (settings_.focusLine == line) {
+        settings_.focusLine = -1;
+    }
+    else if (settings_.focusLine > line) {
+        --settings_.focusLine;
+    }
     if (dragLine_ == line) {
         drag_ = Drag::None;
         banding_ = false;
@@ -547,6 +555,7 @@ void Figure::clear()
     beforeClick_.reset();
     pointMemory_.clear();
     settings_.highlighted = -1;
+    settings_.focusLine = -1;
     drag_ = Drag::None;
     banding_ = false;
     dragLine_ = -1;
@@ -635,8 +644,16 @@ void Figure::refresh()
             yPositive = extent.positiveMinimum;
         }
     }
-    // What the host asks a fit to take in, folded in as a line's extent is.
-    for (const double x : {settings_.fitXLow, settings_.fitXHigh}) {
+    // What the host asks a fit to take in, folded in as a line's extent is:
+    // the values it names, and the references it marks for one.
+    std::vector<double> fitXs{settings_.fitXLow, settings_.fitXHigh};
+    std::vector<double> fitYs{settings_.fitYLow, settings_.fitYHigh};
+    for (const auto& [id, reference] : references_) {
+        if (reference.inFit) {
+            referenceExtent(reference, fitXs, fitYs);
+        }
+    }
+    for (const double x : fitXs) {
         if (std::isfinite(x) && (!settings_.xLog || x > 0.0)) {
             xMin = std::min(xMin, x);
             xMax = std::max(xMax, x);
@@ -645,7 +662,7 @@ void Figure::refresh()
             }
         }
     }
-    for (const double y : {settings_.fitYLow, settings_.fitYHigh}) {
+    for (const double y : fitYs) {
         if (std::isfinite(y) && (!settings_.yLog || y > 0.0)) {
             yMin = std::min(yMin, y);
             yMax = std::max(yMax, y);
@@ -775,6 +792,52 @@ Figure::LineWindow Figure::windowOf(int position, bool always) const
 
 // --- the frame ----------------------------------------------------------------
 
+void Figure::setTicks(FigureAxis axis, std::vector<double> values, std::vector<std::string> labels)
+{
+    if (values.size() != labels.size()) {
+        throw std::invalid_argument("an axis's ticks need a label each");
+    }
+    if (std::any_of(values.begin(), values.end(), [](double v) { return !std::isfinite(v); })) {
+        throw std::invalid_argument("an axis's ticks are finite");
+    }
+    auto& named = namedTicks_[axis == FigureAxis::X ? 0 : 1];
+    if (values.empty()) {
+        named.reset();
+        return;
+    }
+    named = NamedTicks{std::move(values), std::move(labels)};
+}
+
+TickSet Figure::ticksOn(FigureAxis axis, double extent, bool up, const TickStyle& style) const
+{
+    const CameraAxis& camera = axis == FigureAxis::X ? camera_.x : camera_.y;
+    const auto& named = namedTicks_[axis == FigureAxis::X ? 0 : 1];
+    if (!named) {
+        return tickValues(camera.viewLow(), camera.viewHigh(), camera.logarithmic, camera.base,
+                          extent, up, style);
+    }
+    // The host's, where the view shows them; and only those, so nothing
+    // between them is numbered, ruled or subdivided. Logarithmic as the axis
+    // is, which is what the crosshair writes its reading by.
+    TickSet out;
+    out.logarithmic = camera.logarithmic;
+    const double low = std::min(camera.viewLow(), camera.viewHigh());
+    const double high = std::max(camera.viewLow(), camera.viewHigh());
+    const double slack = (high - low) * 1e-9;
+    for (std::size_t i = 0; i < named->values.size(); ++i) {
+        const double v = named->values[i];
+        if (v < low - slack || v > high + slack || (camera.logarithmic && !(v > 0.0))) {
+            continue;
+        }
+        out.values.push_back(v);
+        out.ticks.push_back(v);
+        TickLabel label;
+        label.base = label.text = named->labels[i];
+        out.texts.push_back(std::move(label));
+    }
+    return out;
+}
+
 Figure::Layout Figure::layout() const
 {
     Layout lay;
@@ -853,16 +916,13 @@ Figure::Layout Figure::layout() const
 
     // The numbers up the side, measured up the pane -- PlotFrame.xValuesUp and
     // yValuesUp, which are what keep the left gutter out of a cycle with them.
-    const CameraAxis& x = camera_.x;
     const CameraAxis& y = camera_.y;
     // Ruled whether or not they are numbered: the grid is drawn at them.
     if (flipped) {
-        lay.xTicks =
-            tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, areaHeight, true, ticks);
+        lay.xTicks = ticksOn(FigureAxis::X, areaHeight, true, ticks);
     }
     else if (lay.common) {
-        lay.yTicks =
-            tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base, areaHeight, true, ticks);
+        lay.yTicks = ticksOn(FigureAxis::Y, areaHeight, true, ticks);
     }
     if (leftNumbered) {
         lay.leftTicks = flipped ? lay.xTicks : lay.yTicks;
@@ -929,8 +989,7 @@ Figure::Layout Figure::layout() const
     // The numbers along the foot, measured across it.
     if (flipped) {
         if (lay.common) {
-            lay.yTicks = tickValues(y.viewLow(), y.viewHigh(), y.logarithmic, y.base,
-                                    lay.area.width, false, ticks);
+            lay.yTicks = ticksOn(FigureAxis::Y, lay.area.width, false, ticks);
         }
         for (Layout::Side& side : lay.sides) {
             side.ticks = tickValues(side.window.low, side.window.high, side.window.logarithmic,
@@ -938,8 +997,7 @@ Figure::Layout Figure::layout() const
         }
     }
     else {
-        lay.xTicks = tickValues(x.viewLow(), x.viewHigh(), x.logarithmic, x.base, lay.area.width,
-                                false, ticks);
+        lay.xTicks = ticksOn(FigureAxis::X, lay.area.width, false, ticks);
     }
     if (footNumbered) {
         lay.footTicks = flipped ? lay.yTicks : lay.xTicks;
@@ -1110,6 +1168,22 @@ bool dashOf(const std::string& name, Dash& out)
     for (const Dash dash : {Dash::Solid, Dash::Dashed, Dash::Dotted}) {
         if (name == dashName(dash)) {
             out = dash;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* selectionStyleName(SelectionStyle style)
+{
+    return style == SelectionStyle::Mark ? "mark" : "dim";
+}
+
+bool selectionStyleOf(const std::string& name, SelectionStyle& out)
+{
+    for (const SelectionStyle style : {SelectionStyle::Dim, SelectionStyle::Mark}) {
+        if (name == selectionStyleName(style)) {
+            out = style;
             return true;
         }
     }
@@ -1404,13 +1478,19 @@ bool Figure::colourWindow(double& low, double& high) const
     return true;
 }
 
-double Figure::dotRadius(int series) const
+Marker Figure::markerOf(int line, int series) const
 {
     // A highlighted scatter's dots are wider by what a highlighted line's
     // stroke is wider by: the same affordance, said in the scatter's terms.
     const FigureStyle& s = style_;
-    return s.markerSize / 2.0 +
-           (seriesWidth(series, settings_.highlighted, s.lineWidth) - s.lineWidth) / 2.0;
+    const LineSettings own = lineSettings(line);
+    Marker marker;
+    marker.shape = own.marker;
+    marker.filled = own.markerFilled;
+    marker.radius = (own.markerSize > 0.0 ? own.markerSize : s.markerSize) / 2.0 +
+                    (seriesWidth(series, settings_.highlighted, s.lineWidth) - s.lineWidth) / 2.0;
+    marker.edge = markerEdgeFor(marker.radius, s.accentWidth);
+    return marker;
 }
 
 PlotView Figure::viewOf(const PlotView& upright, const LineWindow& window) const
@@ -1454,16 +1534,21 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     // a cell draws its last point, and what is under it is not composited
     // through. Showing how many is a colouring of its own -- by density --
     // which is not this one.
-    const double opacity = settings_.paper ? 1.0
-                                           : seriesOpacity(series, count, settings_.highlighted,
-                                                           settings_.bundle, settings_.dark);
+    const double opacity =
+        settings_.paper || lineSettings(index).emphasised
+            ? 1.0
+            : seriesOpacity(series, count, settings_.highlighted, settings_.bundle, settings_.dark);
     Rgba ink = colour;
     ink.alpha *= opacity;
     out.line = index;
     out.kind = LineKind::Points;
     out.colour = ink;
     out.width = seriesWidth(series, settings_.highlighted, s.lineWidth);
-    out.markerRadius = dotRadius(series);
+    const Marker marker = markerOf(index, series);
+    out.markerRadius = marker.radius;
+    out.markerShape = marker.shape;
+    out.markerFilled = marker.filled;
+    out.markerEdge = marker.edge;
     out.y = Span{view.yMin, view.yMax};
     out.yLogarithmic = view.yLog;
     out.own = window.own;
@@ -1487,7 +1572,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     }
     // The window, widened by as far as a dot reaches past its centre and a
     // cell more, so a dot standing just off the pane draws its edge on it.
-    const double reach = out.markerRadius * ratio + 1.0;
+    const double reach = marker.reach() * ratio + 1.0;
     PointFrame frame;
     frame.cellX = columns->perColumn;
     frame.cellY = rows->perColumn;
@@ -1513,7 +1598,13 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     // something of the scatter is.
     const bool own = !tree->rgba.empty();
     const bool valued = !own && !tree->values.empty();
-    const bool varied = own || valued || chosen != nullptr;
+    // Under the marking style a selection takes nothing from what is not in
+    // it: its squares say it instead.
+    const bool dims = chosen != nullptr && settings_.selectionStyle == SelectionStyle::Dim;
+    const bool varied = own || valued || dims;
+    if (own || valued) {
+        inked_.push_back(index);
+    }
     std::vector<Rgba> colours;
     if (varied) {
         const Chrome chrome = chromeFor(settings_.dark, settings_.paper);
@@ -1539,7 +1630,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
                         : chrome.faint;
             }
             c.alpha *= opacity;
-            if (chosen != nullptr && !chosen->has(slot)) {
+            if (dims && !chosen->has(slot)) {
                 c.alpha *= dimmed;
             }
             colours[k] = c;
@@ -1558,6 +1649,49 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
         }
         centres[k] = Point(at.x() + lay.area.x, at.y() + lay.area.y);
     });
+
+    // The labelled points drawn on the pane, as markers or in the image: which
+    // of them is labelled is worked out with every scatter's (compose).
+    if (const std::vector<std::string>* labels = source().pointLabels(index);
+        labels != nullptr && settings_.pointLabels) {
+        const PaneRect& a = lay.area;
+        for (std::size_t k = 0; k < slots.size(); ++k) {
+            const std::uint32_t element = tree->element[slots[k]];
+            const Point c = centres[k];
+            if (element < labels->size() && !(*labels)[element].empty() && c.x() >= a.x &&
+                c.x() <= a.x + a.width && c.y() >= a.y && c.y() <= a.y + a.height) {
+                labelled_.push_back({index, element, c, marker.reach()});
+            }
+        }
+    }
+
+    // The selection as squares, one round each selected point drawn: the walk
+    // draws a selected point last in its cell, so every cell that holds one
+    // shows one, and there are never more than the pane has cells. One square
+    // a square's width of pane, so a selected crowd is a field of squares and
+    // not a smear of edges over each other.
+    if (chosen != nullptr && chosen->count > 0 &&
+        settings_.selectionStyle == SelectionStyle::Mark) {
+        const double half = marker.reach() + 3.5;
+        std::vector<std::pair<long long, long long>> taken;
+        for (std::size_t k = 0; k < slots.size(); ++k) {
+            if (!chosen->has(slots[k])) {
+                continue;
+            }
+            const Point c = centres[k];
+            const std::pair<long long, long long> cell{
+                static_cast<long long>(std::floor(c.x() / (2.0 * half))),
+                static_cast<long long>(std::floor(c.y() / (2.0 * half)))};
+            if (std::find(taken.begin(), taken.end(), cell) != taken.end()) {
+                continue;
+            }
+            taken.push_back(cell);
+            selectionMarks_.push_back({c, half});
+            if (static_cast<int>(selectionMarks_.size()) >= kMaxMarkers) {
+                break;
+            }
+        }
+    }
 
     const int scatters =
         static_cast<int>(std::count_if(drawn_.begin(), drawn_.end(), [](const Drawn& line) {
@@ -1586,7 +1720,7 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     // An image of as much of the pane as the dots reach, its corners on device
     // pixels, the dots painted into it in the order they are drawn.
     const PaneRect& a = lay.area;
-    const double dot = out.markerRadius + 1.0 / ratio;
+    const double dot = marker.reach() + 1.0 / ratio;
     double left = a.x + a.width;
     double top = a.y + a.height;
     double right = a.x;
@@ -1614,8 +1748,10 @@ void Figure::drawScatter(int position, const PlotView& upright, const PlotView& 
     if (colours.empty()) {
         colours.push_back(ink);
     }
-    paintDiscs(centres, colours, out.markerRadius * ratio, picture.width, picture.height,
-               picture.rgba);
+    Marker device = marker;
+    device.radius *= ratio;
+    device.edge *= ratio;
+    paintMarkers(centres, colours, device, picture.width, picture.height, picture.rgba);
     out.image = std::move(picture);
 }
 
@@ -1657,7 +1793,8 @@ std::optional<PointPick> Figure::pickAt(int position, const PlotView& pane, doub
     window.yLow = yMap.low;
     window.yHigh = yMap.high;
     return pickPoint(*tree, selectionOf(index, *tree), x, y, view.width / spanX,
-                     view.height / spanY, dotRadius(source().series(index)), reach, &window);
+                     view.height / spanY, markerOf(index, source().series(index)).reach(), reach,
+                     &window);
 }
 
 std::vector<long long> Figure::selection(int line) const
@@ -1833,6 +1970,60 @@ void Figure::selectBand(Point from, Point to, bool adding)
     ++selectionVersion_;
 }
 
+int Figure::addReference(const Reference& reference)
+{
+    const int id = nextReference_++;
+    references_.emplace_back(id, reference);
+    return id;
+}
+
+bool Figure::setReference(int id, const Reference& reference)
+{
+    for (auto& [held, kept] : references_) {
+        if (held == id) {
+            kept = reference;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<Reference> Figure::reference(int id) const
+{
+    for (const auto& [held, kept] : references_) {
+        if (held == id) {
+            return kept;
+        }
+    }
+    return std::nullopt;
+}
+
+bool Figure::removeReference(int id)
+{
+    const auto found = std::find_if(references_.begin(), references_.end(),
+                                    [id](const auto& held) { return held.first == id; });
+    if (found == references_.end()) {
+        return false;
+    }
+    references_.erase(found);
+    return true;
+}
+
+void Figure::clearReferences()
+{
+    references_.clear();
+}
+
+std::vector<int> Figure::referenceIds() const
+{
+    std::vector<int> ids;
+    ids.reserve(references_.size());
+    for (const auto& [id, reference] : references_) {
+        ids.push_back(id);
+    }
+    return ids;
+}
+
 std::vector<PointRef> Figure::pointsIn(double px0, double py0, double px1, double py1)
 {
     refresh();
@@ -1858,6 +2049,9 @@ Scene Figure::compose(const SceneRequest& request)
     const SceneOptions& want = request.geometry;
 
     Scene scene;
+    selectionMarks_.clear();
+    inked_.clear();
+    labelled_.clear();
     scene.width = width_;
     scene.height = height_;
     scene.ground = chrome.ground;
@@ -1903,9 +2097,13 @@ Scene Figure::compose(const SceneRequest& request)
             entry.name = source().name(index);
             entry.colour = seriesColor(settings_.colours, series, k, count, settings_.paper,
                                        settings_.dark, lineSettings(index).colour);
-            if (drawn_[static_cast<std::size_t>(k)].values.finite) {
-                // Drawn by its values: the middle of the map stands for them.
-                entry.colour = rampColor(colourStops(settings_), 0.5);
+            entry.marker = dots.markerShape;
+            entry.markerFilled = dots.markerFilled;
+            if (std::find(inked_.begin(), inked_.end(), index) != inked_.end()) {
+                // Drawn by its values, or in colours of its own: no colour
+                // stands for them -- the colour bar says what they mean -- and
+                // the swatch says what the scatter is by its shape, in ink.
+                entry.colour = chromeFor(settings_.dark, settings_.paper).ink;
             }
             scene.lines.push_back(std::move(dots));
             scene.legend.push_back(std::move(entry));
@@ -1926,6 +2124,10 @@ Scene Figure::compose(const SceneRequest& request)
         const LineSettings own = lineSettings(index);
         line.width =
             seriesWidth(series, settings_.highlighted, own.width > 0.0 ? own.width : s.lineWidth);
+        if (own.emphasised) {
+            line.opacity = 1.0;
+            line.width = std::max(line.width, s.accentWidth);
+        }
         const LineWindow window = windowOf(k);
         if (window.own) {
             line.ownY = true;
@@ -2044,7 +2246,13 @@ Scene Figure::compose(const SceneRequest& request)
         ink.alpha *= line.opacity;
         drawnLine.colour = ink;
         drawnLine.width = line.width;
-        drawnLine.markerRadius = s.markerSize / 2.0;
+        {
+            const LineSettings own = lineSettings(index);
+            drawnLine.markerRadius = (own.markerSize > 0.0 ? own.markerSize : s.markerSize) / 2.0;
+            drawnLine.markerShape = own.marker;
+            drawnLine.markerFilled = own.markerFilled;
+            drawnLine.markerEdge = markerEdgeFor(drawnLine.markerRadius, s.accentWidth);
+        }
         drawnLine.y = Span{view.yMin, view.yMax};
         drawnLine.yLogarithmic = view.yLog;
         drawnLine.own = window.own;
@@ -2141,10 +2349,14 @@ Scene Figure::compose(const SceneRequest& request)
         scene.legend = std::move(rows);
     }
     // A line the pointer does not find is drawn over the lines it does: a
-    // preview over what it previews. The legend keeps the lines' order.
-    (void)std::stable_partition(scene.lines.begin(), scene.lines.end(), [&](const DrawnLine& line) {
-        return lineSettings(line.line).pickable;
-    });
+    // preview over what it previews. An emphasised line is drawn over both.
+    // The legend keeps the lines' order.
+    const auto rank = [&](const DrawnLine& line) {
+        const LineSettings own = lineSettings(line.line);
+        return own.emphasised ? 2 : own.pickable ? 0 : 1;
+    };
+    std::stable_sort(scene.lines.begin(), scene.lines.end(),
+                     [&](const DrawnLine& a, const DrawnLine& b) { return rank(a) < rank(b); });
 
     // --- what is painted, as marks -----------------------------------------------
     // Positions are whole pixels wherever the viewer's frame rounds them
@@ -2193,12 +2405,20 @@ Scene Figure::compose(const SceneRequest& request)
     tickStyle.target = s.tickTarget;
     tickStyle.fontPixels = s.tickPixels;
     tickStyle.denseFactor = s.denseFactor;
-    const std::vector<double> xGrid = gridValues(settings_.grid, cx.viewLow(), cx.viewHigh(),
-                                                 settings_.gridStepX, lay.xTicks, tickStyle);
-    const std::vector<double> yGrid = lay.common
-                                          ? gridValues(settings_.grid, cy.viewLow(), cy.viewHigh(),
-                                                       settings_.gridStepY, lay.yTicks, tickStyle)
-                                          : std::vector<double>{};
+    // An axis the host numbered is ruled where it is numbered and nowhere
+    // else: a rule between two parameters' axes would be a value of neither.
+    const auto ruled = [&](FigureAxis axis, const CameraAxis& camera, double step,
+                           const TickSet& found) {
+        if (namedTicks_[axis == FigureAxis::X ? 0 : 1]) {
+            return settings_.grid == GridMode::None ? std::vector<double>{} : found.values;
+        }
+        return gridValues(settings_.grid, camera.viewLow(), camera.viewHigh(), step, found,
+                          tickStyle);
+    };
+    const std::vector<double> xGrid = ruled(FigureAxis::X, cx, settings_.gridStepX, lay.xTicks);
+    const std::vector<double> yGrid =
+        lay.common ? ruled(FigureAxis::Y, cy, settings_.gridStepY, lay.yTicks)
+                   : std::vector<double>{};
     // PlotFrame.acrossRules and downRules: a hairline the width or the height
     // of the pane, at the rule's place rounded to a pixel.
     const auto rule = [&](double fraction, bool ofX, bool major) {
@@ -2234,6 +2454,108 @@ Scene Figure::compose(const SceneRequest& request)
             scene.under.push_back(rule(found.at, false, found.major));
         }
     }
+
+    // --- the references ---------------------------------------------------------
+    // Under the lines after the grid, or over them before the pane's edge, as
+    // each asks: a bound is something the data is read against, and the frame
+    // is what both stop at.
+    if (!references_.empty()) {
+        ReferenceFrame frame;
+        frame.area = a;
+        frame.x = {cx.viewLow(), cx.viewHigh(), cx.logarithmic, cx.base};
+        frame.y = {cy.viewLow(), cy.viewHigh(), cy.logarithmic, cy.base};
+        frame.flipped = settings_.flipped;
+        frame.ink = chrome.faint;
+        frame.ruleWidth = s.ruleWidth;
+        frame.dashLength = s.dashLength;
+        frame.dashGap = s.dashGap;
+        frame.dotGap = s.dotGap;
+        frame.gap = s.gapXS;
+        composeReferences(references_, frame, scene.under, scene.over);
+    }
+    // The selection's squares, over every line and under the frame.
+    for (const auto& [centre, half] : selectionMarks_) {
+        Mark square;
+        square.kind = Mark::Kind::Box;
+        square.layer = Mark::Layer::Data;
+        square.clipped = true;
+        square.from = Point(centre.x() - half, centre.y() - half);
+        square.to = Point(centre.x() + half, centre.y() + half);
+        square.stroke = chrome.ink;
+        square.width = s.ruleWidth;
+        scene.over.push_back(square);
+    }
+    selectionMarks_.clear();
+
+    // Labels beside their points, over the lines: the point drawn on top
+    // first, so where two would overlap the one left out is the one under,
+    // as its point is. Kept apart on a grid of cells, each holding the labels
+    // over it; a label whose first letter would fall on one is not measured
+    // at all, and a frame measures a few times as many as it may draw and
+    // no more, so a cloud of a million labelled points costs what a few
+    // hundred do.
+    if (!labelled_.empty()) {
+        const double height = measure_.height(TextRole::Note);
+        constexpr double kCell = 32.0;
+        std::vector<PaneRect> placed;
+        std::map<std::pair<long long, long long>, std::vector<std::size_t>> cells;
+        const auto cellsOf = [&](const PaneRect& box, auto&& each) {
+            for (auto cy = static_cast<long long>(std::floor(box.y / kCell));
+                 cy <= static_cast<long long>(std::floor((box.y + box.height) / kCell)); ++cy) {
+                for (auto cx = static_cast<long long>(std::floor(box.x / kCell));
+                     cx <= static_cast<long long>(std::floor((box.x + box.width) / kCell)); ++cx) {
+                    if (each(std::pair{cx, cy})) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        const auto taken = [&](const PaneRect& box) {
+            return cellsOf(box, [&](const std::pair<long long, long long>& cell) {
+                const auto found = cells.find(cell);
+                if (found == cells.end()) {
+                    return false;
+                }
+                return std::any_of(found->second.begin(), found->second.end(), [&](std::size_t i) {
+                    const PaneRect& o = placed[i];
+                    return box.x < o.x + o.width && o.x < box.x + box.width &&
+                           box.y < o.y + o.height && o.y < box.y + box.height;
+                });
+            });
+        };
+        int measured = 0;
+        for (auto it = labelled_.rbegin(); it != labelled_.rend(); ++it) {
+            if (static_cast<int>(placed.size()) >= kMaxPointLabels ||
+                measured >= 4 * kMaxPointLabels) {
+                break;
+            }
+            const double left = it->centre.x() + it->reach + s.gapXS;
+            const double top = it->centre.y() - height / 2.0;
+            if (taken(PaneRect{left, top, 1.0, height})) {
+                continue;
+            }
+            const std::string& text = (*source().pointLabels(it->line))[it->element];
+            ++measured;
+            const PaneRect box{left, top, measure_.width(text, TextRole::Note), height};
+            if (taken(box)) {
+                continue;
+            }
+            placed.push_back(box);
+            (void)cellsOf(box, [&](const std::pair<long long, long long>& cell) {
+                cells[cell].push_back(placed.size() - 1);
+                return false;
+            });
+            TextItem said;
+            said.text = said.base = text;
+            said.at = Point(left, it->centre.y());
+            said.down = TextItem::Align::Middle;
+            said.role = TextRole::Note;
+            said.colour = chrome.text;
+            scene.over.push_back(written(std::move(said), Mark::Layer::Data, true));
+        }
+    }
+    labelled_.clear();
 
     // --- the frame ------------------------------------------------------------------
     // All four sides, a hairline wider and taller than the pane: the left rule
@@ -2314,10 +2636,14 @@ Scene Figure::compose(const SceneRequest& request)
     };
     // By axis rather than by side, so that the scene can say which are x's:
     // the axis numbered up the left is y's, or x's when the plot is flipped.
-    scene.xAxis.minor =
-        minors(xGrid, lay.xTicks, cx, settings_.flipped, settings_.flipped ? a.height : a.width);
-    scene.yAxis.minor =
-        minors(yGrid, lay.yTicks, cy, !settings_.flipped, settings_.flipped ? a.width : a.height);
+    if (!namedTicks_[0]) {
+        scene.xAxis.minor = minors(xGrid, lay.xTicks, cx, settings_.flipped,
+                                   settings_.flipped ? a.height : a.width);
+    }
+    if (!namedTicks_[1]) {
+        scene.yAxis.minor = minors(yGrid, lay.yTicks, cy, !settings_.flipped,
+                                   settings_.flipped ? a.width : a.height);
+    }
     const std::vector<MinorNumber>& leftMinor =
         settings_.flipped ? scene.xAxis.minor : scene.yAxis.minor;
     const std::vector<MinorNumber>& footMinor =
@@ -2699,6 +3025,19 @@ Scene Figure::compose(const SceneRequest& request)
                 dot.from = Point(left + s.legendSwatch / 2.0, middle);
                 dot.radius = (s.markerSize + s.accentWidth) / 2.0;
                 dot.fill = entry.colour;
+                // Of the scatter's shape, at the swatch's size whatever its
+                // markers' size is: a legend is read at one size.
+                Marker marker;
+                marker.shape = entry.marker;
+                marker.filled = entry.markerFilled;
+                marker.radius = dot.radius;
+                if (marker.shape != MarkerShape::Circle || !marker.filled) {
+                    dot.kind = Mark::Kind::Marker;
+                    dot.shape = marker.shape;
+                    dot.width = markerEdgeFor(marker.radius, s.accentWidth);
+                    dot.stroke = marker.stroked() ? entry.colour : clear;
+                    dot.fill = marker.stroked() ? clear : entry.colour;
+                }
                 scene.over.push_back(dot);
             }
             else {
@@ -2789,6 +3128,36 @@ Scene Figure::compose(const SceneRequest& request)
                                    Mark::Layer::Overlay, 0.0, true));
         if (settings_.bandReadout) {
             bandReadout(scene, lay);
+        }
+    }
+
+    // --- the focus --------------------------------------------------------------
+    // A ring over everything, a little wider than a selection's square, round
+    // the element a host is on: it neither dims nor selects. Drawn where the
+    // element is, through its line's own axis when it has one.
+    if (settings_.focusLine >= 0 && settings_.focusElement >= 0 && scene.message.empty()) {
+        const int k = positionOf(settings_.focusLine);
+        const std::optional<Point> sample =
+            k >= 0 ? source().sampleAt(settings_.focusLine, settings_.focusElement) : std::nullopt;
+        if (sample) {
+            const Point at = placeOn(k, pane, sample->x(), sample->y());
+            const Point centre(at.x() + a.x, at.y() + a.y);
+            if (std::isfinite(centre.x()) && std::isfinite(centre.y())) {
+                const bool points = drawn_[static_cast<std::size_t>(k)].kind == LineKind::Points;
+                Mark ring;
+                ring.kind = Mark::Kind::Circle;
+                ring.layer = Mark::Layer::Data;
+                ring.clipped = true;
+                ring.from = centre;
+                ring.radius =
+                    (points ? markerOf(settings_.focusLine, source().series(settings_.focusLine))
+                                  .reach()
+                            : s.markerSize / 2.0) +
+                    4.5;
+                ring.stroke = chrome.ink;
+                ring.width = s.accentWidth;
+                scene.over.push_back(ring);
+            }
         }
     }
 
@@ -3616,6 +3985,10 @@ std::string Figure::state(bool withLines) const
             .set("scale", Value::of(line.scale))
             .set("shift", Value::of(line.shift))
             .set("pickable", Value::of(line.pickable))
+            .set("emphasised", Value::of(line.emphasised))
+            .set("marker", Value::of(std::string(markerShapeName(line.marker))))
+            .set("markerFilled", Value::of(line.markerFilled))
+            .set("markerSize", Value::of(line.markerSize))
             .set("width", Value::of(line.width))
             .set("dash", Value::of(std::string(dashName(line.dash))))
             .set("legend", Value::of(line.legend))
@@ -3654,8 +4027,10 @@ std::string Figure::state(bool withLines) const
         .set("pointClicks", Value::of(settings_.pointClicks))
         .set("bandButton", Value::of(std::string(bandButtonName(settings_.bandButton))))
         .set("doubleClick", Value::of(std::string(doubleClickName(settings_.doubleClick))))
+        .set("selectionStyle", Value::of(std::string(selectionStyleName(settings_.selectionStyle))))
         .set("pointDrawing", Value::of(std::string(pointDrawingName(settings_.pointDrawing))))
         .set("pointGestures", Value::of(settings_.pointGestures))
+        .set("pointLabels", Value::of(settings_.pointLabels))
         .set("colourMap", Value::of(settings_.colourMap))
         .set("colourReversed", Value::of(settings_.colourReversed))
         .set("colourLog", Value::of(settings_.colourLog))
@@ -3720,9 +4095,12 @@ bool Figure::restore(const std::string& text)
     (void)bandButtonOf(root.textOr("bandButton", bandButtonName(next.bandButton)), next.bandButton);
     (void)doubleClickOf(root.textOr("doubleClick", doubleClickName(next.doubleClick)),
                         next.doubleClick);
+    (void)selectionStyleOf(root.textOr("selectionStyle", selectionStyleName(next.selectionStyle)),
+                           next.selectionStyle);
     (void)pointDrawingOf(root.textOr("pointDrawing", pointDrawingName(next.pointDrawing)),
                          next.pointDrawing);
     next.pointGestures = root.boolOr("pointGestures", next.pointGestures);
+    next.pointLabels = root.boolOr("pointLabels", next.pointLabels);
     next.colourMap = root.textOr("colourMap", next.colourMap);
     next.colourReversed = root.boolOr("colourReversed", next.colourReversed);
     next.colourLog = root.boolOr("colourLog", next.colourLog);
@@ -3804,6 +4182,10 @@ bool Figure::restore(const std::string& text)
             line.scale = one.numberOr("scale", line.scale);
             line.shift = one.numberOr("shift", line.shift);
             line.pickable = one.boolOr("pickable", line.pickable);
+            line.emphasised = one.boolOr("emphasised", line.emphasised);
+            (void)markerShapeOf(one.textOr("marker", markerShapeName(line.marker)), line.marker);
+            line.markerFilled = one.boolOr("markerFilled", line.markerFilled);
+            line.markerSize = std::max(0.0, one.numberOr("markerSize", line.markerSize));
             line.width = std::max(0.0, one.numberOr("width", line.width));
             (void)dashOf(one.textOr("dash", dashName(line.dash)), line.dash);
             line.legend = one.boolOr("legend", line.legend);

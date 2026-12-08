@@ -92,6 +92,10 @@ Rgba colourOf(const plotcore_rgba& colour)
     return Rgba::of(colour.red, colour.green, colour.blue, colour.alpha);
 }
 
+static_assert(static_cast<int>(MarkerShape::Plus) == PLOTCORE_MARKER_PLUS &&
+              static_cast<int>(Mark::Kind::Marker) == PLOTCORE_MARK_MARKER);
+static_assert(kMarkerSquare == PLOTCORE_MARKER_SQUARE_SIDE);
+
 plotcore_mark markOf(const Mark& mark)
 {
     plotcore_mark out{};
@@ -108,6 +112,7 @@ plotcore_mark markOf(const Mark& mark)
     out.width = mark.width;
     out.radius = mark.radius;
     out.fill_to = rgbaOf(mark.fillTo);
+    out.shape = static_cast<int32_t>(mark.shape);
     if (mark.kind == Mark::Kind::Text) {
         const TextItem& text = mark.text;
         out.role = static_cast<int32_t>(text.role);
@@ -214,6 +219,7 @@ const Field<bool FigureSettings::*> kBools[] = {
     {"paneMessage", &FigureSettings::paneMessage},
     {"lineGestures", &FigureSettings::lineGestures},
     {"pointGestures", &FigureSettings::pointGestures},
+    {"pointLabels", &FigureSettings::pointLabels},
     {"viewGestures", &FigureSettings::viewGestures},
     {"pointClicks", &FigureSettings::pointClicks},
     {"xAxis", &FigureSettings::xAxis},
@@ -241,15 +247,20 @@ const Field<std::string FigureSettings::*> kTexts[] = {
 
 // One line's settings, by the names a saved view writes for each line.
 const Field<bool LineSettings::*> kLineBools[] = {
-    {"visible", &LineSettings::visible},     {"ownAxis", &LineSettings::ownAxis},
-    {"axisFixed", &LineSettings::axisFixed}, {"pickable", &LineSettings::pickable},
+    {"visible", &LineSettings::visible},
+    {"ownAxis", &LineSettings::ownAxis},
+    {"axisFixed", &LineSettings::axisFixed},
+    {"pickable", &LineSettings::pickable},
     {"legend", &LineSettings::legend},
+    {"emphasised", &LineSettings::emphasised},
+    {"markerFilled", &LineSettings::markerFilled},
 };
 
 const Field<double LineSettings::*> kLineNumbers[] = {
     {"scale", &LineSettings::scale},
     {"shift", &LineSettings::shift},
     {"width", &LineSettings::width},
+    {"markerSize", &LineSettings::markerSize},
 };
 
 const Field<std::string LineSettings::*> kLineTexts[] = {
@@ -755,6 +766,29 @@ plotcore_status plotcore_set_point_colours(plotcore_figure* figure, int32_t line
     });
 }
 
+plotcore_status plotcore_set_point_labels(plotcore_figure* figure, int32_t line,
+                                          const char* const* labels, int64_t count)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (!isPoints(figure, line) || !figure->figure.plot().ready(line)) {
+        return fail(PLOTCORE_ERROR_STATE, "labels go to a finished scatter");
+    }
+    if (labels != nullptr && count > 0 && count != figure->figure.plot().length(line)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a label a point");
+    }
+    std::vector<std::string> copied;
+    if (labels != nullptr && count > 0) {
+        copied.reserve(static_cast<std::size_t>(count));
+        for (int64_t i = 0; i < count; ++i) {
+            copied.emplace_back(labels[i] != nullptr ? labels[i] : "");
+        }
+    }
+    return guarded([&] {
+        figure->figure.plot().setPointLabels(line, std::move(copied));
+        return PLOTCORE_OK;
+    });
+}
+
 int32_t plotcore_point_at(plotcore_figure* figure, double px, double py, double reach,
                           int32_t points_only, plotcore_picked* out)
 {
@@ -1020,6 +1054,12 @@ plotcore_status plotcore_set_number(plotcore_figure* figure, const char* name, d
         else if (key == "highlighted") {
             settings.highlighted = value < 0.0 ? -1 : static_cast<int>(value);
         }
+        else if (key == "focusLine") {
+            settings.focusLine = value < 0.0 ? -1 : static_cast<int>(value);
+        }
+        else if (key == "focusElement") {
+            settings.focusElement = value < 0.0 ? -1 : static_cast<long long>(value);
+        }
         else if (key == "colours.from") {
             settings.colours.from = std::clamp(value, 0.0, 1.0);
         }
@@ -1079,6 +1119,12 @@ plotcore_status plotcore_set_text(plotcore_figure* figure, const char* name, con
         else if (key == "doubleClick") {
             if (!doubleClickOf(value, settings.doubleClick)) {
                 return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such double click: ") + value);
+            }
+        }
+        else if (key == "selectionStyle") {
+            if (!selectionStyleOf(value, settings.selectionStyle)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT,
+                            std::string("no such selection style: ") + value);
             }
         }
         else if (key == "pointDrawing") {
@@ -1161,6 +1207,12 @@ plotcore_status plotcore_get_number(const plotcore_figure* figure, const char* n
     else if (key == "highlighted") {
         answer = settings.highlighted;
     }
+    else if (key == "focusLine") {
+        answer = settings.focusLine;
+    }
+    else if (key == "focusElement") {
+        answer = static_cast<double>(settings.focusElement);
+    }
     else if (key == "colours.from") {
         answer = settings.colours.from;
     }
@@ -1225,6 +1277,9 @@ plotcore_status plotcore_get_text(const plotcore_figure* figure, const char* nam
         if (key == "doubleClick") {
             return copyText(doubleClickName(settings.doubleClick), buffer, capacity, length);
         }
+        if (key == "selectionStyle") {
+            return copyText(selectionStyleName(settings.selectionStyle), buffer, capacity, length);
+        }
         if (key == "pointDrawing") {
             return copyText(pointDrawingName(settings.pointDrawing), buffer, capacity, length);
         }
@@ -1287,6 +1342,9 @@ plotcore_status plotcore_set_line_number(plotcore_figure* figure, int32_t line, 
     if (field->member == &LineSettings::width && value < 0.0) {
         return fail(PLOTCORE_ERROR_ARGUMENT, "a width is nought, for the style's, or more");
     }
+    if (field->member == &LineSettings::markerSize && value < 0.0) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a marker's size is nought, for the style's, or more");
+    }
     return guarded([&] {
         LineSettings settings = figure->figure.lineSettings(line);
         settings.*(field->member) = value;
@@ -1303,6 +1361,18 @@ plotcore_status plotcore_set_line_text(plotcore_figure* figure, int32_t line, co
         return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
     }
     const std::string_view key = name != nullptr ? name : "";
+    if (key == "marker") {
+        MarkerShape shape = MarkerShape::Circle;
+        if (!markerShapeOf(value, shape)) {
+            return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such marker: ") + value);
+        }
+        return guarded([&] {
+            LineSettings settings = figure->figure.lineSettings(line);
+            settings.marker = shape;
+            figure->figure.setLineSettings(line, settings);
+            return PLOTCORE_OK;
+        });
+    }
     if (key == "dash") {
         Dash dash = Dash::Solid;
         if (!dashOf(value, dash)) {
@@ -1361,6 +1431,257 @@ plotcore_status plotcore_clear_line_colour(plotcore_figure* figure, int32_t line
     });
 }
 
+namespace {
+
+plotcore_status added(plotcore_figure* figure, const Reference& reference, int32_t* id)
+{
+    return guarded([&] {
+        const int made = figure->figure.addReference(reference);
+        if (id != nullptr) {
+            *id = made;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+// A reference's settings changed by `change`, which says whether the value
+// was one it can take.
+template<typename Change>
+plotcore_status changeReference(plotcore_figure* figure, int32_t id, Change&& change)
+{
+    PLOTCORE_NEED(figure)
+    std::optional<Reference> reference = figure->figure.reference(id);
+    if (!reference) {
+        return fail(PLOTCORE_ERROR_RANGE, "no reference " + std::to_string(id));
+    }
+    const plotcore_status status = change(*reference);
+    if (status != PLOTCORE_OK) {
+        return status;
+    }
+    return guarded([&] {
+        figure->figure.setReference(id, *reference);
+        return PLOTCORE_OK;
+    });
+}
+
+bool alignOf(std::string_view name, TextItem::Align& out)
+{
+    if (name == "start") {
+        out = TextItem::Align::Start;
+    }
+    else if (name == "middle") {
+        out = TextItem::Align::Middle;
+    }
+    else if (name == "end") {
+        out = TextItem::Align::End;
+    }
+    else {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+plotcore_status plotcore_set_ticks(plotcore_figure* figure, int32_t axis, const double* values,
+                                   const char* const* labels, int64_t count)
+{
+    PLOTCORE_NEED(figure)
+    if (axis != 0 && axis != 1) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "ticks are on axis 0, x, or 1, y");
+    }
+    if (count < 0 || (count > 0 && (values == nullptr || labels == nullptr))) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no ticks");
+    }
+    std::vector<double> at(values, values + count);
+    if (std::any_of(at.begin(), at.end(), [](double v) { return !std::isfinite(v); })) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "an axis's ticks are finite");
+    }
+    std::vector<std::string> said;
+    said.reserve(static_cast<std::size_t>(count));
+    for (int64_t i = 0; i < count; ++i) {
+        said.emplace_back(labels[i] != nullptr ? labels[i] : "");
+    }
+    return guarded([&] {
+        figure->figure.setTicks(axis == 0 ? FigureAxis::X : FigureAxis::Y, std::move(at),
+                                std::move(said));
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_add_rule(plotcore_figure* figure, int32_t axis, double value,
+                                  const char* label, int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    if (axis != 0 && axis != 1) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a rule is on axis 0, x, or 1, y");
+    }
+    Reference reference;
+    reference.kind = axis == 0 ? Reference::Kind::XRule : Reference::Kind::YRule;
+    reference.x0 = reference.y0 = value;
+    reference.label = label != nullptr ? label : "";
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_add_slope(plotcore_figure* figure, double x0, double y0, double slope,
+                                   const char* label, int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    Reference reference;
+    reference.kind = Reference::Kind::Slope;
+    reference.x0 = x0;
+    reference.y0 = y0;
+    reference.slope = slope;
+    reference.label = label != nullptr ? label : "";
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_add_box(plotcore_figure* figure, double x0, double x1, double y0,
+                                 double y1, const char* label, int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    Reference reference;
+    reference.kind = Reference::Kind::Box;
+    reference.x0 = x0;
+    reference.x1 = x1;
+    reference.y0 = y0;
+    reference.y1 = y1;
+    reference.label = label != nullptr ? label : "";
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_add_text(plotcore_figure* figure, double x, double y, const char* text,
+                                  int32_t* id)
+{
+    PLOTCORE_NEED(figure)
+    if (text == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
+    }
+    Reference reference;
+    reference.kind = Reference::Kind::Text;
+    reference.x0 = x;
+    reference.y0 = y;
+    reference.label = text;
+    return added(figure, reference, id);
+}
+
+plotcore_status plotcore_set_reference_bool(plotcore_figure* figure, int32_t id, const char* name,
+                                            int32_t value)
+{
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "inFit") {
+            reference.inFit = value != 0;
+        }
+        else if (key == "over") {
+            reference.over = value != 0;
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_reference_number(plotcore_figure* figure, int32_t id, const char* name,
+                                              double value)
+{
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "x0") {
+            reference.x0 = value;
+        }
+        else if (key == "y0") {
+            reference.y0 = value;
+        }
+        else if (key == "x1") {
+            reference.x1 = value;
+        }
+        else if (key == "y1") {
+            reference.y1 = value;
+        }
+        else if (key == "slope") {
+            reference.slope = value;
+        }
+        else if (key == "width") {
+            if (!(value >= 0.0) || !std::isfinite(value)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, "a width is 0 or more");
+            }
+            reference.width = value;
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_reference_text(plotcore_figure* figure, int32_t id, const char* name,
+                                            const char* value)
+{
+    if (value == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "no text");
+    }
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "label") {
+            reference.label = value;
+        }
+        else if (key == "dash") {
+            if (!dashOf(value, reference.dash)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such dash: ") + value);
+            }
+        }
+        else if (key == "across" || key == "down") {
+            if (!alignOf(value, key == "across" ? reference.across : reference.down)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, std::string("no such alignment: ") + value);
+            }
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_reference_colour(plotcore_figure* figure, int32_t id, const char* name,
+                                              plotcore_rgba value)
+{
+    const std::string_view key = name != nullptr ? name : "";
+    return changeReference(figure, id, [&](Reference& reference) {
+        if (key == "colour") {
+            reference.colour =
+                value.alpha < 0.0 ? std::nullopt : std::optional<Rgba>(colourOf(value));
+        }
+        else if (key == "fill") {
+            reference.fill = colourOf(value);
+        }
+        else {
+            return noSetting(name);
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_remove_reference(plotcore_figure* figure, int32_t id)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] {
+        return figure->figure.removeReference(id)
+                   ? PLOTCORE_OK
+                   : fail(PLOTCORE_ERROR_RANGE, "no reference " + std::to_string(id));
+    });
+}
+
+plotcore_status plotcore_clear_references(plotcore_figure* figure)
+{
+    PLOTCORE_NEED(figure)
+    return guarded([&] {
+        figure->figure.clearReferences();
+        return PLOTCORE_OK;
+    });
+}
+
 plotcore_status plotcore_get_line_bool(const plotcore_figure* figure, int32_t line,
                                        const char* name, int32_t* value)
 {
@@ -1398,6 +1719,12 @@ plotcore_status plotcore_get_line_text(const plotcore_figure* figure, int32_t li
         return guarded([&] {
             return copyText(dashName(figure->figure.lineSettings(line).dash), buffer, capacity,
                             length);
+        });
+    }
+    if (name != nullptr && std::string_view(name) == "marker") {
+        return guarded([&] {
+            return copyText(markerShapeName(figure->figure.lineSettings(line).marker), buffer,
+                            capacity, length);
         });
     }
     if (name != nullptr && std::string_view(name) == "markers") {
@@ -1935,6 +2262,9 @@ plotcore_status plotcore_scene_line(const plotcore_scene* scene, int64_t index,
     out->image_height = line.image.has_value() ? line.image->height : 0;
     out->image_rect =
         line.image.has_value() ? rectOf(line.image->at) : plotcore_rect{0.0, 0.0, 0.0, 0.0};
+    out->marker_shape = static_cast<int32_t>(line.markerShape);
+    out->marker_filled = line.markerFilled ? 1 : 0;
+    out->marker_edge = line.markerEdge;
     return PLOTCORE_OK;
 }
 
@@ -2120,6 +2450,8 @@ plotcore_status plotcore_scene_legend(const plotcore_scene* scene, int64_t index
     out->text_y = entry.textAt.y();
     out->name = entry.name.c_str();
     out->kind = entry.kind == LineKind::Points ? PLOTCORE_POINTS : PLOTCORE_LINE;
+    out->marker_shape = static_cast<int32_t>(entry.marker);
+    out->marker_filled = entry.markerFilled ? 1 : 0;
     return PLOTCORE_OK;
 }
 

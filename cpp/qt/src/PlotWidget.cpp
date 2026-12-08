@@ -11,6 +11,7 @@
 #include <QWheelEvent>
 
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 namespace plotcore::qt {
@@ -25,6 +26,53 @@ QColor qcolor(const Rgba& colour)
 QPointF qpoint(const Point& point)
 {
     return {point.x(), point.y()};
+}
+
+/// One marker, as Markers.hpp says: an area in `ink`, or a band or bars `edge`
+/// wide inside its outline. The painter's pen and brush are its own after.
+void paintMarker(QPainter& painter, const QPointF& centre, const Marker& marker, const QColor& ink)
+{
+    const double r = marker.radius;
+    const double e = marker.edge;
+    const double side = r * kMarkerSquare;
+    const double inset = marker.filled ? 0.0 : e / 2.0;
+    if (marker.stroked()) {
+        QPen bar(ink, e);
+        bar.setCapStyle(Qt::FlatCap);
+        bar.setJoinStyle(Qt::MiterJoin);
+        painter.setPen(bar);
+        painter.setBrush(Qt::NoBrush);
+    }
+    else {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+    }
+    switch (marker.shape) {
+    case MarkerShape::Circle:
+        painter.drawEllipse(centre, r - inset, r - inset);
+        break;
+    case MarkerShape::Square:
+        painter.drawRect(QRectF(centre.x() - side + inset, centre.y() - side + inset,
+                                2.0 * (side - inset), 2.0 * (side - inset)));
+        break;
+    case MarkerShape::Diamond: {
+        // Half an edge inside a side turned 45 degrees is sqrt(2) times as far
+        // along an axis.
+        const double reach = (side - inset) * std::numbers::sqrt2;
+        const QPointF corners[] = {centre + QPointF(0.0, -reach), centre + QPointF(reach, 0.0),
+                                   centre + QPointF(0.0, reach), centre + QPointF(-reach, 0.0)};
+        painter.drawPolygon(corners, 4);
+        break;
+    }
+    case MarkerShape::Plus:
+        painter.drawLine(centre - QPointF(r, 0.0), centre + QPointF(r, 0.0));
+        painter.drawLine(centre - QPointF(0.0, r), centre + QPointF(0.0, r));
+        break;
+    case MarkerShape::Cross:
+        painter.drawLine(centre - QPointF(r, r), centre + QPointF(r, r));
+        painter.drawLine(centre + QPointF(-r, r), centre + QPointF(r, -r));
+        break;
+    }
 }
 
 Modifiers modifiersOf(Qt::KeyboardModifiers keys)
@@ -241,6 +289,17 @@ void PlotWidget::paintMark(QPainter& painter, const Mark& mark, const QRectF& ar
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.drawEllipse(qpoint(mark.from), mark.radius, mark.radius);
         break;
+    case Mark::Kind::Marker: {
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        Marker marker;
+        marker.shape = mark.shape;
+        marker.filled = mark.fill.alpha > 0.0;
+        marker.radius = mark.radius;
+        marker.edge = mark.width;
+        paintMarker(painter, qpoint(mark.from), marker,
+                    qcolor(marker.filled ? mark.fill : mark.stroke));
+        break;
+    }
     case Mark::Kind::Text:
         break;
     }
@@ -307,15 +366,18 @@ void PlotWidget::paintScene(QPainter& painter, const Scene& scene) const
         if (!line.markers.empty()) {
             // A scatter's markers each in a colour of their own, when they have
             // one, in the order given: the later over the earlier.
-            painter.setPen(Qt::NoPen);
             const bool own = line.markerColours.size() == line.markers.size();
-            painter.setBrush(qcolor(line.colour));
+            Marker marker;
+            marker.shape = line.markerShape;
+            marker.filled = line.markerFilled;
+            marker.radius = line.markerRadius;
+            marker.edge = line.markerEdge;
+            const QColor ink = qcolor(line.colour);
             for (std::size_t i = 0; i < line.markers.size(); ++i) {
-                if (own) {
-                    painter.setBrush(qcolor(line.markerColours[i]));
-                }
-                painter.drawEllipse(qpoint(line.markers[i]), line.markerRadius, line.markerRadius);
+                paintMarker(painter, qpoint(line.markers[i]), marker,
+                            own ? qcolor(line.markerColours[i]) : ink);
             }
+            painter.setPen(Qt::NoPen);
             painter.setBrush(Qt::NoBrush);
         }
     }

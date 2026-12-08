@@ -86,6 +86,10 @@ public:
     /// alpha, not premultiplied -- in the order they were handed over; none
     /// clears them. Beats the values.
     void setPointColours(int line, const std::uint8_t* rgba, long long count);
+    /// A label a point, in the order they were handed over, drawn beside it
+    /// (FigureSettings::pointLabels); none clears them.
+    void setPointLabels(int line, std::vector<std::string> labels);
+    [[nodiscard]] const std::vector<std::string>* pointLabels(int line) const override;
     [[nodiscard]] LineKind kind(int line) const override;
     void removeLine(int line);
     void clear();
@@ -127,6 +131,7 @@ public:
     /// scatter, whose points join nothing, refuses it.
     void setLineDashed(int line, const std::uint8_t* flags, long long count);
     [[nodiscard]] std::vector<Span> dashedStretches(int line) const override;
+    [[nodiscard]] std::optional<Point> sampleAt(int line, long long element) const override;
 
     // --- holding -----------------------------------------------------------
     /// The share of the machine the lines may hold between them, as a tier...

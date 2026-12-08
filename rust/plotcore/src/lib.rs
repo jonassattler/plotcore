@@ -404,7 +404,43 @@ pub struct DrawnLine {
     pub marker_elements: Vec<i64>,
     pub marker_values: Vec<[f64; 2]>,
     pub image: Option<Image>,
+    /// What each of its markers is, beside `marker_radius`: see MarkerShape.
+    pub marker_shape: MarkerShape,
+    pub marker_filled: bool,
+    pub marker_edge: f64,
 }
+
+/// What a point, or a line's sample, is drawn as, centred on it, `r` its
+/// radius and `e` its edge. A circle is a disc of r; a square has its sides
+/// along the axes and half side `r * MARKER_SQUARE` (the circle's area); a
+/// diamond is that square turned 45 degrees; a plus is two bars e wide along
+/// the axes reaching r from the centre, and a cross the same turned, reaching
+/// (+-r, +-r). A circle, square or diamond not filled is a band e wide inside
+/// its outline; a cross and a plus are their bars either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkerShape {
+    #[default]
+    Circle,
+    Square,
+    Diamond,
+    Cross,
+    Plus,
+}
+
+impl MarkerShape {
+    fn of(value: i32) -> Self {
+        match value {
+            sys::PLOTCORE_MARKER_SQUARE => MarkerShape::Square,
+            sys::PLOTCORE_MARKER_DIAMOND => MarkerShape::Diamond,
+            sys::PLOTCORE_MARKER_CROSS => MarkerShape::Cross,
+            sys::PLOTCORE_MARKER_PLUS => MarkerShape::Plus,
+            _ => MarkerShape::Circle,
+        }
+    }
+}
+
+/// Half a square marker's side for a circle of radius one: sqrt(pi) / 2.
+pub const MARKER_SQUARE: f64 = sys::PLOTCORE_MARKER_SQUARE_SIDE;
 
 /// What a mark is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -414,6 +450,10 @@ pub enum MarkKind {
     Box,
     Circle,
     Text,
+    /// A marker `shape` about (x0, y0), `radius` its radius and `width` its
+    /// edge, in `fill` where it is an area and in `stroke` where it is a band
+    /// or bars: a scatter's legend swatch.
+    Marker,
 }
 
 /// What a mark is part of, for a host that paints only some of the picture.
@@ -426,6 +466,16 @@ pub enum Layer {
     Frame,
     /// The crosshair and its reading, the band, and why the pane cannot draw.
     Overlay,
+    /// What the host drew in the data's units: references and labels at
+    /// points. A host whose axes are its own paints it with the overlay.
+    Data,
+}
+
+/// The axis a rule runs across the pane at a value of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
 }
 
 /// One thing to paint, in pane pixels with y down, which a host translates
@@ -465,6 +515,7 @@ pub struct Mark {
     pub base: String,
     pub exponent: String,
     pub fill_to: Rgba,
+    pub shape: MarkerShape,
 }
 
 /// What a scene is asked for: see `Figure::scene_for`.
@@ -514,8 +565,10 @@ pub struct LegendEntry {
     pub name: String,
     pub swatch: [f64; 4],
     pub text_at: [f64; 2],
-    /// A scatter's swatch is a dot.
+    /// A scatter's swatch is a dot, of its marker's shape.
     pub kind: LineKind,
+    pub marker: MarkerShape,
+    pub marker_filled: bool,
 }
 
 /// The sample under the pointer.
@@ -603,11 +656,13 @@ unsafe fn marks(
             sys::PLOTCORE_MARK_BOX => MarkKind::Box,
             sys::PLOTCORE_MARK_CIRCLE => MarkKind::Circle,
             sys::PLOTCORE_MARK_TEXT => MarkKind::Text,
+            sys::PLOTCORE_MARK_MARKER => MarkKind::Marker,
             _ => MarkKind::Segment,
         };
         let layer = match m.layer {
             sys::PLOTCORE_LAYER_GRID => Layer::Grid,
             sys::PLOTCORE_LAYER_OVERLAY => Layer::Overlay,
+            sys::PLOTCORE_LAYER_DATA => Layer::Data,
             _ => Layer::Frame,
         };
         let mut mark = Mark {
@@ -624,6 +679,7 @@ unsafe fn marks(
             width: m.width,
             radius: m.radius,
             fill_to: m.fill_to.into(),
+            shape: MarkerShape::of(m.shape),
             ..Mark::default()
         };
         if kind == MarkKind::Text {
@@ -709,6 +765,9 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
                 colour: info.colour.into(),
                 width: info.width,
                 marker_radius: info.marker_radius,
+                marker_shape: MarkerShape::of(info.marker_shape),
+                marker_filled: info.marker_filled != 0,
+                marker_edge: info.marker_edge,
                 y_low: info.y_low,
                 y_high: info.y_high,
                 y_log: info.y_log != 0,
@@ -758,6 +817,8 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
                 swatch: [e.x0, e.y0, e.x1, e.y1],
                 text_at: [e.text_x, e.text_y],
                 kind: LineKind::of(e.kind),
+                marker: MarkerShape::of(e.marker_shape),
+                marker_filled: e.marker_filled != 0,
             });
         }
         if !out.legend.is_empty() {
@@ -1038,6 +1099,22 @@ impl Figure {
         check(unsafe { sys::plotcore_set_point_colours(self.raw(), line, pointer, count as i64) })
     }
 
+    /// A label a point, drawn beside it -- the point drawn on top labelled
+    /// first, and a label that would overlap one drawn already left out. An
+    /// empty label labels its point with nothing; none clears them.
+    pub fn set_point_labels(&mut self, line: i32, labels: &[&str]) -> Result<()> {
+        let kept = labels.iter().map(|label| c_string(label)).collect::<Result<Vec<_>>>()?;
+        let pointers: Vec<*const c_char> = kept.iter().map(|label| label.as_ptr()).collect();
+        let (pointer, count) = if pointers.is_empty() {
+            (std::ptr::null(), 0)
+        } else {
+            (pointers.as_ptr(), pointers.len())
+        };
+        // SAFETY: `count` strings at `pointer`, copied in the call; `kept` holds
+        // them until it returns.
+        check(unsafe { sys::plotcore_set_point_labels(self.raw(), line, pointer, count as i64) })
+    }
+
     /// A line, or a scatter's points.
     pub fn line_kind(&self, line: i32) -> LineKind {
         // SAFETY: a read of the figure.
@@ -1223,6 +1300,134 @@ impl Figure {
     pub fn set_line_index_axis(&mut self, line: i32, start: f64, step: f64) -> Result<()> {
         // SAFETY: plain arguments.
         check(unsafe { sys::plotcore_set_line_index_axis(self.raw(), line, start, step) })
+    }
+
+    /// Number an axis with the host's words instead of its own: a tick and a
+    /// grid rule at each value in view, written as its label -- the parallel
+    /// coordinates' axis per parameter. No values put the axis's own numbers
+    /// back.
+    pub fn set_ticks(&mut self, axis: Axis, values: &[f64], labels: &[&str]) -> Result<()> {
+        if values.len() != labels.len() {
+            return Err(Error {
+                status: Status::Argument,
+                message: "an axis's ticks need a label each".into(),
+            });
+        }
+        let kept = labels.iter().map(|label| c_string(label)).collect::<Result<Vec<_>>>()?;
+        let pointers: Vec<*const c_char> = kept.iter().map(|label| label.as_ptr()).collect();
+        let axis = match axis {
+            Axis::X => 0,
+            Axis::Y => 1,
+        };
+        // SAFETY: the values and labels are read for this call only, and the
+        // labels outlive it in `kept`.
+        check(unsafe {
+            sys::plotcore_set_ticks(
+                self.raw(),
+                axis,
+                values.as_ptr(),
+                pointers.as_ptr(),
+                values.len() as i64,
+            )
+        })
+    }
+
+    // --- references, in the data's units ------------------------------------
+
+    /// A rule across the pane at `value` on `axis`, at any zoom, on a
+    /// logarithmic axis as on a linear one, with `label` beside it at the
+    /// pane's edge. Like every reference it is no line -- no legend row, no
+    /// picking, no reading, no part of a view's state -- and it keeps the
+    /// number returned until it is removed.
+    pub fn add_rule(&mut self, axis: Axis, value: f64, label: &str) -> Result<i32> {
+        let label = c_string(label)?;
+        let axis = match axis {
+            Axis::X => 0,
+            Axis::Y => 1,
+        };
+        let mut id = 0;
+        // SAFETY: the label is read for this call only.
+        check(unsafe { sys::plotcore_add_rule(self.raw(), axis, value, label.as_ptr(), &mut id) })?;
+        Ok(id)
+    }
+
+    /// y = y0 + slope (x - x0) across the pane: y = x is the parity plot's.
+    pub fn add_slope(&mut self, x0: f64, y0: f64, slope: f64, label: &str) -> Result<i32> {
+        let label = c_string(label)?;
+        let mut id = 0;
+        // SAFETY: the label is read for this call only.
+        check(unsafe {
+            sys::plotcore_add_slope(self.raw(), x0, y0, slope, label.as_ptr(), &mut id)
+        })?;
+        Ok(id)
+    }
+
+    /// A box from x0 to x1 and y0 to y1. A corner at an infinity leaves it
+    /// open on that side, its edge there undrawn.
+    pub fn add_box(&mut self, x: [f64; 2], y: [f64; 2], label: &str) -> Result<i32> {
+        let label = c_string(label)?;
+        let mut id = 0;
+        // SAFETY: the label is read for this call only.
+        check(unsafe {
+            sys::plotcore_add_box(self.raw(), x[0], x[1], y[0], y[1], label.as_ptr(), &mut id)
+        })?;
+        Ok(id)
+    }
+
+    /// Text at (x, y) in the data's units, moving with the data.
+    pub fn add_text(&mut self, x: f64, y: f64, text: &str) -> Result<i32> {
+        let text = c_string(text)?;
+        let mut id = 0;
+        // SAFETY: the text is read for this call only.
+        check(unsafe { sys::plotcore_add_text(self.raw(), x, y, text.as_ptr(), &mut id) })?;
+        Ok(id)
+    }
+
+    /// A reference's settings by name: `inFit` and `over`.
+    pub fn set_reference_bool(&mut self, id: i32, name: &str, value: bool) -> Result<()> {
+        let name = c_string(name)?;
+        // SAFETY: plain arguments.
+        check(unsafe {
+            sys::plotcore_set_reference_bool(self.raw(), id, name.as_ptr(), i32::from(value))
+        })
+    }
+
+    /// `x0`, `y0`, `x1`, `y1`, `slope`, and `width` (0 for the style's).
+    pub fn set_reference_number(&mut self, id: i32, name: &str, value: f64) -> Result<()> {
+        let name = c_string(name)?;
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_reference_number(self.raw(), id, name.as_ptr(), value) })
+    }
+
+    /// `label`, `dash` (solid, dashed, dotted), and `across` and `down`
+    /// (start, middle, end: how a text stands on its place).
+    pub fn set_reference_text(&mut self, id: i32, name: &str, value: &str) -> Result<()> {
+        let (name, value) = (c_string(name)?, c_string(value)?);
+        // SAFETY: plain arguments.
+        check(unsafe {
+            sys::plotcore_set_reference_text(self.raw(), id, name.as_ptr(), value.as_ptr())
+        })
+    }
+
+    /// `colour`, None for the faint ink; `fill`, a box's inside.
+    pub fn set_reference_colour(&mut self, id: i32, name: &str, value: Option<Rgba>) -> Result<()> {
+        let name = c_string(name)?;
+        let value = value.map_or(
+            sys::plotcore_rgba { red: 0.0, green: 0.0, blue: 0.0, alpha: -1.0 },
+            Into::into,
+        );
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_set_reference_colour(self.raw(), id, name.as_ptr(), value) })
+    }
+
+    pub fn remove_reference(&mut self, id: i32) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_remove_reference(self.raw(), id) })
+    }
+
+    pub fn clear_references(&mut self) -> Result<()> {
+        // SAFETY: plain arguments.
+        check(unsafe { sys::plotcore_clear_references(self.raw()) })
     }
 
     /// Draw a line dashed where `flags` is true, one an element and as many
@@ -1826,6 +2031,120 @@ mod tests {
         figure.set_line_dashed(0, None).unwrap();
         assert!(!figure.line_has_dashes(0));
         assert!(figure.set_line_dashed(0, Some(&flags[..50])).is_err());
+    }
+
+    #[test]
+    fn a_reference_is_drawn_in_the_data_s_units_and_is_no_line() {
+        let mut figure = figure_of(&[ramp(101, 0.0, 0.01)]);
+        let upper = figure.add_rule(Axis::Y, 0.5, "upper").unwrap();
+        let bounds = figure.add_box([f64::NEG_INFINITY, 50.0], [0.25, 0.75], "").unwrap();
+        assert_eq!((upper, bounds), (0, 1));
+        figure.set_reference_text(upper, "dash", "dashed").unwrap();
+        assert!(figure.set_reference_text(upper, "dash", "wavy").is_err());
+        figure.set_reference_colour(upper, "colour", None).unwrap();
+        let data = |scene: &Scene| scene.under.iter().filter(|m| m.layer == Layer::Data).count();
+        let scene = figure.scene().unwrap();
+        assert!(data(&scene) > 30);
+        assert!(scene.legend.len() <= 1);
+        figure.set_reference_bool(upper, "over", true).unwrap();
+        assert_eq!(figure.scene().unwrap().over[0].layer, Layer::Data);
+        figure.remove_reference(upper).unwrap();
+        assert!(figure.remove_reference(upper).is_err());
+        figure.clear_references().unwrap();
+        assert_eq!(data(&figure.scene().unwrap()), 0);
+    }
+
+    #[test]
+    fn a_scatter_s_points_are_labelled_beside_them_and_a_crowd_keeps_the_top_ones() {
+        let x: Vec<f64> = (0..400).map(|i| f64::from(i % 20)).collect();
+        let y: Vec<f64> = (0..400).map(|i| f64::from(i / 20)).collect();
+        let mut figure = Figure::new();
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.add_points(&x, &y, "runs").unwrap();
+        let names: Vec<String> = (0..400).map(|k| format!("run {k}")).collect();
+        let said: Vec<&str> = names.iter().map(String::as_str).collect();
+        figure.set_point_labels(0, &said).unwrap();
+        figure.set_selection(0, &[42]).unwrap();
+        let labels = |figure: &mut Figure| -> Vec<String> {
+            let scene = figure.scene().unwrap();
+            scene
+                .over
+                .into_iter()
+                .filter(|m| m.layer == Layer::Data && m.kind == MarkKind::Text)
+                .map(|m| m.text)
+                .collect()
+        };
+        let drawn = labels(&mut figure);
+        assert!(!drawn.is_empty() && drawn.len() < 400);
+        assert_eq!(drawn[0], "run 42");
+        assert!(figure.set_point_labels(0, &["one"]).is_err());
+        figure.set_point_labels(0, &[]).unwrap();
+        assert!(labels(&mut figure).is_empty());
+    }
+
+    #[test]
+    fn a_scatter_s_marker_is_its_shape_and_its_swatch_is_that_marker() {
+        let x: Vec<f64> = (0..300).map(|i| f64::from(i % 20)).collect();
+        let y: Vec<f64> = (0..300).map(|i| f64::from(i / 20)).collect();
+        let mut figure = Figure::new();
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.add_points(&x, &y, "pending").unwrap();
+        figure.set_text("pointDrawing", "markers").unwrap();
+        figure.set_bool("legend", true).unwrap();
+        figure.set_line_text(0, "marker", "plus").unwrap();
+        figure.set_line_number(0, "markerSize", 9.0).unwrap();
+        assert!(figure.set_line_text(0, "marker", "star").is_err());
+        let scene = figure.scene().unwrap();
+        let line = &scene.lines[0];
+        assert_eq!(line.marker_shape, MarkerShape::Plus);
+        assert!((line.marker_radius - 4.5).abs() < 1e-12 && line.marker_edge > 0.0);
+        assert_eq!(scene.legend[0].marker, MarkerShape::Plus);
+        let swatch = scene.over.iter().find(|m| m.kind == MarkKind::Marker).unwrap();
+        assert_eq!(swatch.shape, MarkerShape::Plus);
+        assert!(swatch.fill.alpha == 0.0 && swatch.stroke.alpha > 0.0);
+    }
+
+    #[test]
+    fn a_selection_marked_squares_its_points_and_a_focus_rings_one() {
+        let x: Vec<f64> = (0..400).map(|i| (i % 20) as f64).collect();
+        let y: Vec<f64> = (0..400).map(|i| (i / 20) as f64).collect();
+        let mut figure = Figure::new();
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.add_points(&x, &y, "grid").unwrap();
+        figure.add_line(&[0.0, 19.0], "trend").unwrap();
+        figure.set_text("pointDrawing", "markers").unwrap();
+        figure.set_selection(0, &[3, 30, 300]).unwrap();
+        figure.set_text("selectionStyle", "mark").unwrap();
+        let over = |figure: &mut Figure, kind: MarkKind| -> Vec<Mark> {
+            let scene = figure.scene().unwrap();
+            scene.over.into_iter().filter(|m| m.layer == Layer::Data && m.kind == kind).collect()
+        };
+        assert_eq!(over(&mut figure, MarkKind::Box).len(), 3);
+        figure.set_number("focusLine", 0.0).unwrap();
+        figure.set_number("focusElement", 30.0).unwrap();
+        let rings = over(&mut figure, MarkKind::Circle);
+        let [px, py] = figure.pixel_at(x[30], y[30], None).unwrap();
+        assert_eq!(rings.len(), 1);
+        assert!((rings[0].x0 - px).abs() < 1e-9 && (rings[0].y0 - py).abs() < 1e-9);
+        figure.set_line_bool(1, "emphasised", true).unwrap();
+        assert_eq!(figure.scene().unwrap().lines.last().unwrap().line, 1);
+        figure.set_text("selectionStyle", "dim").unwrap();
+        assert!(over(&mut figure, MarkKind::Box).is_empty());
+    }
+
+    #[test]
+    fn an_axis_the_host_names_is_numbered_with_its_words() {
+        let mut figure = figure_of(&[vec![0.2, 0.9, 0.4, 0.6]]);
+        let said = ["mass", "speed", "drag", "cost"];
+        figure.set_ticks(Axis::X, &[0.0, 1.0, 2.0, 3.0], &said).unwrap();
+        let written = |figure: &mut Figure| -> Vec<String> {
+            figure.scene().unwrap().over.iter().map(|m| m.text.clone()).collect()
+        };
+        assert!(said.iter().all(|word| written(&mut figure).iter().any(|t| t == word)));
+        assert!(figure.set_ticks(Axis::Y, &[1.0, 2.0], &["one"]).is_err());
+        assert!(figure.set_ticks(Axis::Y, &[f64::NAN], &["nan"]).is_err());
+        figure.set_ticks(Axis::X, &[], &[]).unwrap();
+        assert!(!written(&mut figure).iter().any(|t| t == "mass"));
     }
 
     #[test]

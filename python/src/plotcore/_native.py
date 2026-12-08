@@ -30,7 +30,7 @@ from ctypes import (
 )
 from pathlib import Path
 
-ABI_VERSION = 3
+ABI_VERSION = 4
 
 
 class Rgba(Structure):
@@ -71,6 +71,9 @@ class LineInfo(Structure):
         ("image_width", c_int64),
         ("image_height", c_int64),
         ("image_rect", Rect),
+        ("marker_shape", c_int32),
+        ("marker_filled", c_int32),
+        ("marker_edge", c_double),
     ]
 
 
@@ -98,6 +101,7 @@ class Mark(Structure):
         ("base", c_char_p),
         ("exponent", c_char_p),
         ("fill_to", Rgba),
+        ("shape", c_int32),
     ]
 
 
@@ -129,6 +133,8 @@ class LegendEntry(Structure):
         ("text_y", c_double),
         ("name", c_char_p),
         ("kind", c_int32),
+        ("marker_shape", c_int32),
+        ("marker_filled", c_int32),
     ]
 
 
@@ -201,6 +207,7 @@ _DECLARATIONS = {
     "plotcore_append_points": (_status, [_figure, c_int32, _doubles, _doubles, c_int64]),
     "plotcore_set_point_values": (_status, [_figure, c_int32, _doubles, c_int64]),
     "plotcore_set_point_colours": (_status, [_figure, c_int32, _bytes, c_int64]),
+    "plotcore_set_point_labels": (_status, [_figure, c_int32, POINTER(c_char_p), c_int64]),
     "plotcore_point_at": (
         c_int32,
         [_figure, c_double, c_double, c_double, c_int32, POINTER(Picked)],
@@ -217,6 +224,26 @@ _DECLARATIONS = {
     "plotcore_set_line_time": (_status, [_figure, c_int32, _doubles, c_int64]),
     "plotcore_set_line_dashed": (_status, [_figure, c_int32, _bytes, c_int64]),
     "plotcore_set_line_index_axis": (_status, [_figure, c_int32, c_double, c_double]),
+    "plotcore_set_ticks": (
+        _status,
+        [_figure, c_int32, _doubles, POINTER(c_char_p), c_int64],
+    ),
+    "plotcore_add_rule": (_status, [_figure, c_int32, c_double, c_char_p, POINTER(c_int32)]),
+    "plotcore_add_slope": (
+        _status,
+        [_figure, c_double, c_double, c_double, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_box": (
+        _status,
+        [_figure, c_double, c_double, c_double, c_double, c_char_p, POINTER(c_int32)],
+    ),
+    "plotcore_add_text": (_status, [_figure, c_double, c_double, c_char_p, POINTER(c_int32)]),
+    "plotcore_set_reference_bool": (_status, [_figure, c_int32, c_char_p, c_int32]),
+    "plotcore_set_reference_number": (_status, [_figure, c_int32, c_char_p, c_double]),
+    "plotcore_set_reference_text": (_status, [_figure, c_int32, c_char_p, c_char_p]),
+    "plotcore_set_reference_colour": (_status, [_figure, c_int32, c_char_p, Rgba]),
+    "plotcore_remove_reference": (_status, [_figure, c_int32]),
+    "plotcore_clear_references": (_status, [_figure]),
     "plotcore_set_appetite": (_status, [_figure, c_int]),
     "plotcore_set_budget_bytes": (_status, [_figure, c_int64]),
     "plotcore_budget_bytes": (c_int64, [_figure]),

@@ -14,7 +14,7 @@
 
 use std::ffi::{c_char, c_double, c_int, c_void};
 
-pub const PLOTCORE_ABI_VERSION: i32 = 3;
+pub const PLOTCORE_ABI_VERSION: i32 = 4;
 
 pub type plotcore_status = c_int;
 pub const PLOTCORE_OK: plotcore_status = 0;
@@ -47,10 +47,19 @@ pub const PLOTCORE_MARK_SEGMENT: i32 = 0;
 pub const PLOTCORE_MARK_BOX: i32 = 1;
 pub const PLOTCORE_MARK_CIRCLE: i32 = 2;
 pub const PLOTCORE_MARK_TEXT: i32 = 3;
+pub const PLOTCORE_MARK_MARKER: i32 = 4;
+
+pub const PLOTCORE_MARKER_CIRCLE: i32 = 0;
+pub const PLOTCORE_MARKER_SQUARE: i32 = 1;
+pub const PLOTCORE_MARKER_DIAMOND: i32 = 2;
+pub const PLOTCORE_MARKER_CROSS: i32 = 3;
+pub const PLOTCORE_MARKER_PLUS: i32 = 4;
+pub const PLOTCORE_MARKER_SQUARE_SIDE: f64 = 0.886_226_925_452_758;
 
 pub const PLOTCORE_LAYER_GRID: i32 = 0;
 pub const PLOTCORE_LAYER_FRAME: i32 = 1;
 pub const PLOTCORE_LAYER_OVERLAY: i32 = 2;
+pub const PLOTCORE_LAYER_DATA: i32 = 3;
 
 pub const PLOTCORE_FORM_RUNS: i32 = 1;
 pub const PLOTCORE_FORM_TRIANGLES: i32 = 2;
@@ -118,6 +127,9 @@ pub struct plotcore_line_info {
     pub image_width: i64,
     pub image_height: i64,
     pub image_rect: plotcore_rect,
+    pub marker_shape: i32,
+    pub marker_filled: i32,
+    pub marker_edge: c_double,
 }
 
 #[repr(C)]
@@ -145,6 +157,7 @@ pub struct plotcore_mark {
     pub base: *const c_char,
     pub exponent: *const c_char,
     pub fill_to: plotcore_rgba,
+    pub shape: i32,
 }
 
 impl Default for plotcore_mark {
@@ -172,6 +185,7 @@ impl Default for plotcore_mark {
             base: std::ptr::null(),
             exponent: std::ptr::null(),
             fill_to: plotcore_rgba::default(),
+            shape: 0,
         }
     }
 }
@@ -205,6 +219,8 @@ pub struct plotcore_legend_entry {
     pub text_y: c_double,
     pub name: *const c_char,
     pub kind: i32,
+    pub marker_shape: i32,
+    pub marker_filled: i32,
 }
 
 #[repr(C)]
@@ -357,6 +373,12 @@ unsafe extern "C" {
         values: *const c_double,
         count: i64,
     ) -> plotcore_status;
+    pub fn plotcore_set_point_labels(
+        figure: *mut plotcore_figure,
+        line: i32,
+        labels: *const *const c_char,
+        count: i64,
+    ) -> plotcore_status;
     pub fn plotcore_set_point_colours(
         figure: *mut plotcore_figure,
         line: i32,
@@ -428,6 +450,70 @@ unsafe extern "C" {
         flags: *const u8,
         count: i64,
     ) -> plotcore_status;
+    pub fn plotcore_set_ticks(
+        figure: *mut plotcore_figure,
+        axis: i32,
+        values: *const c_double,
+        labels: *const *const c_char,
+        count: i64,
+    ) -> plotcore_status;
+    pub fn plotcore_add_rule(
+        figure: *mut plotcore_figure,
+        axis: i32,
+        value: c_double,
+        label: *const c_char,
+        id: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_slope(
+        figure: *mut plotcore_figure,
+        x0: c_double,
+        y0: c_double,
+        slope: c_double,
+        label: *const c_char,
+        id: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_box(
+        figure: *mut plotcore_figure,
+        x0: c_double,
+        x1: c_double,
+        y0: c_double,
+        y1: c_double,
+        label: *const c_char,
+        id: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_text(
+        figure: *mut plotcore_figure,
+        x: c_double,
+        y: c_double,
+        text: *const c_char,
+        id: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_set_reference_bool(
+        figure: *mut plotcore_figure,
+        id: i32,
+        name: *const c_char,
+        value: i32,
+    ) -> plotcore_status;
+    pub fn plotcore_set_reference_number(
+        figure: *mut plotcore_figure,
+        id: i32,
+        name: *const c_char,
+        value: c_double,
+    ) -> plotcore_status;
+    pub fn plotcore_set_reference_text(
+        figure: *mut plotcore_figure,
+        id: i32,
+        name: *const c_char,
+        value: *const c_char,
+    ) -> plotcore_status;
+    pub fn plotcore_set_reference_colour(
+        figure: *mut plotcore_figure,
+        id: i32,
+        name: *const c_char,
+        value: plotcore_rgba,
+    ) -> plotcore_status;
+    pub fn plotcore_remove_reference(figure: *mut plotcore_figure, id: i32) -> plotcore_status;
+    pub fn plotcore_clear_references(figure: *mut plotcore_figure) -> plotcore_status;
 
     // --- holding
     pub fn plotcore_set_appetite(

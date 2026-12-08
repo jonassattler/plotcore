@@ -157,6 +157,27 @@ public:
         return {};
     }
 
+    /// Element `element` of a line or a scatter, as its x and its value in
+    /// the data's units: what a focus is drawn at. None where the source does
+    /// not hold the element whole -- a line held coarser than one element a
+    /// bucket and with no reader below it -- which draws no focus.
+    [[nodiscard]] virtual std::optional<Point> sampleAt(int line, long long element) const
+    {
+        (void)line;
+        (void)element;
+        return std::nullopt;
+    }
+
+    /// A scatter's labels, one a point by element, an empty one for a point
+    /// with none; null for a line with no labels, which is every line of a
+    /// source that labels nothing. Valid until the source is next asked
+    /// something that is not const.
+    [[nodiscard]] virtual const std::vector<std::string>* pointLabels(int line) const
+    {
+        (void)line;
+        return nullptr;
+    }
+
     // --- points ------------------------------------------------------------------
     /// Which kind of line this is. Every line of a source that has no scatters
     /// is a line.

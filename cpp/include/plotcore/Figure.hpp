@@ -52,6 +52,7 @@
 
 #include "plotcore/Camera.hpp"
 #include "plotcore/LineSource.hpp"
+#include "plotcore/Markers.hpp"
 #include "plotcore/Palettes.hpp"
 #include "plotcore/Plot.hpp"
 #include "plotcore/Ticks.hpp"
@@ -285,6 +286,26 @@ enum class DoubleClick
 [[nodiscard]] const char* doubleClickName(DoubleClick click);
 [[nodiscard]] bool doubleClickOf(const std::string& name, DoubleClick& out);
 
+/// The most labels at points a frame draws, every scatter's together: more
+/// than a pane holds side by side, so a frame stops measuring text once it has
+/// placed them, however many points are labelled.
+inline constexpr int kMaxPointLabels = 512;
+
+/// How a scatter's selection is shown.
+enum class SelectionStyle
+{
+    /// Every point not selected at the strength of a line not highlighted:
+    /// the selection by contrast, which reads well on one scatter.
+    Dim,
+    /// Nothing dimmed, and a hollow square round each selected point drawn:
+    /// for a selection every view shares and tables change too, where
+    /// dimming the whole cloud at each change is too loud.
+    Mark,
+};
+
+[[nodiscard]] const char* selectionStyleName(SelectionStyle style);
+[[nodiscard]] bool selectionStyleOf(const std::string& name, SelectionStyle& out);
+
 /// Which button draws the band that selects points, with Shift.
 enum class BandButton
 {
@@ -404,6 +425,16 @@ struct FigureSettings
     BandButton bandButton = BandButton::Right;
     /// What a double click does.
     DoubleClick doubleClick = DoubleClick::Fit;
+    /// How a scatter's selection is shown.
+    SelectionStyle selectionStyle = SelectionStyle::Dim;
+    /// Whether a scatter's labels (Plot::setPointLabels) are drawn beside its
+    /// points.
+    bool pointLabels = true;
+    /// The focus: an element of a line or a scatter, ringed over everything,
+    /// which neither dims nor selects anything -- the run a table's cursor is
+    /// on. -1 for none. Not written into a view's state: it names data.
+    int focusLine = -1;
+    long long focusElement = -1;
     /// The colour axis: what a scatter's values are coloured through. A ramp,
     /// the whole of it, low values at its start unless reversed.
     std::string colourMap = "viridis";
@@ -460,6 +491,16 @@ struct LineSettings
     /// read, picked, selected or moved -- and drawn over the lines that are,
     /// as a preview over what it previews.
     bool pickable = true;
+    /// Drawn last, at FigureStyle::accentWidth and full strength, and nothing
+    /// else dimmed for it: what `highlighted` does for a series, for one line,
+    /// without taking anything from the others.
+    bool emphasised = false;
+    /// What its points, or its samples when they are marked, are drawn as
+    /// (Markers.hpp), whether a circle, a square or a diamond is filled, and
+    /// how wide across it is in pixels -- 0 for FigureStyle::markerSize.
+    MarkerShape marker = MarkerShape::Circle;
+    bool markerFilled = true;
+    double markerSize = 0.0;
 };
 
 /// Which button a press came from.
@@ -520,6 +561,11 @@ struct Mark
         Box,
         Circle,
         Text,
+        /// One marker, as a scatter's are drawn (Markers.hpp): `shape` at
+        /// `from`, `radius` its radius and `width` its edge, in `fill` when it
+        /// is an area and in `stroke` when it is a band or bars. A legend's
+        /// swatch for a scatter whose markers are not filled circles.
+        Marker,
     };
 
     /// What a mark is part of, for a host that paints only some of it: one
@@ -534,6 +580,9 @@ struct Mark
         /// What answers the reader: the crosshair and its reading, the band,
         /// and why the pane cannot draw.
         Overlay,
+        /// What the host drew in the data's units: references and labels at
+        /// points. A host whose axes are its own paints it with the overlay.
+        Data,
     };
 
     Kind kind = Kind::Segment;
@@ -561,6 +610,70 @@ struct Mark
     /// The edge in dashes rather than whole.
     bool dashed = false;
     TextItem text;
+    /// A marker's shape.
+    MarkerShape shape = MarkerShape::Circle;
+};
+
+/// Something drawn in the data's units that is not data: a rule across the
+/// pane, a rule at a slope, a box, or a line of text.
+///
+/// The bounds and nominal values a reader checks a cloud against were drawn as
+/// lines of two samples, from the first point to the last, and that cost five
+/// things: they ended where the data ended, so a pan showed their ends; they
+/// had a row in the legend; the pointer picked them and the crosshair read
+/// them; they took markers with the data; and a host had to know the data's
+/// extent to draw a rule across the pane. A reference is none of that. It is
+/// drawn across the pane at any zoom, on a logarithmic axis as on a linear
+/// one, and it is no line: no legend row, no picking, no reading. It is not
+/// written into a view's state either, because it is data the host holds.
+///
+/// It is drawn on the common axes, as a line on no axis of its own is.
+struct Reference
+{
+    enum class Kind
+    {
+        /// Across the pane at x = `x0`.
+        XRule,
+        /// Across the pane at y = `y0`.
+        YRule,
+        /// y = y0 + slope (x - x0), across the pane: y = x is the parity
+        /// plot's. Straight on two linear axes, and on two logarithmic ones
+        /// through the origin; a curve, sampled across the pane, otherwise.
+        Slope,
+        /// From (x0, y0) to (x1, y1). A corner at an infinity leaves the box
+        /// open on that side -- a bound only one side has -- and its edge
+        /// there undrawn; so does one at or below zero on a logarithmic axis.
+        Box,
+        /// `label`, written at (x0, y0) and aligned by `across` and `down`.
+        Text,
+    };
+
+    Kind kind = Kind::YRule;
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double x1 = 0.0;
+    double y1 = 0.0;
+    double slope = 1.0;
+    /// The rule, the box's edge, the text; FigureStyle's faint ink when none.
+    std::optional<Rgba> colour;
+    /// The inside of a box. Clear by default.
+    Rgba fill = Rgba::of(0.0, 0.0, 0.0, 0.0);
+    /// Cut by plotcore, as a line's is.
+    Dash dash = Dash::Solid;
+    /// 0: FigureStyle::ruleWidth.
+    double width = 0.0;
+    /// Written at the pane's edge beside a rule ("upper", "nominal"), inside a
+    /// box's top left corner, or as the text itself.
+    std::string label;
+    /// How a Text is aligned on its place: by default it starts there and
+    /// stands on it.
+    TextItem::Align across = TextItem::Align::Start;
+    TextItem::Align down = TextItem::Align::End;
+    /// Whether a fit takes it in, as it takes in a line: a bound a reader is
+    /// meant to see whether the cloud reaches.
+    bool inFit = false;
+    /// Drawn over the lines rather than under them, after the grid.
+    bool over = false;
 };
 
 /// A picture of part of the pane, in its device pixels.
@@ -608,6 +721,10 @@ struct DrawnLine
     /// and a scatter's points, as dots, when they are drawn as markers.
     std::vector<Point> markers;
     double markerRadius = 2.0;
+    /// What each marker is (Markers.hpp): every one of a line is the same.
+    MarkerShape markerShape = MarkerShape::Circle;
+    bool markerFilled = true;
+    double markerEdge = 1.0;
     /// A scatter's: each marker's colour, when they are not all `colour`, in
     /// the order they are painted.
     std::vector<Rgba> markerColours;
@@ -643,6 +760,9 @@ struct LegendEntry
     Point from;
     Point to;
     Point textAt;
+    /// A scatter's marker, which its swatch is drawn as.
+    MarkerShape marker = MarkerShape::Circle;
+    bool markerFilled = true;
 };
 
 /// One of the numbers a band being drawn writes beside itself: a corner
@@ -818,6 +938,13 @@ struct SceneRequest
     std::optional<PinnedSample> reading;
 };
 
+/// One of the two common axes.
+enum class FigureAxis
+{
+    X,
+    Y,
+};
+
 /// How far each axis is zoomed in from the whole of what it spans: 1 is not at
 /// all.
 struct ViewZoom
@@ -925,6 +1052,16 @@ public:
     /// when the data under a zoomed x changes, without drawing a scene to learn
     /// the new y first. y is left as it was when nothing lies in the window.
     void setXView(double x0, double x1);
+
+    /// Number an axis with the host's words instead of its own: a tick and a
+    /// grid rule at each value in view, written as its label -- the parallel
+    /// coordinates' axis per parameter at x = 0, 1, 2. Nothing between them is
+    /// numbered or ruled. No values put the axis's own numbers back. Like a
+    /// reference, it is the host's and not a view's state.
+    ///
+    /// Throws std::invalid_argument when there are not as many labels as
+    /// values, or a value is not finite.
+    void setTicks(FigureAxis axis, std::vector<double> values, std::vector<std::string> labels);
     /// How far the view is zoomed in on each axis.
     [[nodiscard]] ViewZoom zoom() const { return {camera_.x.view.zoom, camera_.y.view.zoom}; }
 
@@ -969,6 +1106,17 @@ public:
     /// draws them now: by line in the order drawn, each line's ascending. What
     /// a band with Shift would select, for a host whose band is its own.
     [[nodiscard]] std::vector<PointRef> pointsIn(double px0, double py0, double px1, double py1);
+
+    /// A reference, and the number it keeps until it is removed: a number
+    /// rather than a place, so removing one leaves every other's alone.
+    int addReference(const Reference& reference);
+    /// Whether `id` named one.
+    bool setReference(int id, const Reference& reference);
+    [[nodiscard]] std::optional<Reference> reference(int id) const;
+    bool removeReference(int id);
+    void clearReferences();
+    /// Every reference's number, in the order they are drawn.
+    [[nodiscard]] std::vector<int> referenceIds() const;
     /// Counts every change of any selection, by a gesture or by a call: what a
     /// host compares to know whether to ask again.
     [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }
@@ -1092,7 +1240,9 @@ private:
     [[nodiscard]] bool selectable(std::size_t position) const;
     /// ...and whether any drawn line is.
     [[nodiscard]] bool anySelectable() const;
-    [[nodiscard]] double dotRadius(int series) const;
+    /// The marker line `line`, of `series`, is drawn with, in pane pixels: its
+    /// shape, and a radius wider by what a highlighted stroke is wider by.
+    [[nodiscard]] Marker markerOf(int line, int series) const;
     void scaleLine(int line, double py, double factor);
     void shiftLine(int line, double dy);
     void ensureLine(int line);
@@ -1111,6 +1261,20 @@ private:
         LineExtent values;
     };
     std::vector<Drawn> drawn_;
+    /// The references by number, in the order they were added.
+    std::vector<std::pair<int, Reference>> references_;
+    int nextReference_ = 0;
+    /// The host's ticks for x and for y, by FigureAxis; none for the axis's own.
+    struct NamedTicks
+    {
+        std::vector<double> values;
+        std::vector<std::string> labels;
+    };
+    std::optional<NamedTicks> namedTicks_[2];
+    /// The ticks for one common axis: the host's, when it named them, or the
+    /// axis's own over `extent` pixels.
+    [[nodiscard]] TickSet ticksOn(FigureAxis axis, double extent, bool up,
+                                  const TickStyle& style) const;
     Camera camera_;
     FigureSettings settings_;
     std::vector<LineSettings> lines_;
@@ -1128,6 +1292,25 @@ private:
     /// What each scatter's last frame on the pane knew whole, by the line's
     /// number, so a pan walks only what it uncovers.
     std::map<int, PointMemory> pointMemory_;
+    /// The squares a frame's scatters drew round their selected points under
+    /// SelectionStyle::Mark, each a centre on the pane and a half side: found
+    /// where the points are placed, painted with the marks.
+    std::vector<std::pair<Point, double>> selectionMarks_;
+    /// The scatters a frame drew whose points are not in the scatter's
+    /// colour -- by value or by colours of their own -- whose swatch is
+    /// therefore drawn in ink.
+    std::vector<int> inked_;
+    /// The labelled points a frame's scatters drew, in the order drawn, each
+    /// to be labelled beside where it is if nothing labelled after it is
+    /// there already.
+    struct Labelled
+    {
+        int line = -1;
+        std::uint32_t element = 0;
+        Point centre;
+        double reach = 0.0;
+    };
+    std::vector<Labelled> labelled_;
     PointWalk pointsWalked_;
     FigureStyle style_;
     TextMeasure measure_;

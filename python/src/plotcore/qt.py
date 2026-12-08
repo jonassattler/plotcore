@@ -15,6 +15,7 @@ or -- when it is dense -- an image plotcore painted, which this blits.
 
 from __future__ import annotations
 
+import math
 from typing import Dict, Optional
 
 try:
@@ -34,10 +35,44 @@ except ImportError as error:  # pragma: no cover -- said once, plainly
     raise ImportError("plotcore.qt needs PyQt6: pip install plotcore[qt]") from error
 
 from .figure import Button, Figure, Modifiers
-from .scene import Align, Mark, MarkKind, Scene, TextRole
+from .scene import MARKER_SQUARE, Align, Mark, MarkerShape, MarkKind, Scene, TextRole
 
 def _qcolor(colour) -> QColor:
     return QColor.fromRgbF(*(float(c) for c in colour))
+
+
+def _paint_marker(painter: QPainter, x: float, y: float, shape: MarkerShape, filled: bool,
+                  r: float, e: float, ink: QColor) -> None:
+    """One marker, as plotcore's MarkerShape says: an area in `ink`, or a band
+    or bars `e` wide inside its outline."""
+    side = r * MARKER_SQUARE
+    inset = 0.0 if filled else e / 2.0
+    if not filled or shape in (MarkerShape.CROSS, MarkerShape.PLUS):
+        bar = QPen(ink, e)
+        bar.setCapStyle(Qt.PenCapStyle.FlatCap)
+        bar.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        painter.setPen(bar)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+    else:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(ink)
+    if shape == MarkerShape.CIRCLE:
+        painter.drawEllipse(QPointF(x, y), r - inset, r - inset)
+    elif shape == MarkerShape.SQUARE:
+        painter.drawRect(QRectF(x - side + inset, y - side + inset,
+                                2.0 * (side - inset), 2.0 * (side - inset)))
+    elif shape == MarkerShape.DIAMOND:
+        # Half an edge inside a side turned 45 degrees is sqrt(2) times as far
+        # along an axis.
+        reach = (side - inset) * math.sqrt(2.0)
+        painter.drawPolygon(QPolygonF([QPointF(x, y - reach), QPointF(x + reach, y),
+                                       QPointF(x, y + reach), QPointF(x - reach, y)]))
+    elif shape == MarkerShape.PLUS:
+        painter.drawLine(QPointF(x - r, y), QPointF(x + r, y))
+        painter.drawLine(QPointF(x, y - r), QPointF(x, y + r))
+    else:
+        painter.drawLine(QPointF(x - r, y - r), QPointF(x + r, y + r))
+        painter.drawLine(QPointF(x - r, y + r), QPointF(x + r, y - r))
 
 
 def _modifiers(keys) -> Modifiers:
@@ -226,6 +261,11 @@ class PlotWidget(QWidget):
         elif mark.kind == MarkKind.CIRCLE:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.drawEllipse(QPointF(mark.x0, mark.y0), mark.radius, mark.radius)
+        elif mark.kind == MarkKind.MARKER:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            filled = mark.fill[3] > 0.0
+            _paint_marker(painter, mark.x0, mark.y0, mark.shape, filled, mark.radius, mark.width,
+                          _qcolor(mark.fill if filled else mark.stroke))
         painter.restore()
 
     def paint_scene(self, painter: QPainter, scene: Scene) -> None:
@@ -274,13 +314,13 @@ class PlotWidget(QWidget):
             if len(line.markers):
                 # A scatter's markers each in a colour of their own, when they
                 # have one, in the order given: the later over the earlier.
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(_qcolor(line.colour))
+                ink = _qcolor(line.colour)
                 own = len(line.marker_colours) == len(line.markers)
                 for i, (x, y) in enumerate(line.markers.tolist()):
-                    if own:
-                        painter.setBrush(_qcolor(line.marker_colours[i]))
-                    painter.drawEllipse(QPointF(x, y), line.marker_radius, line.marker_radius)
+                    _paint_marker(painter, x, y, line.marker_shape, line.marker_filled,
+                                  line.marker_radius, line.marker_edge,
+                                  _qcolor(line.marker_colours[i]) if own else ink)
+                painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.restore()
 

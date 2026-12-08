@@ -26,7 +26,7 @@ def figure_of(*lines, width=800, height=500):
 
 
 def test_the_library_is_the_one_this_package_speaks_to():
-    assert plotcore.abi_version() == 3
+    assert plotcore.abi_version() == 4
     assert plotcore.version() == "0.3.0"
     assert plotcore.palette_names() == ["okabe-ito", "tol bright", "tol muted", "spectrum", "safe"]
     assert plotcore.ramp_names()[1] == "viridis"
@@ -414,3 +414,120 @@ def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     figure.hover(px, py)
     reading = figure.scene().reading
     assert reading.valid and reading.element == drawn.marker_elements[17]
+
+
+def test_a_reference_is_drawn_in_the_data_s_units_and_is_no_line():
+    figure = plotcore.Figure()
+    figure.add_line(np.linspace(0.0, 1.0, 101), "data")
+    figure.set_size(800, 500)
+    upper = figure.add_rule("y", 0.5, "upper", dash="dashed", inFit=True)
+    bounds = figure.add_box(-math.inf, 50.0, 0.25, 0.75, fill=(0.5, 0.5, 0.5, 0.25))
+    assert isinstance(upper, plotcore.Reference) and (upper.id, bounds.id) == (0, 1)
+    scene = figure.scene()
+    data = [m for m in scene.under if m.layer == plotcore.Layer.DATA]
+    assert sum(m.kind == plotcore.MarkKind.SEGMENT for m in data) > 30
+    assert [m.text for m in data if m.kind == plotcore.MarkKind.TEXT] == ["upper"]
+    assert len(scene.legend) == 1
+    # Set by name, as a line's settings are; a colour of None is the faint ink.
+    upper["over"] = True
+    upper["colour"] = (0.9, 0.3, 0.1)
+    upper["colour"] = None
+    with pytest.raises(plotcore.Error):
+        upper["dash"] = "wavy"
+    over = figure.scene().over
+    assert over[0].layer == plotcore.Layer.DATA
+    figure.add_slope(0.0, 0.0, 0.01, "parity")
+    figure.add_text(50.0, 0.1, "a note", across="middle")
+    upper.remove()
+    with pytest.raises(plotcore.Error):
+        upper.remove()
+    texts = [m.text for m in figure.scene().under if m.kind == plotcore.MarkKind.TEXT
+             and m.layer == plotcore.Layer.DATA]
+    assert texts == ["parity", "a note"]
+    figure.clear_references()
+    assert not [m for m in figure.scene().under if m.layer == plotcore.Layer.DATA]
+
+
+def test_an_axis_the_host_names_is_numbered_and_ruled_with_its_words():
+    figure = plotcore.Figure()
+    figure.add_line(np.array([0.2, 0.9, 0.4, 0.6]), "run")
+    figure.set_size(640, 400)
+    figure.set_ticks("x", [0, 1, 2, 3], ["mass", "speed", "drag", "cost"])
+
+    def written():
+        return {m.text for m in figure.scene().over if m.kind == plotcore.MarkKind.TEXT}
+
+    assert {"mass", "speed", "drag", "cost"} <= written()
+    with pytest.raises(ValueError):
+        figure.set_ticks("y", [1, 2], ["one"])
+    with pytest.raises(plotcore.Error):
+        figure.set_ticks("y", [math.nan], ["nan"])
+    figure.set_ticks("x")
+    assert "mass" not in written()
+
+
+def test_a_selection_marked_squares_its_points_and_a_focus_rings_one():
+    x, y = cloud(400)
+    figure = scatter_of(x, y)
+    figure.add_line(np.linspace(0.0, 1.0, 20), "trend")
+    figure.line(0).selection = [3, 30, 300]
+    figure.settings["selectionStyle"] = "mark"
+    scene = figure.scene()
+
+    def over(kind):
+        return [m for m in figure.scene().over
+                if m.layer == plotcore.Layer.DATA and m.kind == kind]
+
+    # Nothing dimmed: the points in the scatter's one colour, at its strength.
+    assert len(scene.lines[0].marker_colours) == 0 and scene.lines[0].colour[3] == 1.0
+    assert len(over(plotcore.MarkKind.BOX)) == 3
+    figure.settings["focusLine"] = 0
+    figure.settings["focusElement"] = 30
+    rings = over(plotcore.MarkKind.CIRCLE)
+    px, py = figure.pixel_at(x[30], y[30])
+    assert len(rings) == 1 and rings[0].x0 == pytest.approx(px) and rings[0].y0 == pytest.approx(py)
+    figure.line(1).settings["emphasised"] = True
+    assert figure.scene().lines[-1].line == 1
+    assert '"emphasised":true' in figure.state()
+    figure.settings["selectionStyle"] = "dim"
+    assert not over(plotcore.MarkKind.BOX)
+
+
+def test_a_scatter_s_points_are_labelled_beside_them_and_a_crowd_keeps_the_top_ones():
+    x, y = cloud(2000)
+    figure = scatter_of(x, y)
+    figure.set_point_labels(0, [f"#{k}" for k in range(len(x))])
+    figure.set_selection(0, [42])
+
+    def labels():
+        return [m for m in figure.scene().over
+                if m.layer == plotcore.Layer.DATA and m.kind == plotcore.MarkKind.TEXT]
+
+    drawn = labels()
+    assert 0 < len(drawn) < len(x) and drawn[0].text == "#42"
+    figure.settings["pointLabels"] = False
+    assert not labels()
+    figure.settings["pointLabels"] = True
+    with pytest.raises(plotcore.Error):
+        figure.set_point_labels(0, ["one"])
+    figure.set_point_labels(0, None)
+    assert not labels()
+
+
+def test_a_scatter_s_marker_is_its_shape_and_its_swatch_is_that_marker():
+    x, y = cloud(300)
+    figure = scatter_of(x, y)
+    figure.settings["legend"] = True
+    figure.line(0).settings["marker"] = "square"
+    figure.line(0).settings["markerFilled"] = False
+    figure.line(0).settings["markerSize"] = 8.0
+    scene = figure.scene()
+    line = scene.lines[0]
+    assert line.marker_shape == plotcore.MarkerShape.SQUARE and not line.marker_filled
+    assert line.marker_radius == pytest.approx(4.0) and line.marker_edge > 0
+    assert scene.legend[0].marker == plotcore.MarkerShape.SQUARE
+    swatches = [m for m in scene.over if m.kind == plotcore.MarkKind.MARKER]
+    assert len(swatches) == 1 and swatches[0].shape == plotcore.MarkerShape.SQUARE
+    assert swatches[0].fill[3] == 0 and swatches[0].stroke[3] > 0
+    with pytest.raises(plotcore.Error):
+        figure.line(0).settings["marker"] = "star"

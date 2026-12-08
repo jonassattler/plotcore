@@ -17,7 +17,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 import plotcore
-from plotcore import Button, Figure, Layer, LineKind, MarkKind, Modifiers
+from plotcore import Button, Figure, Layer, LineKind, MarkKind, Modifiers, Reference
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden"
 
@@ -93,7 +93,7 @@ def _colour(colour) -> str:
 def _marks(out: List[str], what: str, marks) -> None:
     """The segments of each layer as a count and sums, and every other mark on
     a line of its own, in the order it is painted -- test_capi's marks()."""
-    for layer in (Layer.GRID, Layer.FRAME, Layer.OVERLAY):
+    for layer in (Layer.GRID, Layer.FRAME, Layer.OVERLAY, Layer.DATA):
         segments = [m for m in marks if m.kind == MarkKind.SEGMENT and m.layer == layer]
         if not segments:
             continue
@@ -115,6 +115,10 @@ def _marks(out: List[str], what: str, marks) -> None:
             out.append(f"{what} circle {int(m.layer)} {int(m.clipped)} {_g(m.x0)} {_g(m.y0)}"
                        f" {_g(m.radius)}" + _colour(m.fill) + _colour(m.stroke)
                        + f" {_g(m.width)}")
+        elif m.kind == MarkKind.MARKER:
+            out.append(f"{what} marker {int(m.layer)} {int(m.clipped)} {int(m.shape)}"
+                       f" {_g(m.x0)} {_g(m.y0)} {_g(m.radius)}" + _colour(m.fill)
+                       + _colour(m.stroke) + f" {_g(m.width)}")
         elif m.kind == MarkKind.TEXT:
             out.append(f"{what} text {int(m.layer)} {int(m.role)} {int(m.across)} {int(m.down)}"
                        f" {_g(m.turn)} {_g(m.x0)} {_g(m.y0)}" + _colour(m.colour)
@@ -145,6 +149,9 @@ def digest(figure: Figure, scene: plotcore.Scene, index: int) -> List[str]:
                      f" {len(line.markers)} {_g(sx)} {_g(sy)}")
         out.append(f"window {_g(line.y_low)} {_g(line.y_high)} {int(line.y_log)} {int(line.own)}"
                    f" {int(line.numbered)} {_g(vx)} {_g(vy)}")
+        if line.marker_shape != 0 or not line.marker_filled:
+            out.append(f"marker {int(line.marker_shape)} {int(line.marker_filled)}"
+                       f" {_g(line.marker_radius)} {_g(line.marker_edge)}")
         if len(line.bars):
             bx, by = line.bars.sum(axis=0).tolist()
             bu, bv = line.bar_values.sum(axis=0).tolist()
@@ -175,6 +182,8 @@ def digest(figure: Figure, scene: plotcore.Scene, index: int) -> List[str]:
     for e in scene.legend:
         out.append(f"legend {e.line}" + _colour(e.colour) + " "
                    + " ".join(_g(v) for v in e.swatch + e.text_at) + f" |{e.name}")
+        if e.marker != 0 or not e.marker_filled:
+            out.append(f"legend_marker {int(e.marker)} {int(e.marker_filled)}")
     if scene.legend:
         r = scene.legend_rect
         out.append(f"legend_rect {_g(r.x)} {_g(r.y)} {_g(r.width)} {_g(r.height)}")
@@ -250,6 +259,11 @@ def run(script: Path) -> List[str]:
                 state = (state * 1103515245 + 12345) & 0xFFFFFFFF
                 rgba[k] = 255 if k % 4 == 3 else (state >> 16) & 0xFF
             figure.set_point_colours(target, rgba.reshape(n, 4))
+        elif command == "point_labels":
+            target = int(w[1])
+            n = figure.line(target).length
+            figure.set_point_labels(target, [f"{w[2]}{k}" for k in range(n)] if len(w) > 2
+                                    else None)
         elif command == "select":
             figure.set_selection(int(w[1]), [int(v) for v in w[2:]])
         elif command == "clear_selection":
@@ -284,6 +298,29 @@ def run(script: Path) -> List[str]:
             figure.set_line_dashed(int(w[1]), flags if count > 0 else None)
         elif command == "line_time":
             figure.set_line_time(int(w[1]), generate(w[2:])[0])
+        elif command == "ticks":
+            pairs = [word.split(":", 1) for word in w[2:]]
+            figure.set_ticks(int(w[1]), [float(v) for v, _ in pairs], [t for _, t in pairs])
+        elif command == "rule":
+            figure.add_rule(int(w[1]), float(w[2]), _rest(line, 3))
+        elif command == "slope":
+            figure.add_slope(float(w[1]), float(w[2]), float(w[3]), _rest(line, 4))
+        elif command == "box":
+            figure.add_box(float(w[1]), float(w[2]), float(w[3]), float(w[4]), _rest(line, 5))
+        elif command == "text":
+            figure.add_text(float(w[1]), float(w[2]), _rest(line, 3))
+        elif command == "reference_bool":
+            Reference(figure, int(w[1]))[w[2]] = w[3] != "0"
+        elif command == "reference_number":
+            Reference(figure, int(w[1]))[w[2]] = float(w[3])
+        elif command == "reference_text":
+            Reference(figure, int(w[1]))[w[2]] = _rest(line, 3)
+        elif command == "reference_colour":
+            Reference(figure, int(w[1]))[w[2]] = tuple(float(v) for v in w[3:7])
+        elif command == "remove_reference":
+            Reference(figure, int(w[1])).remove()
+        elif command == "clear_references":
+            figure.clear_references()
         elif command == "budget":
             figure.budget_bytes = int(w[1])
         elif command == "set_bool":

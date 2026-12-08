@@ -18,8 +18,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <vector>
 
 using namespace plotcore;
@@ -4017,7 +4019,9 @@ TEST_CASE("the colour axis is written in a view and read back, and the selection
     CHECK(read.pointDrawing == PointDrawing::Image);
     CHECK_FALSE(read.pointGestures);
     CHECK(other.selectionCount(0) == 0);
-    CHECK(state.find("\"selection") == std::string::npos);
+    // The points selected are data, not a view; how a selection is shown is.
+    CHECK(state.find("\"selection\"") == std::string::npos);
+    CHECK(state.find("\"selectionStyle\":\"dim\"") != std::string::npos);
 }
 
 TEST_CASE("a pan of a scatter walks only what it uncovers", "[points][figure]")
@@ -5084,4 +5088,674 @@ TEST_CASE("a dense line on an index axis of its own is drawn in bars on its own 
     REQUIRE(scene.x.low == Approx(5.0));
     REQUIRE(scene.x.high == Approx(5.0 + 199999 * 0.001));
     REQUIRE_FALSE(scene.lines.front().bars.empty());
+}
+
+namespace {
+
+/// The marks of the data layer, under the lines or over them, of one kind.
+std::vector<Mark> dataMarks(const Scene& scene, Mark::Kind kind, bool underLines)
+{
+    std::vector<Mark> out;
+    for (const Mark& mark : underLines ? scene.under : scene.over) {
+        if (mark.layer == Mark::Layer::Data && mark.kind == kind) {
+            out.push_back(mark);
+        }
+    }
+    return out;
+}
+
+/// How far a set of segments reaches across the pane, and down it.
+struct Reach
+{
+    double left = 1e300;
+    double right = -1e300;
+    double top = 1e300;
+    double bottom = -1e300;
+};
+
+Reach reachOf(const std::vector<Mark>& segments)
+{
+    Reach out;
+    for (const Mark& mark : segments) {
+        for (const Point& at : {mark.from, mark.to}) {
+            out.left = std::min(out.left, at.x());
+            out.right = std::max(out.right, at.x());
+            out.top = std::min(out.top, at.y());
+            out.bottom = std::max(out.bottom, at.y());
+        }
+    }
+    return out;
+}
+
+Reference ruleAt(Reference::Kind kind, double value)
+{
+    Reference reference;
+    reference.kind = kind;
+    reference.x0 = value;
+    reference.y0 = value;
+    return reference;
+}
+
+} // namespace
+
+TEST_CASE("a rule runs across the whole pane at any zoom, and is no line", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    Reference upper = ruleAt(Reference::Kind::YRule, 0.5);
+    upper.label = "upper";
+    figure.addReference(upper);
+
+    const Scene whole = figure.scene();
+    const PaneRect& a = whole.area;
+    const std::vector<Mark> segments = dataMarks(whole, Mark::Kind::Segment, true);
+    REQUIRE(segments.size() == 1);
+    CHECK(segments.front().clipped);
+    const Reach reach = reachOf(segments);
+    CHECK(reach.left <= a.x);
+    CHECK(reach.right >= a.x + a.width);
+    CHECK(reach.top == Approx(reach.bottom));
+    CHECK(reach.top == Approx(figure.pixelAt(0.0, 0.5)->y()));
+    // No legend row, nothing the pointer finds, nothing the crosshair reads.
+    CHECK(whole.legend.size() == 1);
+    CHECK_FALSE(figure.pointAt(a.x + 2.0, reach.top).has_value());
+
+    SECTION("a zoom anywhere leaves it across the pane")
+    {
+        figure.setViewRange(0.9, 0.95, 0.4, 0.6);
+        const Scene zoomed = figure.scene();
+        const Reach there = reachOf(dataMarks(zoomed, Mark::Kind::Segment, true));
+        CHECK(there.left <= zoomed.area.x);
+        CHECK(there.right >= zoomed.area.x + zoomed.area.width);
+    }
+
+    SECTION("its label stands at its right end, above it and inside the pane")
+    {
+        const std::vector<Mark> texts = dataMarks(whole, Mark::Kind::Text, true);
+        REQUIRE(texts.size() == 1);
+        CHECK(texts.front().text.text == "upper");
+        CHECK(texts.front().text.at.x() < a.x + a.width);
+        CHECK(texts.front().text.at.x() > a.x + a.width / 2.0);
+        CHECK(texts.front().text.at.y() < reach.top);
+        CHECK(texts.front().text.across == TextItem::Align::End);
+    }
+
+    SECTION("a rule out of the window is not drawn, nor its label")
+    {
+        figure.setViewRange(0.0, 1.0, 0.6, 0.9);
+        const Scene away = figure.scene();
+        CHECK(dataMarks(away, Mark::Kind::Segment, true).empty());
+        CHECK(dataMarks(away, Mark::Kind::Text, true).empty());
+    }
+}
+
+TEST_CASE("a dashed rule is cut by plotcore, in the pane's pixels", "[figure][reference][dash]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference nominal = ruleAt(Reference::Kind::XRule, 0.5);
+    nominal.dash = Dash::Dashed;
+    figure.addReference(nominal);
+    const Scene scene = figure.scene();
+    const std::vector<Mark> dashes = dataMarks(scene, Mark::Kind::Segment, true);
+    // The pane is about 440 pixels tall, a dash and a gap ten of them.
+    CHECK(dashes.size() > 30);
+    for (const Mark& dash : dashes) {
+        CHECK(dash.from.x() == Approx(dash.to.x()));
+        CHECK(std::abs(dash.to.y() - dash.from.y()) <= FigureStyle{}.dashLength + 1e-9);
+    }
+}
+
+TEST_CASE("a rule on a logarithmic axis lands where the axis puts its value, and one it has "
+          "no place for is not drawn",
+          "[figure][reference][log]")
+{
+    Figure figure = figureOf({ramp(100, 1.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    settings.yLog = true;
+    figure.setSettings(settings);
+    figure.setViewRange(1.0, 100.0, 1.0, 100.0);
+    figure.addReference(ruleAt(Reference::Kind::XRule, 10.0));
+    const int below = figure.addReference(ruleAt(Reference::Kind::YRule, -1.0));
+    const Scene scene = figure.scene();
+    const std::vector<Mark> segments = dataMarks(scene, Mark::Kind::Segment, true);
+    REQUIRE(segments.size() == 1);
+    CHECK(segments.front().from.x() == Approx(scene.area.x + scene.area.width / 2.0).margin(1e-6));
+    REQUIRE(figure.reference(below).has_value());
+}
+
+TEST_CASE("y = x is straight on two logarithmic axes and a curve on one", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 1.0, 1.0)});
+    Reference parity;
+    parity.kind = Reference::Kind::Slope;
+    parity.x0 = 1.0;
+    parity.y0 = 1.0;
+    parity.slope = 1.0;
+    figure.addReference(parity);
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    settings.yLog = true;
+    figure.setSettings(settings);
+    figure.setViewRange(1.0, 100.0, 1.0, 100.0);
+    const Scene both = figure.scene();
+    const std::vector<Mark> straight = dataMarks(both, Mark::Kind::Segment, true);
+    REQUIRE(straight.size() == 1);
+    // Through every point of y = x the axes place.
+    const Point from = straight.front().from;
+    const Point to = straight.front().to;
+    for (const double on : {2.0, 10.0, 50.0}) {
+        const Point at = *figure.pixelAt(on, on);
+        CHECK((at.y() - from.y()) * (to.x() - from.x()) ==
+              Approx((to.y() - from.y()) * (at.x() - from.x())));
+    }
+
+    settings.yLog = false;
+    figure.setSettings(settings);
+    figure.setViewRange(1.0, 100.0, 0.0, 100.0);
+    const std::vector<Mark> curve = dataMarks(figure.scene(), Mark::Kind::Segment, true);
+    CHECK(curve.size() > 100);
+}
+
+TEST_CASE("a box open on one side has no edge there, and a fill inside the pane",
+          "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference bounds;
+    bounds.kind = Reference::Kind::Box;
+    bounds.x0 = -std::numeric_limits<double>::infinity();
+    bounds.x1 = 0.5;
+    bounds.y0 = 0.25;
+    bounds.y1 = 0.75;
+    bounds.fill = Rgba::of(0.5, 0.5, 0.5, 0.2);
+    bounds.label = "bounds";
+    figure.addReference(bounds);
+    const Scene scene = figure.scene();
+    CHECK(dataMarks(scene, Mark::Kind::Segment, true).size() == 3);
+    const std::vector<Mark> fills = dataMarks(scene, Mark::Kind::Box, true);
+    REQUIRE(fills.size() == 1);
+    CHECK(fills.front().from.x() < scene.area.x);
+    CHECK(fills.front().to.x() == Approx(figure.pixelAt(0.5, 0.5)->x()));
+    const std::vector<Mark> texts = dataMarks(scene, Mark::Kind::Text, true);
+    REQUIRE(texts.size() == 1);
+    CHECK(texts.front().text.at.x() > scene.area.x);
+    CHECK(texts.front().text.at.y() > fills.front().from.y());
+}
+
+TEST_CASE("a reference in the fit is taken in, and one over the lines is painted before the "
+          "pane's edge",
+          "[figure][reference][fit]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference upper = ruleAt(Reference::Kind::YRule, 5.0);
+    const int id = figure.addReference(upper);
+    CHECK(figure.scene().y.high < 5.0);
+    upper.inFit = true;
+    upper.over = true;
+    REQUIRE(figure.setReference(id, upper));
+    figure.resetView();
+    const Scene scene = figure.scene();
+    CHECK(scene.y.high >= 5.0);
+    REQUIRE_FALSE(scene.over.empty());
+    CHECK(scene.over.front().layer == Mark::Layer::Data);
+    CHECK(dataMarks(scene, Mark::Kind::Segment, true).empty());
+}
+
+TEST_CASE("text in the data's units moves with the data", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    Reference note;
+    note.kind = Reference::Kind::Text;
+    note.x0 = 0.25;
+    note.y0 = 0.5;
+    note.label = "x1";
+    note.across = TextItem::Align::Middle;
+    figure.addReference(note);
+    const Point first = dataMarks(figure.scene(), Mark::Kind::Text, true).front().text.at;
+    CHECK(first.x() == Approx(figure.pixelAt(0.25, 0.5)->x()));
+    figure.setViewRange(0.2, 0.3, 0.4, 0.6);
+    const std::vector<Mark> moved = dataMarks(figure.scene(), Mark::Kind::Text, true);
+    REQUIRE(moved.size() == 1);
+    CHECK(moved.front().text.at.x() == Approx(figure.pixelAt(0.25, 0.5)->x()));
+    CHECK(moved.front().text.across == TextItem::Align::Middle);
+}
+
+TEST_CASE("a flipped figure turns a rule with its axis", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    figure.addReference(ruleAt(Reference::Kind::XRule, 0.5));
+    FigureSettings settings = figure.settings();
+    settings.flipped = true;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    const Reach reach = reachOf(dataMarks(scene, Mark::Kind::Segment, true));
+    CHECK(reach.top == Approx(reach.bottom));
+    CHECK(reach.left <= scene.area.x);
+    CHECK(reach.right >= scene.area.x + scene.area.width);
+}
+
+TEST_CASE("removing a reference leaves every other its number", "[figure][reference]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 0.01)});
+    const int a = figure.addReference(ruleAt(Reference::Kind::XRule, 0.25));
+    const int b = figure.addReference(ruleAt(Reference::Kind::XRule, 0.5));
+    const int c = figure.addReference(ruleAt(Reference::Kind::XRule, 0.75));
+    REQUIRE(figure.removeReference(b));
+    CHECK_FALSE(figure.removeReference(b));
+    CHECK(figure.referenceIds() == std::vector<int>{a, c});
+    CHECK(figure.reference(c)->x0 == 0.75);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Segment, true).size() == 2);
+    // A view's state is the view, and a reference is data the host holds.
+    CHECK(figure.state().find("0.75") == std::string::npos);
+    figure.clearReferences();
+    CHECK(figure.referenceIds().empty());
+    CHECK(figure.addReference(Reference{}) > c);
+}
+
+TEST_CASE("an axis the host names is numbered and ruled at its values and nowhere else",
+          "[figure][ticks]")
+{
+    Figure figure = figureOf({ramp(4, 0.0, 1.0)});
+    FigureSettings settings = figure.settings();
+    settings.grid = GridMode::Dense;
+    figure.setSettings(settings);
+    const Scene own = figure.scene();
+    REQUIRE(own.xAxis.ticks.values.size() > 4);
+
+    figure.setTicks(FigureAxis::X, {0.0, 1.0, 2.0, 3.0}, {"mass", "speed", "drag", "cost"});
+    const Scene named = figure.scene();
+    CHECK(named.xAxis.ticks.values == std::vector<double>{0.0, 1.0, 2.0, 3.0});
+    REQUIRE(named.xAxis.ticks.texts.size() == 4);
+    CHECK(named.xAxis.ticks.texts[2].text == "drag");
+    CHECK(named.xAxis.grid.size() == 4);
+    CHECK(named.xAxis.minor.empty());
+    const std::vector<TextItem> texts = named.texts();
+    CHECK(std::count_if(texts.begin(), texts.end(),
+                        [](const TextItem& t) { return t.text == "cost"; }) == 1);
+    // y is its own still.
+    CHECK(named.yAxis.ticks.texts.size() == own.yAxis.ticks.texts.size());
+
+    SECTION("a zoom numbers only what it shows")
+    {
+        figure.setViewRange(0.5, 2.5, 0.0, 3.0);
+        const Scene zoomed = figure.scene();
+        CHECK(zoomed.xAxis.ticks.values == std::vector<double>{1.0, 2.0});
+    }
+
+    SECTION("no values put the axis's own numbers back")
+    {
+        figure.setTicks(FigureAxis::X, {}, {});
+        CHECK(figure.scene().xAxis.ticks.values == own.xAxis.ticks.values);
+    }
+
+    SECTION("a label is owed to every value")
+    {
+        CHECK_THROWS_AS(figure.setTicks(FigureAxis::Y, {1.0, 2.0}, {"one"}), std::invalid_argument);
+        CHECK_THROWS_AS(figure.setTicks(FigureAxis::Y, {NAN}, {"nan"}), std::invalid_argument);
+    }
+
+    SECTION("with no grid there are no rules, and the numbers stay")
+    {
+        settings.grid = GridMode::None;
+        figure.setSettings(settings);
+        const Scene bare = figure.scene();
+        CHECK(bare.xAxis.grid.empty());
+        CHECK(bare.xAxis.ticks.values.size() == 4);
+    }
+}
+
+TEST_CASE("a selection marked rather than dimmed takes nothing from the cloud and squares what "
+          "it holds",
+          "[points][selection]")
+{
+    Figure figure = scatterOf(cloud(1000, 71));
+    const std::vector<long long> chosen{3, 500, 999};
+    figure.setSelection(0, chosen);
+    FigureSettings settings = figure.settings();
+    settings.selectionStyle = SelectionStyle::Mark;
+    figure.setSettings(settings);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    // Nothing is dimmed: every point at the scatter's own strength.
+    for (std::size_t i = 0; i < dots.markers.size(); ++i) {
+        const double alpha =
+            dots.markerColours.empty() ? dots.colour.alpha : dots.markerColours[i].alpha;
+        CHECK(alpha == Approx(1.0));
+    }
+    // A square round each selected point drawn, centred on it, over the lines.
+    const std::vector<Mark> squares = dataMarks(scene, Mark::Kind::Box, false);
+    REQUIRE(squares.size() == chosen.size());
+    for (const long long element : chosen) {
+        const auto it = std::find(dots.markerElements.begin(), dots.markerElements.end(),
+                                  static_cast<std::uint32_t>(element));
+        REQUIRE(it != dots.markerElements.end());
+        const Point at = dots.markers[static_cast<std::size_t>(it - dots.markerElements.begin())];
+        CHECK(std::count_if(squares.begin(), squares.end(), [&](const Mark& m) {
+                  return std::abs((m.from.x() + m.to.x()) / 2.0 - at.x()) < 1e-9 &&
+                         std::abs((m.from.y() + m.to.y()) / 2.0 - at.y()) < 1e-9 &&
+                         m.to.x() - m.from.x() > 2.0 * dots.markerRadius && m.fill.alpha == 0.0;
+              }) == 1);
+    }
+    // Dimmed as ever, there are none.
+    settings.selectionStyle = SelectionStyle::Dim;
+    figure.setSettings(settings);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Box, false).empty());
+    // A selected crowd is a field of squares, not one a point: never more
+    // than the pane holds side by side.
+    std::vector<long long> all(1000);
+    std::iota(all.begin(), all.end(), 0);
+    figure.setSelection(0, all);
+    settings.selectionStyle = SelectionStyle::Mark;
+    figure.setSettings(settings);
+    const Scene crowd = figure.scene();
+    const std::size_t many = dataMarks(crowd, Mark::Kind::Box, false).size();
+    CHECK(many > 10);
+    CHECK(many < crowd.lines.front().markers.size());
+}
+
+TEST_CASE("a focus rings its element over everything and neither dims nor selects",
+          "[points][selection]")
+{
+    Figure figure = scatterOf(cloud(1000, 71));
+    const Cloud c = cloud(1000, 71);
+    const std::vector<double> wave{0.2, 0.9, 0.4, 0.6, 0.3};
+    (void)figure.plot().addLine(wave.data(), static_cast<long long>(wave.size()), "wave");
+    FigureSettings settings = figure.settings();
+    settings.focusLine = 0;
+    settings.focusElement = 500;
+    figure.setSettings(settings);
+    Scene scene = figure.scene();
+    std::vector<Mark> rings = dataMarks(scene, Mark::Kind::Circle, false);
+    REQUIRE(rings.size() == 1);
+    const std::optional<Point> at = figure.pixelAt(c.x[500], c.y[500]);
+    REQUIRE(at.has_value());
+    CHECK(rings.front().from.x() == Approx(at->x()));
+    CHECK(rings.front().from.y() == Approx(at->y()));
+    CHECK(rings.front().radius > scene.lines.front().markerRadius);
+    CHECK(figure.selectionCount(0) == 0);
+    for (const Rgba& colour : scene.lines.front().markerColours) {
+        CHECK(colour.alpha == Approx(1.0));
+    }
+    // On a line it rings the element's sample.
+    settings.focusLine = 1;
+    settings.focusElement = 1;
+    figure.setSettings(settings);
+    rings = dataMarks(figure.scene(), Mark::Kind::Circle, false);
+    REQUIRE(rings.size() == 1);
+    const std::optional<Point> sample = figure.pixelAt(1.0, 0.9);
+    REQUIRE(sample.has_value());
+    CHECK(rings.front().from.x() == Approx(sample->x()));
+    CHECK(rings.front().from.y() == Approx(sample->y()));
+    // An element the line does not have, or a line taken away, rings nothing.
+    settings.focusElement = 5;
+    figure.setSettings(settings);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Circle, false).empty());
+    settings.focusElement = 1;
+    figure.setSettings(settings);
+    figure.removeLine(1);
+    CHECK(figure.settings().focusLine == -1);
+    CHECK(dataMarks(figure.scene(), Mark::Kind::Circle, false).empty());
+}
+
+TEST_CASE("an emphasised line is drawn last, wide and whole, and dims nothing else",
+          "[figure][highlight]")
+{
+    Figure figure = figureOf({{0.0, 1.0, 0.0, 1.0}, {1.0, 0.0, 1.0, 0.0}, {0.5, 0.5, 0.5, 0.5}});
+    const Scene before = figure.scene();
+    REQUIRE(before.lines.size() == 3);
+    LineSettings own = figure.lineSettings(0);
+    own.emphasised = true;
+    figure.setLineSettings(0, own);
+    const Scene after = figure.scene();
+    REQUIRE(after.lines.size() == 3);
+    CHECK(after.lines.back().line == 0);
+    CHECK(after.lines.back().width == Approx(figure.style().accentWidth));
+    CHECK(after.lines.back().colour.alpha == Approx(1.0));
+    for (std::size_t k = 0; k < 2; ++k) {
+        const DrawnLine& other = after.lines[k];
+        const auto was = std::find_if(before.lines.begin(), before.lines.end(),
+                                      [&](const DrawnLine& l) { return l.line == other.line; });
+        REQUIRE(was != before.lines.end());
+        CHECK(other.width == Approx(was->width));
+        CHECK(other.colour.alpha == Approx(was->colour.alpha));
+    }
+    // The legend keeps the lines' order.
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    const Scene listed = figure.scene();
+    REQUIRE(listed.legend.size() == 3);
+    CHECK(listed.legend.front().line == 0);
+}
+
+TEST_CASE("a focus on a line held coarser than its elements and with no reader rings nothing",
+          "[figure][selection]")
+{
+    Plot plot;
+    plot.setBudgetBytes(1 << 20);
+    std::vector<double> line(1000000);
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        line[i] = std::sin(static_cast<double>(i) * 1e-3);
+    }
+    const int index = plot.addLine(line.data(), static_cast<long long>(line.size()), "long");
+    CHECK_FALSE(plot.sampleAt(index, 1234).has_value());
+    plot.setLineReader(index, [&](long long first, long long count, double* out) {
+        std::copy_n(line.begin() + first, count, out);
+        return true;
+    });
+    const std::optional<Point> read = plot.sampleAt(index, 1234);
+    REQUIRE(read.has_value());
+    CHECK(read->x() == Approx(1234.0));
+    CHECK(read->y() == Approx(line[1234]));
+}
+
+TEST_CASE("a scatter's marker reaches the host, and its swatch is that marker", "[points][marker]")
+{
+    Figure figure = scatterOf(cloud(500, 81));
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    LineSettings own = figure.lineSettings(0);
+    own.marker = MarkerShape::Diamond;
+    own.markerFilled = false;
+    own.markerSize = 10.0;
+    figure.setLineSettings(0, own);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    CHECK(dots.markerShape == MarkerShape::Diamond);
+    CHECK_FALSE(dots.markerFilled);
+    CHECK(dots.markerRadius == Approx(5.0));
+    CHECK(dots.markerEdge == Approx(markerEdgeFor(5.0, figure.style().accentWidth)));
+    REQUIRE(scene.legend.size() == 1);
+    CHECK(scene.legend.front().marker == MarkerShape::Diamond);
+    CHECK_FALSE(scene.legend.front().markerFilled);
+    const auto swatch = std::find_if(scene.over.begin(), scene.over.end(),
+                                     [](const Mark& m) { return m.kind == Mark::Kind::Marker; });
+    REQUIRE(swatch != scene.over.end());
+    CHECK(swatch->shape == MarkerShape::Diamond);
+    CHECK(swatch->fill.alpha == 0.0);
+    CHECK(swatch->stroke.alpha > 0.0);
+    CHECK(swatch->width > 0.0);
+    // Its size is the legend's, whatever the markers' is.
+    CHECK(swatch->radius == Approx((figure.style().markerSize + figure.style().accentWidth) / 2.0));
+
+    // A filled circle's swatch is the dot it always was.
+    figure.setLineSettings(0, LineSettings{});
+    const Scene plain = figure.scene();
+    CHECK(std::none_of(plain.over.begin(), plain.over.end(),
+                       [](const Mark& m) { return m.kind == Mark::Kind::Marker; }));
+}
+
+TEST_CASE("a scatter coloured by value has its swatch in ink, its shape saying what it is",
+          "[points][marker]")
+{
+    const Cloud c = cloud(500, 82);
+    Figure figure = scatterOf(c);
+    FigureSettings settings = figure.settings();
+    settings.legend = true;
+    figure.setSettings(settings);
+    figure.plot().setPointValues(0, c.x.data(), static_cast<long long>(c.x.size()));
+    const Scene scene = figure.scene();
+    REQUIRE(scene.legend.size() == 1);
+    const Rgba ink = scene.chrome.ink;
+    CHECK(scene.legend.front().colour.red == ink.red);
+    CHECK(scene.legend.front().colour.green == ink.green);
+    CHECK(scene.legend.front().colour.blue == ink.blue);
+}
+
+TEST_CASE("a dense scatter keeps its shape when it is drawn as an image", "[points][marker]")
+{
+    const Cloud c = cloud(3000, 83);
+    Figure figure = scatterOf(c);
+    LineSettings own = figure.lineSettings(0);
+    own.marker = MarkerShape::Cross;
+    figure.setLineSettings(0, own);
+    const Scene marked = figure.scene();
+    const DrawnLine& dots = marked.lines.front();
+    REQUIRE_FALSE(dots.markers.empty());
+    FigureSettings settings = figure.settings();
+    settings.pointDrawing = PointDrawing::Image;
+    figure.setSettings(settings);
+    const Scene pictured = figure.scene();
+    REQUIRE(pictured.lines.front().image.has_value());
+    const PaneImage& image = *pictured.lines.front().image;
+    // The markers painted by hand where the scene put them are the image.
+    std::vector<Point> centres;
+    for (const Point& at : dots.markers) {
+        centres.emplace_back(at.x() - image.at.x, at.y() - image.at.y);
+    }
+    std::vector<std::uint8_t> reference;
+    const Marker marker{dots.markerShape, dots.markerFilled, dots.markerRadius, dots.markerEdge};
+    paintMarkers(centres, std::vector<Rgba>{dots.colour}, marker, image.width, image.height,
+                 reference);
+    long long covered = 0;
+    long long off = 0;
+    for (std::size_t p = 3; p < reference.size(); p += 4) {
+        if (reference[p] == 0 && image.rgba[p] == 0) {
+            continue;
+        }
+        ++covered;
+        off += std::abs(int{reference[p]} - int{image.rgba[p]}) > 32 ? 1 : 0;
+    }
+    CAPTURE(covered, off);
+    CHECK(covered > 5000);
+    CHECK(off == 0);
+}
+
+namespace {
+
+/// The labels a scene drew beside points, as text marks of the data layer.
+std::vector<Mark> pointLabelsOf(const Scene& scene)
+{
+    std::vector<Mark> out;
+    for (const Mark& mark : scene.over) {
+        if (mark.layer == Mark::Layer::Data && mark.kind == Mark::Kind::Text &&
+            mark.text.role == TextRole::Note) {
+            out.push_back(mark);
+        }
+    }
+    return out;
+}
+
+/// A measure of six pixels a character and lines ten high, so a test knows
+/// how wide each label is.
+TextMeasure evenMeasure()
+{
+    return TextMeasure{
+        [](const std::string& text, TextRole) { return 6.0 * static_cast<double>(text.size()); },
+        [](TextRole) { return 10.0; }};
+}
+
+} // namespace
+
+TEST_CASE("a scatter's labels are drawn beside its points, and move with them", "[points][labels]")
+{
+    // Nine points far apart: every one labelled.
+    Figure figure;
+    const std::vector<double> x{0, 1, 2, 0, 1, 2, 0, 1, 2};
+    const std::vector<double> y{0, 0, 0, 1, 1, 1, 2, 2, 2};
+    (void)figure.plot().addPoints(x.data(), y.data(), 9, "runs");
+    figure.setSize(800.0, 500.0);
+    figure.setMeasure(evenMeasure());
+    FigureSettings settings = figure.settings();
+    settings.pointDrawing = PointDrawing::Markers;
+    figure.setSettings(settings);
+    std::vector<std::string> names;
+    for (int i = 0; i < 9; ++i) {
+        names.push_back("run " + std::to_string(i));
+    }
+    names[4].clear(); // a point with no label
+    figure.plot().setPointLabels(0, names);
+    const Scene scene = figure.scene();
+    const DrawnLine& dots = scene.lines.front();
+    const std::vector<Mark> labels = pointLabelsOf(scene);
+    REQUIRE(labels.size() == 8);
+    for (const Mark& label : labels) {
+        const auto it = std::find_if(dots.markers.begin(), dots.markers.end(), [&](const Point& p) {
+            return std::abs(p.y() - label.from.y()) < 1e-9 && label.from.x() > p.x() &&
+                   label.from.x() < p.x() + dots.markerRadius + figure.style().gapXS + 1e-9;
+        });
+        CHECK(it != dots.markers.end());
+        CHECK(label.clipped);
+        CHECK(label.text.text.rfind("run ", 0) == 0);
+    }
+    // A pan moves them with their points.
+    figure.setViewRange(-1.0, 2.5, -0.5, 2.5);
+    const Scene moved = figure.scene();
+    const std::vector<Mark> panned = pointLabelsOf(moved);
+    const DrawnLine& still = moved.lines.front();
+    long long shown = 0;
+    for (std::size_t k = 0; k < still.markers.size(); ++k) {
+        const Point& p = still.markers[k];
+        shown += still.markerElements[k] != 4 && p.x() >= moved.area.x &&
+                         p.x() <= moved.area.x + moved.area.width
+                     ? 1
+                     : 0;
+    }
+    CHECK(shown >= 4);
+    CHECK(static_cast<long long>(panned.size()) == shown);
+    CHECK(panned.front().from.x() != labels.front().from.x());
+    // Off, there are none; cleared, none either.
+    settings.pointLabels = false;
+    figure.setSettings(settings);
+    CHECK(pointLabelsOf(figure.scene()).empty());
+    settings.pointLabels = true;
+    figure.setSettings(settings);
+    figure.plot().setPointLabels(0, {});
+    CHECK(pointLabelsOf(figure.scene()).empty());
+    CHECK_THROWS_AS(figure.plot().setPointLabels(0, {"one"}), std::invalid_argument);
+}
+
+TEST_CASE("labels that would overlap one drawn before them are left out, the top point's kept",
+          "[points][labels]")
+{
+    const Cloud c = cloud(20000, 91);
+    Figure figure = scatterOf(c);
+    figure.setMeasure(evenMeasure());
+    std::vector<std::string> names;
+    for (std::size_t i = 0; i < c.x.size(); ++i) {
+        names.push_back("#" + std::to_string(i));
+    }
+    figure.plot().setPointLabels(0, names);
+    figure.setSelection(0, std::vector<long long>{12345});
+    const Scene scene = figure.scene();
+    const std::vector<Mark> labels = pointLabelsOf(scene);
+    CHECK(labels.size() > 20);
+    CHECK(static_cast<int>(labels.size()) <= kMaxPointLabels);
+    // No two overlap.
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        for (std::size_t j = i + 1; j < labels.size(); ++j) {
+            const Mark& a = labels[i];
+            const Mark& b = labels[j];
+            const double aw = 6.0 * static_cast<double>(a.text.text.size());
+            const double bw = 6.0 * static_cast<double>(b.text.text.size());
+            const bool apart = a.from.x() + aw <= b.from.x() || b.from.x() + bw <= a.from.x() ||
+                               std::abs(a.from.y() - b.from.y()) >= 10.0;
+            CHECK(apart);
+        }
+    }
+    // The selected point is drawn on top, and so is its label: the first.
+    CHECK(labels.front().text.text == "#12345");
 }

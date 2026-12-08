@@ -7,7 +7,9 @@
 
 use std::path::PathBuf;
 
-use plotcore::{Button, Figure, Layer, LineKind, Mark, MarkKind, Modifiers, Rgba, Scene};
+use plotcore::{
+    Axis, Button, Figure, Layer, LineKind, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
+};
 
 fn golden() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden")
@@ -125,7 +127,7 @@ fn colour(c: &Rgba) -> String {
 /// The segments of each layer as a count and sums, and every other mark on a
 /// line of its own, in the order it is painted -- test_capi's marks().
 fn marks(out: &mut Vec<String>, what: &str, marks: &[Mark]) {
-    for layer in [Layer::Grid, Layer::Frame, Layer::Overlay] {
+    for layer in [Layer::Grid, Layer::Frame, Layer::Overlay, Layer::Data] {
         let segments: Vec<&Mark> =
             marks.iter().filter(|m| m.kind == MarkKind::Segment && m.layer == layer).collect();
         if segments.is_empty() {
@@ -176,6 +178,18 @@ fn marks(out: &mut Vec<String>, what: &str, marks: &[Mark]) {
                 colour(&m.stroke),
                 g(m.width)
             )),
+            MarkKind::Marker => out.push(format!(
+                "{what} marker {} {} {} {} {} {}{}{} {}",
+                layer_number(m.layer),
+                m.clipped as i32,
+                m.shape as i32,
+                g(m.x0),
+                g(m.y0),
+                g(m.radius),
+                colour(&m.fill),
+                colour(&m.stroke),
+                g(m.width)
+            )),
             MarkKind::Text => out.push(format!(
                 "{what} text {} {} {} {} {} {} {}{} |{}",
                 layer_number(m.layer),
@@ -198,6 +212,7 @@ fn layer_number(layer: Layer) -> i32 {
         Layer::Grid => 0,
         Layer::Frame => 1,
         Layer::Overlay => 2,
+        Layer::Data => 3,
     }
 }
 
@@ -246,6 +261,15 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
             g(vx),
             g(vy)
         ));
+        if line.marker_shape != MarkerShape::Circle || !line.marker_filled {
+            out.push(format!(
+                "marker {} {} {} {}",
+                line.marker_shape as i32,
+                line.marker_filled as i32,
+                g(line.marker_radius),
+                g(line.marker_edge)
+            ));
+        }
         if !line.bars.is_empty() {
             let sum =
                 |points: &[[f64; 2]], axis: usize| -> f64 { points.iter().map(|p| p[axis]).sum() };
@@ -322,6 +346,9 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
             g(ty),
             e.name
         ));
+        if e.marker != MarkerShape::Circle || !e.marker_filled {
+            out.push(format!("legend_marker {} {}", e.marker as i32, e.marker_filled as i32));
+        }
     }
     if let Some(r) = &scene.legend_rect {
         out.push(format!("legend_rect {} {} {} {}", g(r.x), g(r.y), g(r.width), g(r.height)));
@@ -437,6 +464,13 @@ fn run(script: &str) -> Vec<String> {
                 }
                 figure.set_point_colours(target, Some(&colours))
             }
+            "point_labels" => {
+                let target = index(w[1]);
+                let n = if w.len() > 2 { figure.line_length(target).max(0) } else { 0 };
+                let labels: Vec<String> = (0..n).map(|k| format!("{}{k}", w[2])).collect();
+                let said: Vec<&str> = labels.iter().map(String::as_str).collect();
+                figure.set_point_labels(target, &said)
+            }
             "select" => {
                 let chosen: Vec<i64> = w[2..].iter().map(|v| v.parse().unwrap()).collect();
                 figure.set_selection(index(w[1]), &chosen)
@@ -484,6 +518,40 @@ fn run(script: &str) -> Vec<String> {
                 let flags: Vec<bool> = (0..count).map(|i| i >= first && i < last).collect();
                 figure.set_line_dashed(index(w[1]), (count > 0).then_some(&flags[..]))
             }
+            "ticks" => {
+                let axis = if w[1] == "0" { Axis::X } else { Axis::Y };
+                let pairs: Vec<(f64, &str)> = w[2..]
+                    .iter()
+                    .map(|word| {
+                        let (v, t) = word.split_once(':').unwrap();
+                        (number(v), t)
+                    })
+                    .collect();
+                let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                let labels: Vec<&str> = pairs.iter().map(|p| p.1).collect();
+                figure.set_ticks(axis, &values, &labels)
+            }
+            "rule" => {
+                let axis = if w[1] == "0" { Axis::X } else { Axis::Y };
+                figure.add_rule(axis, number(w[2]), rest(line, 3)).map(drop)
+            }
+            "slope" => {
+                figure.add_slope(number(w[1]), number(w[2]), number(w[3]), rest(line, 4)).map(drop)
+            }
+            "box" => {
+                let (x, y) = ([number(w[1]), number(w[2])], [number(w[3]), number(w[4])]);
+                figure.add_box(x, y, rest(line, 5)).map(drop)
+            }
+            "text" => figure.add_text(number(w[1]), number(w[2]), rest(line, 3)).map(drop),
+            "reference_bool" => figure.set_reference_bool(index(w[1]), w[2], w[3] != "0"),
+            "reference_number" => figure.set_reference_number(index(w[1]), w[2], number(w[3])),
+            "reference_text" => figure.set_reference_text(index(w[1]), w[2], rest(line, 3)),
+            "reference_colour" => {
+                let c = Rgba::new(number(w[3]), number(w[4]), number(w[5]), number(w[6]));
+                figure.set_reference_colour(index(w[1]), w[2], Some(c))
+            }
+            "remove_reference" => figure.remove_reference(index(w[1])),
+            "clear_references" => figure.clear_references(),
             "budget" => figure.set_budget_bytes(w[1].parse().unwrap()),
             "set_bool" => figure.set_bool(w[1], w[2] != "0"),
             "style" => figure.set_style(w[1], number(w[2])),

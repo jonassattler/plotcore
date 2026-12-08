@@ -37,8 +37,10 @@ try:
     from matplotlib.collections import PolyCollection
     from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
     from matplotlib.lines import Line2D
+    from matplotlib.markers import MarkerStyle
     from matplotlib.patches import Rectangle
-    from matplotlib.ticker import MultipleLocator
+    from matplotlib.path import Path
+    from matplotlib.ticker import MultipleLocator, NullLocator
 except ImportError as error:  # pragma: no cover
     raise ImportError("plotcore.mpl needs matplotlib: pip install plotcore[matplotlib]") from error
 
@@ -49,9 +51,11 @@ from .scene import (
     FORM_IMAGE,
     FORM_RUNS,
     FORM_VALUES,
+    MARKER_SQUARE,
     Align,
     Layer,
     LineKind,
+    MarkerShape,
     MarkKind,
     Scene,
     TextRole,
@@ -145,18 +149,30 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                                (settings["gridStepY"], ax.xaxis if flipped else ax.yaxis)):
                 if step > 0 and axis.get_scale() == "linear":
                     axis.set_major_locator(MultipleLocator(step))
+    # An axis the host named: its ticks and its words, and nothing between.
+    for name, axis in (("x", ax.yaxis if flipped else ax.xaxis),
+                       ("y", ax.xaxis if flipped else ax.yaxis)):
+        named = figure._ticks.get(name)
+        if named:
+            axis.set_ticks(named[0], named[1])
+            axis.set_minor_locator(NullLocator())
 
     handles = []
     slot = 0
     names = {entry.line: entry.name for entry in scene.legend}
+    entries = {entry.line: entry for entry in scene.legend}
     points = 72.0 / ax.figure.dpi
     area = scene.area
     for line in scene.lines:
         if line.kind == LineKind.POINTS:
-            drawn = _points(scene, line, ax, area, points, flipped)
-            if drawn is not None and line.line in names:
-                drawn.set_label(names[line.line])
-                handles.append(drawn)
+            _points(scene, line, ax, area, points, flipped)
+            if line.line in entries:
+                # The swatch is the scatter's marker in the legend's colour --
+                # ink where its points are coloured by value or their own --
+                # which no collection of the points is.
+                swatch = _scattered(ax, [], [], line, [entries[line.line].colour], points)
+                swatch.set_label(names[line.line])
+                handles.append(swatch)
             continue
         xs, ys = _joined(line.values)
         if flipped:
@@ -186,13 +202,17 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
             target = twin
         else:
             target = ax
+        marker, across, stroked = _marker(line.marker_shape, line.marker_filled,
+                                          line.marker_radius, line.marker_edge)
         drawn, = target.plot(
             xs, ys, color=line.colour[:3], alpha=line.colour[3], linewidth=line.width,
             solid_capstyle="butt",
             # Marked where the scene marked it: the figure's setting, or the
             # line's own.
-            marker="o" if len(line.markers) else None,
-            markersize=1.5 * line.marker_radius,
+            marker=marker if len(line.markers) else None,
+            markersize=1.5 * line.marker_radius * across / (2.0 * line.marker_radius),
+            markerfacecolor="none" if stroked else line.colour[:3],
+            markeredgewidth=line.marker_edge * points if stroked else 0.0,
         )
         if len(line.bar_values):
             # Filled without antialiasing, because matplotlib's pixels are not
@@ -239,6 +259,40 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
     _overlay(figure, scene, ax)
 
 
+def _marker(shape: MarkerShape, filled: bool, r: float, e: float):
+    """A marker as matplotlib takes one: the style, how wide it is across in
+    pixels, and whether it is stroked. matplotlib scales a path so that its
+    farthest coordinate is half the size it is drawn at, so each shape is given
+    as itself and drawn at twice its reach -- the geometry plotcore says
+    (Markers.hpp), with a band or bars `e` wide inside the outline."""
+    inset = 0.0 if filled else e / 2.0
+    side = r * MARKER_SQUARE - inset
+    if shape == MarkerShape.CIRCLE:
+        return "o", 2.0 * (r - inset), not filled
+    if shape == MarkerShape.SQUARE:
+        corners = [(-side, -side), (side, -side), (side, side), (-side, side), (-side, -side)]
+        return MarkerStyle(Path(corners, closed=True)), 2.0 * side, not filled
+    if shape == MarkerShape.DIAMOND:
+        d = side * np.sqrt(2.0)
+        corners = [(0.0, -d), (d, 0.0), (0.0, d), (-d, 0.0), (0.0, -d)]
+        return MarkerStyle(Path(corners, closed=True)), 2.0 * d, not filled
+    bars = ([(-r, 0.0), (r, 0.0), (0.0, -r), (0.0, r)] if shape == MarkerShape.PLUS
+            else [(-r, -r), (r, r), (-r, r), (r, -r)])
+    codes = [Path.MOVETO, Path.LINETO, Path.MOVETO, Path.LINETO]
+    return MarkerStyle(Path(bars, codes), capstyle="butt"), 2.0 * r, True
+
+
+def _scattered(ax, xs, ys, line, colours, points: float, **more):
+    """`xs`, `ys` as the scatter `line`'s markers, in `colours`."""
+    marker, across, stroked = _marker(line.marker_shape, line.marker_filled, line.marker_radius,
+                                      line.marker_edge)
+    if stroked:
+        return ax.scatter(xs, ys, s=(across * points) ** 2, marker=marker, facecolors="none",
+                          edgecolors=colours, linewidths=line.marker_edge * points, **more)
+    return ax.scatter(xs, ys, s=(across * points) ** 2, marker=marker, c=colours,
+                      edgecolors="none", **more)
+
+
 def _points(scene: Scene, line, ax, area, points: float, flipped: bool):
     """A scatter onto `ax`: its image in the axes' own box, which is the pane, or
     its dots at their values, each in its colour -- the collection, for the
@@ -256,17 +310,14 @@ def _points(scene: Scene, line, ax, area, points: float, flipped: bool):
         bottom = 1.0 - (r.y + r.height - area.y) / area.height
         ax.imshow(np.clip(rgba, 0.0, 1.0), extent=(left, right, bottom, top),
                   transform=ax.transAxes, interpolation="nearest", aspect="auto", zorder=2)
-        # The legend's swatch, which the image is not.
-        return ax.scatter([], [], s=(2.0 * line.marker_radius * points) ** 2,
-                          color=line.colour[:3], edgecolors="none")
+        return None
     if not len(line.markers) or not len(line.marker_values):
         return None
     xs, ys = line.marker_values[:, 0], line.marker_values[:, 1]
     if flipped:
         xs, ys = ys, xs
     colours = line.marker_colours if len(line.marker_colours) else [line.colour]
-    return ax.scatter(xs, ys, s=(2.0 * line.marker_radius * points) ** 2, c=colours,
-                      edgecolors="none", zorder=2)
+    return _scattered(ax, xs, ys, line, colours, points, zorder=2)
 
 
 def _colour_bar(figure: Figure, scene: Scene, ax, extra: list) -> None:
@@ -316,8 +367,7 @@ def _overlay(figure: Figure, scene: Scene, ax) -> None:
     def at(x: float, y: float) -> Tuple[float, float]:
         return (x - area.x) / area.width, 1.0 - (y - area.y) / area.height
 
-    for z, mark in enumerate(m for m in scene.over if m.layer == Layer.OVERLAY):
-        order = 20 + z * 1e-3
+    def paint(mark, order: float) -> None:
         if mark.kind == MarkKind.SEGMENT:
             (ax0, ay0), (ax1, ay1) = at(mark.x0, mark.y0), at(mark.x1, mark.y1)
             ax.plot([ax0, ax1], [ay0, ay1], transform=ax.transAxes, color=mark.stroke[:3],
@@ -348,6 +398,16 @@ def _overlay(figure: Figure, scene: Scene, ax) -> None:
                     ha=_ACROSS[mark.across], va=_DOWN[mark.down],
                     fontsize=style[_ROLES[mark.role]] * points, clip_on=mark.clipped,
                     zorder=order)
+
+    # What the host drew in the data's units, under the lines (matplotlib's
+    # are at 2) or over them and under the legend (at 5); then the overlay over
+    # everything.
+    for z, mark in enumerate(m for m in scene.under if m.layer == Layer.DATA):
+        paint(mark, 1.5 + z * 1e-6)
+    for z, mark in enumerate(m for m in scene.over if m.layer == Layer.DATA):
+        paint(mark, 4 + z * 1e-6)
+    for z, mark in enumerate(m for m in scene.over if m.layer == Layer.OVERLAY):
+        paint(mark, 20 + z * 1e-3)
 
 
 def _pixels_of(ax) -> Tuple[int, int]:

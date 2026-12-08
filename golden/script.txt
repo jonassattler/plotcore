@@ -492,3 +492,154 @@ scene
 set_bool xLog 0
 line_time 1 ramp 50 1000 1
 scene
+
+# --- references in the data's units --------------------------------------------
+# Rules across the pane at any zoom, a slope, a box open on one side, text; and
+# none of them a line: no legend row, no reading.
+clear
+line ramp 101 0 0.01 data
+line_index 0 0 0.01
+rule 1 0.5 upper
+rule 0 0.25
+reference_text 1 dash dashed
+slope 0 0 1 parity
+box -inf 0.75 0.2 0.8 bounds
+reference_colour 3 fill 0.5 0.5 0.5 0.25
+reference_text 3 dash dotted
+text 0.5 0.1 a note
+reference_text 4 across middle
+scene
+view 0.4 0.6 0.4 0.6
+scene
+reset
+reference_bool 0 over 1
+reference_number 0 width 2
+reference_colour 0 colour 0.9 0.3 0.1 1
+rule 1 3 far
+reference_bool 5 inFit 1
+scene
+set_bool flipped 1
+scene
+set_bool flipped 0
+set_bool xLog 1
+set_bool yLog 1
+reset
+scene
+set_bool xLog 0
+set_bool yLog 0
+remove_reference 2
+scene
+clear_references
+scene
+
+# --- an axis the host names -----------------------------------------------------
+# Parallel coordinates: an axis per parameter at x = 0, 1, 2, 3, no y numbers,
+# ruled where it is named and nowhere else.
+clear
+line ramp 4 0 1 a
+line ramp 4 3 -1 b
+ticks 0 0:mass 1:speed 2:drag 3:cost
+set_bool yAxis 0
+set_text grid none
+scene
+set_text grid dense
+ticks 1 0:low 3:high
+scene
+view 0.5 2.5 0 3
+scene
+set_bool flipped 1
+scene
+set_bool flipped 0
+reset
+ticks 0
+ticks 1
+set_bool yAxis 1
+set_text grid loose
+scene
+
+# --- a selection marked, a focus, an emphasised line ----------------------------
+# Squares round the selected points and nothing dimmed; a ring round a point and
+# round a line's sample; one line drawn last and wide, the rest as they were.
+clear
+set_text pointDrawing markers
+points cloud 2000 7 cloud
+line ramp 50 0 0.02 trend
+line ramp 50 1 -0.02 fall
+line_index 1 0 0.02
+line_index 2 0 0.02
+select 0 5 50 500 1999
+set_text selectionStyle mark
+scene
+set_number focusLine 0
+set_number focusElement 50
+scene
+set_number focusLine 1
+set_number focusElement 10
+line_bool 2 emphasised 1
+scene
+set_bool flipped 1
+scene
+set_bool flipped 0
+state
+remove 1
+scene
+set_text selectionStyle dim
+set_number focusLine -1
+line_bool 1 emphasised 0
+clear_selection
+set_text pointDrawing adaptive
+scene
+
+# --- markers of every shape ------------------------------------------------------
+# A scatter a shape, filled and hollow, as markers and as the image plotcore
+# paints; a line's samples marked as a diamond; each swatch the scatter's marker.
+clear
+set_bool legend 1
+points cloud 300 11 circles
+points cloud 300 12 squares
+points cloud 300 13 diamonds
+points cloud 300 14 crosses
+points cloud 300 15 pluses
+line_bool 0 markerFilled 0
+line_text 1 marker square
+line_text 2 marker diamond
+line_bool 2 markerFilled 0
+line_text 3 marker cross
+line_text 4 marker plus
+line_number 4 markerSize 9
+set_text pointDrawing markers
+scene
+set_text pointDrawing image
+scene
+line ramp 20 0 0.05 marked
+line_index 5 0 0.05
+line_text 5 markers on
+line_text 5 marker diamond
+set_text pointDrawing markers
+scene
+state
+set_text pointDrawing adaptive
+
+# --- labels at points ---------------------------------------------------------------
+# A few points far apart, each labelled beside it; a crowd, where a label over
+# one drawn already is left out and the selected point's is drawn first.
+clear
+set_text pointDrawing markers
+points cloud 12 21 few
+point_labels 0 run
+scene
+view 0.3 0.7 0.3 0.7
+scene
+reset
+points cloud 400 22 crowd
+point_labels 1 id
+select 1 7
+scene
+set_bool pointLabels 0
+scene
+set_bool pointLabels 1
+point_labels 0
+point_labels 1
+clear_selection
+set_text pointDrawing adaptive
+scene

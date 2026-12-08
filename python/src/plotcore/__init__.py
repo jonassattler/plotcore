@@ -24,7 +24,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from . import _native
-from .figure import Button, Error, Figure, Line, Modifiers
+from .figure import Button, Error, Figure, Line, Modifiers, Reference
 from .scene import (
     FORM_ALL,
     FORM_BARS,
@@ -33,6 +33,7 @@ from .scene import (
     FORM_STRIPS,
     FORM_TRIANGLES,
     FORM_VALUES,
+    MARKER_SQUARE,
     Align,
     ColourAxis,
     Image,
@@ -40,6 +41,7 @@ from .scene import (
     LegendEntry,
     LineKind,
     Mark,
+    MarkerShape,
     MarkKind,
     Reading,
     Rect,
@@ -55,6 +57,7 @@ __all__ = [
     "FORM_STRIPS",
     "FORM_TRIANGLES",
     "FORM_VALUES",
+    "MARKER_SQUARE",
     "Align",
     "Button",
     "ColourAxis",
@@ -67,9 +70,11 @@ __all__ = [
     "LineKind",
     "Mark",
     "MarkKind",
+    "MarkerShape",
     "Modifiers",
     "Reading",
     "Rect",
+    "Reference",
     "Scene",
     "TextRole",
     "abi_version",

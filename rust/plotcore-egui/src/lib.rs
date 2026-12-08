@@ -14,7 +14,7 @@
 //! polyline egui feathers itself ([`Strokes::Feathered`]), which antialiases a
 //! hairline where a mesh cannot.
 //!
-//! A scatter is its markers, each a circle egui feathers, in its own colour --
+//! A scatter is its markers, each a shape egui feathers, in its own colour --
 //! or, when it is dense, the image of the pane plotcore painted, which is
 //! uploaded into a texture kept from frame to frame ([`Pictures`]) and drawn
 //! on the pane's device pixels.
@@ -31,8 +31,8 @@ use egui::{
     Vec2,
 };
 use plotcore::{
-    Align, Button, Figure, Image, Mark, MarkKind, Modifiers, Rgba, Scene, SceneRequest, TextRole,
-    FORM_BARS, FORM_IMAGE, FORM_RUNS, FORM_TRIANGLES,
+    Align, Button, Figure, Image, Mark, MarkKind, MarkerShape, Modifiers, Rgba, Scene,
+    SceneRequest, TextRole, FORM_BARS, FORM_IMAGE, FORM_RUNS, FORM_TRIANGLES, MARKER_SQUARE,
 };
 
 /// The textures a scene's images are painted from, kept from frame to frame:
@@ -372,6 +372,63 @@ fn draw_text(painter: &Painter, offset: Vec2, text: &Mark, fonts: &[FontId; ROLE
     }
 }
 
+/// One marker, as plotcore's MarkerShape says: `radius` and `edge` in points,
+/// a band or bars `edge` wide inside the outline where it is not an area.
+fn paint_marker(
+    painter: &Painter,
+    centre: Pos2,
+    shape: MarkerShape,
+    filled: bool,
+    radius: f64,
+    edge: f64,
+    ink: Color32,
+) {
+    let (r, e) = (radius as f32, edge as f32);
+    let bar = Stroke::new(e, ink);
+    let side = r * MARKER_SQUARE as f32;
+    match shape {
+        MarkerShape::Circle if filled => {
+            painter.circle_filled(centre, r, ink);
+        }
+        MarkerShape::Circle => {
+            painter.circle_stroke(centre, r - e / 2.0, bar);
+        }
+        MarkerShape::Square => {
+            let square = Rect::from_center_size(centre, Vec2::splat(2.0 * side));
+            if filled {
+                painter.rect_filled(square, CornerRadius::ZERO, ink);
+            } else {
+                painter.rect_stroke(square, CornerRadius::ZERO, bar, StrokeKind::Inside);
+            }
+        }
+        MarkerShape::Diamond => {
+            // The band's middle is half an edge inside the outline, which on a
+            // side turned 45 degrees is sqrt(2) times as far along an axis.
+            let inset = if filled { 0.0 } else { e / 2.0 };
+            let reach = (side - inset) * std::f32::consts::SQRT_2;
+            let corners = vec![
+                centre + Vec2::new(0.0, -reach),
+                centre + Vec2::new(reach, 0.0),
+                centre + Vec2::new(0.0, reach),
+                centre + Vec2::new(-reach, 0.0),
+            ];
+            if filled {
+                painter.add(Shape::convex_polygon(corners, ink, Stroke::NONE));
+            } else {
+                painter.add(Shape::closed_line(corners, bar));
+            }
+        }
+        MarkerShape::Plus => {
+            painter.line_segment([centre - Vec2::new(r, 0.0), centre + Vec2::new(r, 0.0)], bar);
+            painter.line_segment([centre - Vec2::new(0.0, r), centre + Vec2::new(0.0, r)], bar);
+        }
+        MarkerShape::Cross => {
+            painter.line_segment([centre - Vec2::new(r, r), centre + Vec2::new(r, r)], bar);
+            painter.line_segment([centre + Vec2::new(-r, r), centre + Vec2::new(r, -r)], bar);
+        }
+    }
+}
+
 fn paint_mark(
     painter: &Painter,
     pane: &Painter,
@@ -432,6 +489,12 @@ fn paint_mark(
             if mark.width > 0.0 {
                 painter.circle_stroke(centre, mark.radius as f32, edge);
             }
+        }
+        MarkKind::Marker => {
+            let filled = mark.fill.alpha > 0.0;
+            let ink = colour(if filled { mark.fill } else { mark.stroke });
+            let centre = pos(offset, mark.x0, mark.y0);
+            paint_marker(painter, centre, mark.shape, filled, mark.radius, mark.width, ink);
         }
         MarkKind::Text => draw_text(painter, offset, mark, fonts),
     }
@@ -504,7 +567,15 @@ pub fn paint_scene(
         let own = line.marker_colours.len() == line.markers.len();
         for (k, m) in line.markers.iter().enumerate() {
             let fill = if own { colour(line.marker_colours[k]) } else { ink };
-            pane.circle_filled(pos(offset, m[0], m[1]), line.marker_radius as f32, fill);
+            paint_marker(
+                &pane,
+                pos(offset, m[0], m[1]),
+                line.marker_shape,
+                line.marker_filled,
+                line.marker_radius,
+                line.marker_edge,
+                fill,
+            );
         }
     }
 
@@ -746,6 +817,26 @@ mod tests {
             .collect();
         assert_eq!(ids.len(), 2);
         assert_eq!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn each_marker_shape_is_painted_as_egui_s_shape_of_it() {
+        let x: Vec<f64> = (0..50).map(|i| f64::from(i % 10)).collect();
+        let y: Vec<f64> = (0..50).map(|i| f64::from(i / 10)).collect();
+        let mut figure = Figure::new();
+        for (line, shape) in ["square", "diamond", "cross"].iter().enumerate() {
+            figure.add_points(&x, &y, shape).unwrap();
+            figure.set_line_text(line as i32, "marker", shape).unwrap();
+        }
+        figure.set_text("pointDrawing", "markers").unwrap();
+        let mut view = PlotView::new(figure);
+        let ctx = egui::Context::default();
+        let output = frame(&ctx, &mut view, vec![]);
+        let count =
+            |test: &dyn Fn(&Shape) -> bool| output.iter().filter(|c| test(&c.shape)).count();
+        assert!(count(&|s| matches!(s, Shape::Rect(_))) >= 50, "a square a point");
+        assert!(count(&|s| matches!(s, Shape::Path(_))) >= 50, "a diamond a point");
+        assert!(count(&|s| matches!(s, Shape::LineSegment { .. })) >= 100, "two bars a cross");
     }
 
     #[test]
