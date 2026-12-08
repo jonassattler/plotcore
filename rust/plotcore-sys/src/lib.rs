@@ -76,6 +76,7 @@ pub const PLOTCORE_POINTS: plotcore_kind = 1;
 pub const PLOTCORE_PATH: plotcore_kind = 2;
 pub const PLOTCORE_BINS: plotcore_kind = 3;
 pub const PLOTCORE_BAND: plotcore_kind = 4;
+pub const PLOTCORE_GRID: plotcore_kind = 5;
 
 pub type plotcore_appetite = c_int;
 pub const PLOTCORE_APPETITE_LOW: plotcore_appetite = 0;
@@ -390,6 +391,33 @@ unsafe extern "C" {
         count: i64,
         name: *const c_char,
         line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_add_grid(
+        figure: *mut plotcore_figure,
+        x: *const c_double,
+        x_count: i64,
+        y: *const c_double,
+        y_count: i64,
+        values: *const c_double,
+        name: *const c_char,
+        line: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_set_grid(
+        figure: *mut plotcore_figure,
+        line: i32,
+        x: *const c_double,
+        x_count: i64,
+        y: *const c_double,
+        y_count: i64,
+        values: *const c_double,
+    ) -> plotcore_status;
+    pub fn plotcore_set_grid_mask(
+        figure: *mut plotcore_figure,
+        line: i32,
+        mask: *const u8,
+        count: i64,
+        colour: plotcore_rgba,
+        hatch: i32,
     ) -> plotcore_status;
     pub fn plotcore_begin_points(
         figure: *mut plotcore_figure,

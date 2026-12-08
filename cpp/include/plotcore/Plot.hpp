@@ -109,6 +109,25 @@ public:
     int addBand(const double* low, const double* high, long long count, std::string name = {});
     [[nodiscard]] std::vector<BandStation> drawBand(int line,
                                                     const ColumnGrid& grid) const override;
+    /// A map: a value a node of `xCount` nodes along x by `yCount` along y,
+    /// copied in -- the nodes finite and ascending, each axis's as the
+    /// parameter's scale spaces them, and the values along x first (see
+    /// GridValues), NaN for none. Drawn as an image of tiles, each round its
+    /// node, coloured through the colour axis, and read as the value under the
+    /// pointer.
+    int addGrid(const double* x, long long xCount, const double* y, long long yCount,
+                const double* values, std::string name = {});
+    /// The map `line` in place: other nodes and values, the line's number,
+    /// name and settings kept -- a finer map replacing a coarser one. A mask
+    /// that no longer fits is dropped.
+    void setGrid(int line, const double* x, long long xCount, const double* y, long long yCount,
+                 const double* values);
+    /// Veil the tiles of the map `line` that `mask` marks, a flag a value, in
+    /// `colour` -- or hatch them in it -- as where a model extrapolates is
+    /// veiled; none clears it.
+    void setGridMask(int line, const std::uint8_t* mask, long long count, Rgba colour,
+                     bool hatch = false);
+    [[nodiscard]] std::optional<GridValues> drawGrid(int line) const override;
     [[nodiscard]] const std::vector<std::string>* pointLabels(int line) const override;
     [[nodiscard]] LineKind kind(int line) const override;
     void removeLine(int line);

@@ -556,9 +556,10 @@ void Figure::refresh()
         const LineKind kind = lines.kind(i);
         // A line on the colour axis is one value, and runs it as a scatter's
         // values do.
-        LineExtent values = kind == LineKind::Points ? lines.valueExtent(i) : LineExtent{};
+        const bool valued = kind == LineKind::Points || kind == LineKind::Grid;
+        LineExtent values = valued ? lines.valueExtent(i) : LineExtent{};
         if (const LineSettings own = lineSettings(i);
-            own.colourByValue && std::isfinite(own.colourValue)) {
+            !valued && own.colourByValue && std::isfinite(own.colourValue)) {
             values = LineExtent{true, own.colourValue, own.colourValue, own.colourValue > 0.0,
                                 own.colourValue > 0.0 ? own.colourValue : 0.0};
         }
@@ -1327,10 +1328,6 @@ bool Figure::barsOf(int index, const PlotLine& line, const PlotView& view, bool 
 
 // --- scatters ---------------------------------------------------------------------
 
-namespace {
-
-/// The colour axis's map: the ramp named, or viridis for a name that is not
-/// one, its stops turned round when it is reversed.
 std::vector<Rgba> colourStops(const FigureSettings& settings)
 {
     std::vector<Rgba> stops =
@@ -1340,6 +1337,8 @@ std::vector<Rgba> colourStops(const FigureSettings& settings)
     }
     return stops;
 }
+
+namespace {
 
 /// `each(k)` for every `k` below `count`, spread over the pool in pieces: what a
 /// frame works out of every point it draws -- where it is and what colour --
@@ -3060,6 +3059,20 @@ Scene Figure::compose(const SceneRequest& request)
                     dot.fill = marker.stroked() ? clear : entry.colour;
                 }
                 scene.over.push_back(dot);
+            }
+            else if (entry.kind == LineKind::Grid) {
+                // A map is its colours: the ramp's, low, middle and high, as
+                // three tiles.
+                const std::vector<Rgba> stops = colourStops(settings_);
+                const double tall = std::round(row * 0.6);
+                const double third = s.legendSwatch / 3.0;
+                for (int k = 0; k < 3; ++k) {
+                    Rgba tile = rampColor(stops, static_cast<double>(k) / 2.0);
+                    tile.alpha *= entry.colour.alpha;
+                    scene.over.push_back(boxed(PaneRect{left + third * static_cast<double>(k),
+                                                        middle - tall / 2.0, third, tall},
+                                               tile, clear, 0.0, Mark::Layer::Frame, 0.0));
+                }
             }
             else if (entry.kind == LineKind::Bins || entry.kind == LineKind::Band) {
                 // A bar: filled as the bars are, and edged in the line's

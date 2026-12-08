@@ -475,6 +475,30 @@ def test_a_band_is_an_area_between_two_curves_read_as_both():
         figure.add_band([0.0, 1.0], [1.0])
 
 
+def test_a_map_is_an_image_of_tiles_read_as_the_value_under_the_pointer():
+    figure = Figure()
+    values = np.arange(6.0).reshape(2, 3)
+    line = figure.add_grid([0.0, 1.0, 2.0], [0.0, 10.0], values, "map")
+    assert figure.line(line).kind == plotcore.LineKind.GRID
+    figure.settings["legend"] = False
+    figure.set_size(800, 500)
+    figure.set_grid_mask(line, values == 0.0, (0.5, 0.5, 0.5, 1.0), hatch=True)
+    drawn = figure.scene().lines[0]
+    assert drawn.kind == plotcore.LineKind.GRID
+    assert drawn.image is not None and not drawn.runs
+    x, y = figure.pixel_at(1.2, 9.0)
+    figure.hover(x, y)
+    reading = figure.scene().reading
+    assert reading.element == 4 and reading.value == 4.0 and reading.value_text
+    figure.set_grid(line, [0.0, 2.0], [0.0, 10.0], [[1.0, 2.0], [3.0, 4.0]])
+    figure.set_grid_mask(line, None)
+    assert figure.line(line).length == 4
+    with pytest.raises(ValueError):
+        figure.add_grid([0.0, 1.0], [0.0], np.zeros((2, 1)))
+    with pytest.raises(plotcore.Error):
+        figure.add_grid([1.0, 0.0], [0.0], [1.0, 2.0])
+
+
 def test_a_click_selects_the_point_under_it_and_the_selection_reads_back():
     x, y = cloud(400)
     figure = scatter_of(x, y)

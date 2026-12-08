@@ -180,16 +180,18 @@ enum
 
 /* What a line is: elements along the x the figure gives them, a scatter's
  * points, which each carry an x of their own, a path's, drawn as a stroke in
- * the order given, a histogram's bins, or a band between two curves along a
- * line's x. A path reaches a host as a line does, as runs; bins as an area and
- * its edge as runs; a band as an area alone. */
+ * the order given, a histogram's bins, a band between two curves along a
+ * line's x, or a map of values on a grid of nodes. A path reaches a host as a
+ * line does, as runs; bins as an area and its edge as runs; a band as an area
+ * alone; a map as an image, and as nothing to a host that asks for none. */
 typedef enum plotcore_kind
 {
     PLOTCORE_LINE = 0,
     PLOTCORE_POINTS = 1,
     PLOTCORE_PATH = 2,
     PLOTCORE_BINS = 3,
-    PLOTCORE_BAND = 4
+    PLOTCORE_BAND = 4,
+    PLOTCORE_GRID = 5
 } plotcore_kind;
 
 typedef enum plotcore_appetite
@@ -547,6 +549,35 @@ PLOTCORE_API plotcore_status plotcore_add_bins(plotcore_figure* figure, const do
 PLOTCORE_API plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low,
                                                const double* high, int64_t count, const char* name,
                                                int32_t* line);
+
+/* --- maps ------------------------------------------------------------------------- */
+
+/* Copy a map in: a value a node of `x_count` nodes along x by `y_count` along
+ * y, each axis's nodes finite and ascending -- spaced as the parameter's
+ * scale spaces them -- and the values along x first: the value at (x[i],
+ * y[j]) is values[j * x_count + i], NaN for none. Drawn as an image of tiles,
+ * each round its node and meeting the next half way to it as the axis places
+ * them, coloured through the colour axis (colourMap, colourLog, colourLow,
+ * colourHigh, colourBar) and NaN in colourMissing or not at all; read as the
+ * value under the pointer, the reading's element the node, j * x_count + i.
+ * It spans its nodes, and its outer tiles reach half a step past them. Named
+ * `name` (UTF-8, or null); its index is written to `line`. */
+PLOTCORE_API plotcore_status plotcore_add_grid(plotcore_figure* figure, const double* x,
+                                               int64_t x_count, const double* y, int64_t y_count,
+                                               const double* values, const char* name,
+                                               int32_t* line);
+/* The map `line` in place -- other nodes and values, its number, name and
+ * settings kept -- as a finer map replaces a coarser one in the same view.
+ * A mask that no longer fits is dropped. */
+PLOTCORE_API plotcore_status plotcore_set_grid(plotcore_figure* figure, int32_t line,
+                                               const double* x, int64_t x_count, const double* y,
+                                               int64_t y_count, const double* values);
+/* Veil the tiles of the map `line` that `mask` marks, a byte a value, nonzero
+ * marked, in `colour` -- or hatch them in it, when `hatch` is nonzero -- as
+ * where a model extrapolates is veiled. A null mask clears it. */
+PLOTCORE_API plotcore_status plotcore_set_grid_mask(plotcore_figure* figure, int32_t line,
+                                                    const uint8_t* mask, int64_t count,
+                                                    plotcore_rgba colour, int32_t hatch);
 
 /* What is under (px, py): the point of a scatter whose dot covers it, the
  * last drawn of any, or else the point or sample nearest it within `reach`

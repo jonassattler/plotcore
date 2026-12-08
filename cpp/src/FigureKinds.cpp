@@ -19,6 +19,17 @@
 // does not notice, and what keeps the walk's output down is thinning: a point
 // within half a device pixel of the last one drawn is not drawn, as the
 // stroke through it would not move.
+//
+// A map is the last, and the one that is not marks at all: 160 by 160 nodes
+// is 25 600 tiles, which as boxes would be a host painting 25 600 rectangles a
+// frame, so it is an image of the pane's device pixels, each the colour of the
+// tile its middle is in, as a dense scatter is an image (gridImage). A tile is
+// round its node and meets the next half way between them as the axis places
+// them, so a parameter on a logarithmic scale is spaced as its axis spaces it
+// and a tile is never a pixel off the node it is read as. It is read as the
+// value under the pointer -- egui_plot's map named only where the pointer was
+// -- and at the distance a pick reaches, so anything drawn over it that is
+// nearer is read instead.
 
 #include "plotcore/Figure.hpp"
 
@@ -27,7 +38,9 @@
 #include "plotcore/Projection.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -42,6 +55,15 @@ constexpr double kInfinity = std::numeric_limits<double>::infinity();
 // and no further, so a path that wanders off the pane is not a stroke out to
 // coordinates a host cannot hold.
 constexpr double kOverPixels = 8.0;
+
+// How near a map is to a pointer over one of its tiles, in pixels: as far as
+// a pick reaches, so that a line, a band or a point drawn over the map and any
+// nearer is the one read, and the map is read wherever nothing else is near.
+constexpr double kUnderReach = 12.0;
+
+// A hatch's stripes, in pixels: one this wide every this far along a row.
+constexpr double kHatchPeriod = 8.0;
+constexpr double kHatchWidth = 2.0;
 
 double squared(double value)
 {
@@ -402,7 +424,201 @@ void binsOnPane(const BinCounts& bins, const AxisMapping& xMap, const AxisMappin
     close();
 }
 
+/// Which node's tile `value` is in along one axis, or -1 for none.
+long long tileOf(const GridEdges& edges, double value)
+{
+    if (edges.edges.size() < 2 || !(value >= edges.edges.front()) ||
+        !(value < edges.edges.back())) {
+        return -1;
+    }
+    const auto above = std::upper_bound(edges.edges.begin(), edges.edges.end(), value);
+    return static_cast<long long>(above - edges.edges.begin()) - 1 +
+           static_cast<long long>(edges.first);
+}
+
+/// Four premultiplied bytes of `colour` at `opacity`.
+std::array<std::uint8_t, 4> premultiplied(const Rgba& colour, double opacity)
+{
+    const double alpha = std::clamp(colour.alpha * opacity, 0.0, 1.0);
+    const auto byte = [](double value) {
+        return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+    };
+    return {byte(colour.red * alpha), byte(colour.green * alpha), byte(colour.blue * alpha),
+            byte(alpha)};
+}
+
+/// `over` laid on `under`, both premultiplied.
+std::array<std::uint8_t, 4> laidOver(const std::array<std::uint8_t, 4>& over,
+                                     const std::array<std::uint8_t, 4>& under)
+{
+    std::array<std::uint8_t, 4> out{};
+    const int keep = 255 - over[3];
+    for (std::size_t c = 0; c < 4; ++c) {
+        out[c] = static_cast<std::uint8_t>(over[c] + (under[c] * keep + 127) / 255);
+    }
+    return out;
+}
+
+// A map as an image of the pane's device pixels that lie wholly inside it, each
+// the colour of the tile its middle is in -- `colourOf` a value, nothing for a
+// tile not drawn -- at `opacity`, its masked tiles veiled or hatched; nothing
+// where no tile is on the pane. A tile's edge is where a device pixel's middle
+// crosses it, so it moves a whole device pixel at a time, and a pixel is one
+// tile, never a blend of two: a map is read tile by tile.
+//
+// Each column of pixels is one tile along the axis across the pane and each
+// row one along the axis down it, so the tiles are found once a column and
+// once a row, and a pixel is two lookups; a tile's colour is worked out once
+// for each run of pixels it covers along a row.
+template<typename ColourOf>
+std::optional<PaneImage> gridImage(const GridValues& grid, const AxisMapping& xMap,
+                                   const AxisMapping& yMap, const PlotView& view,
+                                   const PlotView& pane, const PaneRect& area, double ratio,
+                                   double opacity, const ColourOf& colourOf)
+{
+    const std::size_t nx = grid.x.size();
+    if (grid.values.size() != nx * grid.y.size()) {
+        return std::nullopt;
+    }
+    const GridEdges xs = gridEdges(grid.x, view.xLog);
+    const GridEdges ys = gridEdges(grid.y, view.yLog);
+    if (xs.edges.size() < 2 || ys.edges.size() < 2) {
+        return std::nullopt;
+    }
+    const auto c0 = static_cast<long long>(std::ceil(area.x * ratio - 1e-9));
+    const auto c1 = static_cast<long long>(std::floor((area.x + area.width) * ratio + 1e-9));
+    const auto r0 = static_cast<long long>(std::ceil(area.y * ratio - 1e-9));
+    const auto r1 = static_cast<long long>(std::floor((area.y + area.height) * ratio + 1e-9));
+    if (c1 <= c0 || r1 <= r0) {
+        return std::nullopt;
+    }
+    // Across the pane is x, or y on a flipped one.
+    std::vector<long long> across(static_cast<std::size_t>(c1 - c0));
+    std::vector<long long> down(static_cast<std::size_t>(r1 - r0));
+    for (std::size_t c = 0; c < across.size(); ++c) {
+        const double px = (static_cast<double>(c0) + static_cast<double>(c) + 0.5) / ratio - area.x;
+        across[c] = pane.transposed
+                        ? tileOf(ys, yMap.valueAt(1.0 - uprightPoint(Point(px, 0.0), pane).y() /
+                                                            view.height))
+                        : tileOf(xs, xMap.valueAt(px / view.width));
+    }
+    for (std::size_t r = 0; r < down.size(); ++r) {
+        const double py = (static_cast<double>(r0) + static_cast<double>(r) + 0.5) / ratio - area.y;
+        down[r] =
+            pane.transposed
+                ? tileOf(xs, xMap.valueAt(uprightPoint(Point(0.0, py), pane).x() / view.width))
+                : tileOf(ys, yMap.valueAt(1.0 - py / view.height));
+    }
+    const auto inside = [](const std::vector<long long>& tiles, std::size_t& first,
+                           std::size_t& last) {
+        first = tiles.size();
+        last = 0;
+        for (std::size_t k = 0; k < tiles.size(); ++k) {
+            if (tiles[k] >= 0) {
+                first = std::min(first, k);
+                last = k;
+            }
+        }
+        return first < tiles.size();
+    };
+    std::size_t cf = 0;
+    std::size_t cl = 0;
+    std::size_t rf = 0;
+    std::size_t rl = 0;
+    if (!inside(across, cf, cl) || !inside(down, rf, rl)) {
+        return std::nullopt;
+    }
+    PaneImage picture;
+    picture.width = static_cast<int>(cl - cf + 1);
+    picture.height = static_cast<int>(rl - rf + 1);
+    picture.at = PaneRect{static_cast<double>(c0 + static_cast<long long>(cf)) / ratio,
+                          static_cast<double>(r0 + static_cast<long long>(rf)) / ratio,
+                          static_cast<double>(picture.width) / ratio,
+                          static_cast<double>(picture.height) / ratio};
+    picture.rgba.assign(
+        static_cast<std::size_t>(picture.width) * static_cast<std::size_t>(picture.height) * 4, 0);
+
+    // A hatch is diagonal stripes from the map's first corner, so that they
+    // move with the map rather than lie on the screen while it moves under
+    // them.
+    const bool masked = !grid.mask.empty() && grid.mask.size() == grid.values.size();
+    const std::array<std::uint8_t, 4> veil = premultiplied(grid.maskColour, opacity);
+    const long long period = std::max(3LL, std::llround(kHatchPeriod * ratio));
+    const long long stripe = std::max(1LL, std::llround(kHatchWidth * ratio));
+    Point corner(xMap.fractionOf(xs.edges.front()) * view.width,
+                 view.height - yMap.fractionOf(ys.edges.front()) * view.height);
+    if (pane.transposed) {
+        corner = transposedPoint(corner, pane);
+    }
+    const long long phase =
+        std::llround((corner.x() + area.x) * ratio) + std::llround((corner.y() + area.y) * ratio);
+
+    std::size_t last = grid.values.size();
+    std::array<std::uint8_t, 4> plain{};
+    std::array<std::uint8_t, 4> veiled{};
+    bool marked = false;
+    for (std::size_t r = rf; r <= rl; ++r) {
+        if (down[r] < 0) {
+            continue;
+        }
+        std::uint8_t* row =
+            picture.rgba.data() + (r - rf) * static_cast<std::size_t>(picture.width) * 4;
+        for (std::size_t c = cf; c <= cl; ++c) {
+            if (across[c] < 0) {
+                continue;
+            }
+            const auto ix = static_cast<std::size_t>(pane.transposed ? down[r] : across[c]);
+            const auto iy = static_cast<std::size_t>(pane.transposed ? across[c] : down[r]);
+            const std::size_t tile = iy * nx + ix;
+            if (tile != last) {
+                last = tile;
+                const std::optional<Rgba> colour = colourOf(grid.values[tile]);
+                plain = colour.has_value() ? premultiplied(*colour, opacity)
+                                           : std::array<std::uint8_t, 4>{};
+                marked = masked && grid.mask[tile] != 0;
+                veiled = laidOver(veil, plain);
+            }
+            bool over = marked;
+            if (over && grid.hatch) {
+                const long long along =
+                    c0 + static_cast<long long>(c) + r0 + static_cast<long long>(r) - phase;
+                over = ((along % period) + period) % period < stripe;
+            }
+            const std::array<std::uint8_t, 4>& paint = over ? veiled : plain;
+            std::copy(paint.begin(), paint.end(), row + (c - cf) * 4);
+        }
+    }
+    return picture;
+}
+
 } // namespace
+
+GridEdges gridEdges(std::span<const double> nodes, bool logarithmic)
+{
+    GridEdges out;
+    while (logarithmic && out.first < nodes.size() && !(nodes[out.first] > 0.0)) {
+        ++out.first;
+    }
+    const std::size_t n = nodes.size() - out.first;
+    if (n == 0) {
+        return out;
+    }
+    const auto place = [&](double value) { return logarithmic ? std::log10(value) : value; };
+    const auto value = [&](double at) { return logarithmic ? std::pow(10.0, at) : at; };
+    std::vector<double> at(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        at[i] = place(nodes[out.first + i]);
+    }
+    const double before = n > 1 ? (at[1] - at[0]) / 2.0 : 0.5;
+    const double after = n > 1 ? (at[n - 1] - at[n - 2]) / 2.0 : 0.5;
+    out.edges.reserve(n + 1);
+    out.edges.push_back(value(at[0] - before));
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        out.edges.push_back(value((at[i] + at[i + 1]) / 2.0));
+    }
+    out.edges.push_back(value(at[n - 1] + after));
+    return out;
+}
 
 void Figure::drawShape(int position, const PlotView& upright, const PlotView& pane,
                        const LineWindow& window, const Layout& lay, const SceneRequest& request,
@@ -418,11 +634,16 @@ void Figure::drawShape(int position, const PlotView& upright, const PlotView& pa
     const PlotView view = viewOf(upright, window);
 
     // What every kind has as a line has it: its colour, its strength -- solid
-    // on paper, as a line is -- and its width.
+    // on paper, as a line is -- and its width. A map is the ground under the
+    // lines rather than one of a bundle of them, whose strength is lines
+    // piling up: it is as strong as a line alone, and dims only when another
+    // is highlighted.
     const Rgba colour = lineColour(index, position);
-    double opacity = settings_.paper ? 1.0
-                                     : seriesOpacity(series, count, settings_.highlighted,
-                                                     settings_.bundle, settings_.dark);
+    const bool ground = drawn.kind == LineKind::Grid;
+    double opacity = settings_.paper
+                         ? 1.0
+                         : seriesOpacity(series, ground ? 1 : count, settings_.highlighted,
+                                         settings_.bundle, settings_.dark);
     double width =
         seriesWidth(series, settings_.highlighted, own.width > 0.0 ? own.width : s.lineWidth);
     if (own.emphasised) {
@@ -610,6 +831,27 @@ void Figure::drawShape(int position, const PlotView& upright, const PlotView& pa
                 points.insert(points.end(), ring.begin(), ring.end());
                 points.push_back(ring.front());
             }
+        }
+    }
+
+    if (drawn.kind == LineKind::Grid && want.images) {
+        if (const std::optional<GridValues> grid = source().drawGrid(index)) {
+            // Through the colour axis, whose window and map are found once:
+            // a value outside it, or none, in colourMissing, or not drawn.
+            double low = 0.0;
+            double high = 1.0;
+            const bool windowed = colourWindow(low, high);
+            const AxisMapping colours =
+                mappingOver(low, high, settings_.colourLog, settings_.colourLogBase);
+            const std::vector<Rgba> stops = colourStops(settings_);
+            const std::optional<Rgba> missing = settings_.colourMissing;
+            const auto colourOf = [&](double value) -> std::optional<Rgba> {
+                if (windowed && colours.usable && colours.draws(value)) {
+                    return rampColor(stops, std::clamp(colours.fractionOf(value), 0.0, 1.0));
+                }
+                return missing;
+            };
+            out.image = gridImage(*grid, xMap, yMap, view, pane, a, ratio, opacity, colourOf);
         }
     }
 
@@ -801,6 +1043,30 @@ std::optional<Figure::ShapePick> Figure::pickShape(int position, const PlotView&
         pick.xRange = Span{bins->edges[i], bins->edges[i + 1]};
         best = pick;
     }
+    if (drawn.kind == LineKind::Grid) {
+        // The tile under the pointer, read at its node as its value.
+        const std::optional<GridValues> grid = source().drawGrid(drawn.line);
+        if (!grid.has_value() || grid->values.size() != grid->x.size() * grid->y.size()) {
+            return std::nullopt;
+        }
+        const long long i =
+            tileOf(gridEdges(grid->x, view.xLog), xMap.valueAt(at.x() / view.width));
+        const long long j =
+            tileOf(gridEdges(grid->y, view.yLog), yMap.valueAt(1.0 - at.y() / view.height));
+        if (i < 0 || j < 0) {
+            return std::nullopt;
+        }
+        ShapePick pick;
+        pick.x = grid->x[static_cast<std::size_t>(i)];
+        pick.y = grid->y[static_cast<std::size_t>(j)];
+        const Point on = placeOn(position, pane, pick.x, pick.y);
+        pick.px = on.x();
+        pick.py = on.y();
+        pick.element = j * static_cast<long long>(grid->x.size()) + i;
+        pick.value = grid->values[static_cast<std::size_t>(pick.element)];
+        pick.distance = kUnderReach;
+        best = pick;
+    }
     return best;
 }
 
@@ -856,6 +1122,19 @@ std::optional<Span> Figure::shapeYWithin(int position, double low, double high) 
             if (!settings_.yLog && most >= least) {
                 least = std::min(least, 0.0);
                 most = std::max(most, 0.0);
+            }
+        }
+    }
+    if (drawn.kind == LineKind::Grid) {
+        // Every row's node, wherever a column of tiles is in the window: a map
+        // spans its nodes (Plot::setGrid says why).
+        if (const std::optional<GridValues> grid = source().drawGrid(drawn.line)) {
+            const GridEdges across = gridEdges(grid->x, settings_.xLog);
+            const GridEdges up = gridEdges(grid->y, settings_.yLog);
+            if (!across.edges.empty() && !up.edges.empty() && across.edges.back() >= low &&
+                across.edges.front() <= high) {
+                least = grid->y[up.first];
+                most = grid->y.back();
             }
         }
     }

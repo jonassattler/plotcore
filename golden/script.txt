@@ -780,3 +780,38 @@ reset
 style bandFill 0.5
 scene
 style bandFill 0.25
+
+# --- maps ---------------------------------------------------------------------------
+# A map of 40 by 30 nodes with holes in it, on the colour axis and its bar:
+# read on a tile, its holes drawn in colourMissing, veiled and hatched where
+# a mask says, replaced in place by a finer map that drops the mask, with a
+# line over it read where it is nearer, zoomed and flipped.
+clear
+grid 0 0.5 40 -5 0.25 30 map
+scene
+hover 320 200
+scene
+leave
+set_colour colourMissing 1 0 0 1
+scene
+grid_mask 0 1200 3 0.5 0.5 0.5 0.6 0
+scene
+grid_mask 0 1200 7 0.1 0.1 0.1 1 1
+scene
+grid_set 0 0 0.25 79 -5 0.125 59
+scene
+line ramp 40 -4 0.05 over
+line_index 1 0 0.5
+scene
+hover 400 230
+scene
+hover 395 333
+scene
+leave
+view 5 10 -3 0
+scene
+set_bool flipped 1
+reset
+scene
+set_bool flipped 0
+reset

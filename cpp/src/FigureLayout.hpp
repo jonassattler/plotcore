@@ -9,10 +9,34 @@
 
 #include "plotcore/Figure.hpp"
 
+#include <span>
 #include <string>
 #include <vector>
 
 namespace plotcore {
+
+/// The colour axis's map: the ramp named, or viridis for a name that is not
+/// one, its stops turned round when it is reversed.
+[[nodiscard]] std::vector<Rgba> colourStops(const FigureSettings& settings);
+
+// --- a map's tiles -------------------------------------------------------------
+
+/// Where a map's tiles meet along one axis.
+struct GridEdges
+{
+    /// The node the first tile is round: on a logarithmic axis the first
+    /// positive one, as a node at or below zero has no place there.
+    std::size_t first = 0;
+    /// One more than the tiles, ascending; none for no tile.
+    std::vector<double> edges;
+};
+
+/// The edges of the tiles round `nodes`: half way between each node and the
+/// next as the axis places them -- on a logarithmic axis, their geometric
+/// mean -- and as far past an outer node as the half step beside it, or half
+/// a unit (half a decade) for a node alone. What the figure draws, reads and
+/// picks a map by, so that each sees the same tiles.
+[[nodiscard]] GridEdges gridEdges(std::span<const double> nodes, bool logarithmic);
 
 // --- one line's own y ---------------------------------------------------------
 

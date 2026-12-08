@@ -22,6 +22,19 @@ from plotcore import Button, Figure, Layer, LineKind, MarkKind, Modifiers, Refer
 GOLDEN = Path(__file__).resolve().parents[2] / "golden"
 
 
+def _grid_of(words: List[str]):
+    """The nodes and values of README.md's map."""
+    x0, dx, nx, y0, dy, ny = (float(words[0]), float(words[1]), int(words[2]),
+                              float(words[3]), float(words[4]), int(words[5]))
+    xs = x0 + np.arange(nx, dtype=np.float64) * dx
+    ys = y0 + np.arange(ny, dtype=np.float64) * dy
+    values = np.empty((ny, nx))
+    for j in range(ny):
+        for i in range(nx):
+            values[j, i] = math.nan if (i * j) % 19 == 5 else float((i * 7 + j * 13) % 17)
+    return xs, ys, values
+
+
 def generate(words: List[str]) -> Tuple[np.ndarray, int]:
     """A generator of README.md and how many words it took."""
     kind, n = words[0], int(words[1])
@@ -189,12 +202,15 @@ def digest(figure: Figure, scene: plotcore.Scene, index: int) -> List[str]:
                     uy += float(line.marker_values[k][1])
             out.append(f"points {len(line.markers)} {_g(line.marker_radius)} {_g(mx)} {_g(my)}"
                        f" {_g(me)} " + " ".join(_g(c) for c in rgba) + f" {_g(ux)} {_g(uy)}")
-            if line.image is not None:
-                height, width = line.image.pixels.shape[:2]
-                covered = int((line.image.pixels[:, :, 3] >= 128).sum())
-                r = line.image.rect
-                out.append(f"image {width} {height} {_g(r.x)} {_g(r.y)} {_g(r.width)}"
-                           f" {_g(r.height)} {covered}")
+        if line.kind in (LineKind.POINTS, LineKind.GRID) and line.image is not None:
+            height, width = line.image.pixels.shape[:2]
+            covered = int((line.image.pixels[:, :, 3] >= 128).sum())
+            r = line.image.rect
+            out.append(f"image {width} {height} {_g(r.x)} {_g(r.y)} {_g(r.width)}"
+                       f" {_g(r.height)} {covered}")
+            if line.kind == LineKind.GRID:
+                sums = line.image.pixels.reshape(-1, 4).sum(axis=0, dtype=np.int64)
+                out.append("tiles " + " ".join(str(int(c)) for c in sums))
     for what, marks in (("under", scene.under), ("over", scene.over)):
         _marks(out, what, marks)
     for e in scene.legend:
@@ -279,6 +295,17 @@ def run(script: Path) -> List[str]:
             spread = float(w[1])
             low, used = generate(w[2:])
             figure.add_band(low, low + spread, _rest(line, 2 + used))
+        elif command in ("grid", "grid_set"):
+            at = 2 if command == "grid_set" else 1
+            xs, ys, values = _grid_of(w[at:at + 6])
+            if command == "grid":
+                figure.add_grid(xs, ys, values, _rest(line, 7))
+            else:
+                figure.set_grid(int(w[1]), xs, ys, values)
+        elif command == "grid_mask":
+            count, step = int(w[2]), int(w[3])
+            figure.set_grid_mask(int(w[1]), np.arange(count) % step == 0,
+                                 tuple(float(c) for c in w[4:8]), w[8] != "0")
         elif command == "point_values":
             figure.set_point_values(int(w[1]), generate(w[2:])[0])
         elif command == "point_colours":

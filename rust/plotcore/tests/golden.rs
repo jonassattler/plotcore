@@ -16,6 +16,22 @@ fn golden() -> PathBuf {
 }
 
 /// A generator of README.md, and how many words it took.
+/// README.md's map: its nodes and a value a node.
+fn grid_of(words: &[&str]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let number = |i: usize| -> f64 { words[i].parse().unwrap() };
+    let count = |i: usize| -> usize { words[i].parse().unwrap() };
+    let (nx, ny) = (count(2), count(5));
+    let xs: Vec<f64> = (0..nx).map(|i| number(0) + i as f64 * number(1)).collect();
+    let ys: Vec<f64> = (0..ny).map(|j| number(3) + j as f64 * number(4)).collect();
+    let mut values = Vec::with_capacity(nx * ny);
+    for j in 0..ny {
+        for i in 0..nx {
+            values.push(if (i * j) % 19 == 5 { f64::NAN } else { ((i * 7 + j * 13) % 17) as f64 });
+        }
+    }
+    (xs, ys, values)
+}
+
 fn generate(words: &[&str]) -> (Vec<f64>, usize) {
     let n: usize = words[1].parse().unwrap();
     let number = |i: usize| -> f64 { words[i].parse().unwrap() };
@@ -348,6 +364,8 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
                 g(ux),
                 g(uy)
             ));
+        }
+        if matches!(line.kind, LineKind::Points | LineKind::Grid) {
             if let Some(image) = &line.image {
                 let covered = image.rgba.chunks_exact(4).filter(|p| p[3] >= 128).count();
                 let r = &image.rect;
@@ -360,6 +378,13 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
                     g(r.width),
                     g(r.height)
                 ));
+                if line.kind == LineKind::Grid {
+                    let mut sums = [0u64; 4];
+                    for (k, byte) in image.rgba.iter().enumerate() {
+                        sums[k % 4] += u64::from(*byte);
+                    }
+                    out.push(format!("tiles {} {} {} {}", sums[0], sums[1], sums[2], sums[3]));
+                }
             }
         }
     }
@@ -503,6 +528,26 @@ fn run(script: &str) -> Vec<String> {
                 let (low, used) = generate(&w[2..]);
                 let high: Vec<f64> = low.iter().map(|v| v + spread).collect();
                 figure.add_band(&low, &high, rest(line, 2 + used)).map(|_| ())
+            }
+            "grid" => {
+                let (xs, ys, values) = grid_of(&w[1..7]);
+                figure.add_grid(&xs, &ys, &values, rest(line, 7)).map(|_| ())
+            }
+            "grid_set" => {
+                let (xs, ys, values) = grid_of(&w[2..8]);
+                figure.set_grid(index(w[1]), &xs, &ys, &values)
+            }
+            "grid_mask" => {
+                let count: usize = w[2].parse().unwrap();
+                let step: usize = w[3].parse().unwrap();
+                let mask: Vec<bool> = (0..count).map(|k| k % step == 0).collect();
+                let c: Vec<f64> = w[4..8].iter().map(|v| v.parse().unwrap()).collect();
+                figure.set_grid_mask(
+                    index(w[1]),
+                    Some(&mask),
+                    Rgba::new(c[0], c[1], c[2], c[3]),
+                    w[8] != "0",
+                )
             }
             "point_values" => figure.set_point_values(index(w[1]), Some(&generate(&w[2..]).0)),
             "point_colours" => {

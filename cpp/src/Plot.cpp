@@ -158,6 +158,14 @@ struct Plot::Line
     std::vector<double> pathY;
     std::vector<double> binEdges;
     std::vector<double> binCounts;
+    // A map's nodes, its values -- what they span kept in `values`, as a
+    // scatter's -- and its mask.
+    std::vector<double> gridX;
+    std::vector<double> gridY;
+    std::vector<double> gridValues;
+    std::vector<std::uint8_t> gridMask;
+    Rgba gridMaskColour;
+    bool gridHatch = false;
     /// A band's high curve; its low one is `pyramid`.
     LinePyramid upper;
 
@@ -233,8 +241,10 @@ long long Plot::pointDoubles() const
             held += (line->points.bytes() + static_cast<long long>(sizeof(double)) - 1) /
                     static_cast<long long>(sizeof(double));
         }
-        held += static_cast<long long>(line->pathX.size() + line->pathY.size() +
-                                       line->binEdges.size() + line->binCounts.size());
+        held +=
+            static_cast<long long>(line->pathX.size() + line->pathY.size() + line->binEdges.size() +
+                                   line->binCounts.size() + line->gridX.size() +
+                                   line->gridY.size() + line->gridValues.size());
     }
     return held;
 }
@@ -665,6 +675,113 @@ std::optional<BinCounts> Plot::drawBins(int line) const
     return BinCounts{held.binEdges, held.binCounts};
 }
 
+namespace {
+
+/// Whether `count` nodes from `nodes` are finite and ascending.
+bool ascendingNodes(const double* nodes, long long count)
+{
+    for (long long i = 0; i < count; ++i) {
+        if (!std::isfinite(nodes[i]) || (i > 0 && !(nodes[i] > nodes[i - 1]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+void Plot::setGrid(int line, const double* x, long long xCount, const double* y, long long yCount,
+                   const double* values)
+{
+    Line& held = at(line);
+    if (held.kind != LineKind::Grid) {
+        throw std::logic_error("plotcore::Plot: only a map is a grid of values");
+    }
+    if (xCount < 0 || yCount < 0) {
+        throw std::invalid_argument("plotcore::Plot: a map has no fewer than no nodes");
+    }
+    const long long count = xCount * yCount;
+    if ((xCount > 0 && x == nullptr) || (yCount > 0 && y == nullptr) ||
+        (count > 0 && values == nullptr)) {
+        throw std::invalid_argument("plotcore::Plot: a map needs its nodes and its values");
+    }
+    if (!ascendingNodes(x, xCount) || !ascendingNodes(y, yCount)) {
+        throw std::invalid_argument("plotcore::Plot: a map's nodes are finite and ascending");
+    }
+    held.gridX.assign(x, x + xCount);
+    held.gridY.assign(y, y + yCount);
+    held.gridValues.assign(values, values + count);
+    if (held.gridMask.size() != held.gridValues.size()) {
+        held.gridMask.clear();
+    }
+    held.length = count;
+    // What the nodes span, and not the tiles round them, which reach half a
+    // step past the outer ones. A map over a model's inputs has its outer
+    // nodes on the inputs' bounds, which are what its axes are to span; and
+    // a finer map over the same inputs spans the same, so it replaces a
+    // coarser one in the same view -- the view is held as a share of what the
+    // lines span, and a map's tiles would have moved it by half the coarser
+    // step. A host that wants every tile whole fits them in (fitXLow, ...).
+    held.pointY = count > 0 ? extentOf(held.gridY) : LineExtent{};
+    held.pointX = count > 0 ? Span{x[0], x[xCount - 1]} : Span{0.0, 0.0};
+    held.pointXPositive = 0.0;
+    for (long long i = 0; count > 0 && i < xCount; ++i) {
+        if (x[i] > 0.0) {
+            held.pointXPositive = x[i];
+            break;
+        }
+    }
+    held.values = extentOf(held.gridValues);
+    held.finished = true;
+    held.forget();
+}
+
+int Plot::addGrid(const double* x, long long xCount, const double* y, long long yCount,
+                  const double* values, std::string name)
+{
+    auto line = std::make_unique<Line>();
+    line->name = std::move(name);
+    line->kind = LineKind::Grid;
+    lines_.push_back(std::move(line));
+    try {
+        setGrid(lineCount() - 1, x, xCount, y, yCount, values);
+    }
+    catch (...) {
+        lines_.pop_back();
+        throw;
+    }
+    fitAll();
+    return lineCount() - 1;
+}
+
+void Plot::setGridMask(int line, const std::uint8_t* mask, long long count, Rgba colour, bool hatch)
+{
+    Line& held = at(line);
+    if (held.kind != LineKind::Grid) {
+        throw std::logic_error("plotcore::Plot: only a map's tiles are masked");
+    }
+    if (mask == nullptr || count <= 0) {
+        held.gridMask.clear();
+        return;
+    }
+    if (count != static_cast<long long>(held.gridValues.size())) {
+        throw std::invalid_argument("plotcore::Plot: a mask is a flag a value of the map");
+    }
+    held.gridMask.assign(mask, mask + count);
+    held.gridMaskColour = colour;
+    held.gridHatch = hatch;
+}
+
+std::optional<GridValues> Plot::drawGrid(int line) const
+{
+    const Line& held = at(line);
+    if (held.kind != LineKind::Grid) {
+        return std::nullopt;
+    }
+    return GridValues{held.gridX,    held.gridY,          held.gridValues,
+                      held.gridMask, held.gridMaskColour, held.gridHatch};
+}
+
 LineKind Plot::kind(int line) const
 {
     return at(line).kind;
@@ -675,6 +792,9 @@ LineExtent Plot::valueExtent(int line) const
     // Points that carry colours of their own are not coloured by their values,
     // and run no colour axis over them.
     const Line& held = at(line);
+    if (held.kind == LineKind::Grid) {
+        return held.values;
+    }
     return held.kind == LineKind::Points && !held.points.values.empty() && held.points.rgba.empty()
                ? held.values
                : LineExtent{};
@@ -852,6 +972,12 @@ std::optional<Point> Plot::sampleAt(int line, long long element) const
         return std::isfinite(low) && std::isfinite(high) && std::isfinite(x)
                    ? std::optional<Point>(Point(x, (low + high) / 2.0))
                    : std::nullopt;
+    }
+    if (held.kind == LineKind::Grid) {
+        // Its node, the middle of its tile.
+        const auto across = static_cast<long long>(held.gridX.size());
+        return Point(held.gridX[static_cast<std::size_t>(element % across)],
+                     held.gridY[static_cast<std::size_t>(element / across)]);
     }
     if (held.kind == LineKind::Bins) {
         // The middle of the bin's top, as its edges' mean: where a ring round

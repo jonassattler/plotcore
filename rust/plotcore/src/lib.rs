@@ -89,6 +89,23 @@ fn c_string(text: &str) -> Result<CString> {
     })
 }
 
+/// Whether a map's values are one a node, which the C side cannot see.
+fn grid_fits(x: &[f64], y: &[f64], values: &[f64]) -> Result<()> {
+    if x.len().checked_mul(y.len()) == Some(values.len()) {
+        return Ok(());
+    }
+    Err(Error {
+        status: Status::Argument,
+        message: format!(
+            "a map of {} by {} nodes has {} values, not {}",
+            x.len(),
+            y.len(),
+            x.len().saturating_mul(y.len()),
+            values.len()
+        ),
+    })
+}
+
 /// A string the C side copies out: asked its length, then asked again.
 fn copied(
     mut call: impl FnMut(*mut c_char, i64, *mut i64) -> sys::plotcore_status,
@@ -333,8 +350,9 @@ pub struct Chrome {
 
 /// What a line is: elements along the figure's x, a scatter's points, a
 /// path's, drawn as a stroke in the order given -- which reaches a host as a
-/// line does, as runs -- a histogram's bins, an area and its edge, or a band
-/// between two curves along a line's x, an area alone.
+/// line does, as runs -- a histogram's bins, an area and its edge, a band
+/// between two curves along a line's x, an area alone, or a map of values on a
+/// grid of nodes, an image.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineKind {
     #[default]
@@ -343,6 +361,7 @@ pub enum LineKind {
     Path,
     Bins,
     Band,
+    Grid,
 }
 
 impl LineKind {
@@ -352,6 +371,7 @@ impl LineKind {
             sys::PLOTCORE_PATH => LineKind::Path,
             sys::PLOTCORE_BINS => LineKind::Bins,
             sys::PLOTCORE_BAND => LineKind::Band,
+            sys::PLOTCORE_GRID => LineKind::Grid,
             _ => LineKind::Line,
         }
     }
@@ -1189,6 +1209,77 @@ impl Figure {
             )
         })?;
         Ok(line)
+    }
+
+    /// Copy a map in: a value a node of the grid `x` by `y`, each axis's nodes
+    /// finite and ascending, and the values along x first -- the value at
+    /// (x[i], y[j]) is values[j * x.len() + i], a row a y -- NaN for none.
+    /// Drawn as an image of tiles round the nodes, coloured through the colour
+    /// axis, and read as the value under the pointer. Its index, among the
+    /// lines.
+    pub fn add_grid(&mut self, x: &[f64], y: &[f64], values: &[f64], name: &str) -> Result<i32> {
+        grid_fits(x, y, values)?;
+        let name = c_string(name)?;
+        let mut line = -1;
+        // SAFETY: each slice is as long as its count, and copied in the call.
+        check(unsafe {
+            sys::plotcore_add_grid(
+                self.raw(),
+                x.as_ptr(),
+                x.len() as i64,
+                y.as_ptr(),
+                y.len() as i64,
+                values.as_ptr(),
+                name.as_ptr(),
+                &mut line,
+            )
+        })?;
+        Ok(line)
+    }
+
+    /// The map `line` in place, other nodes and values -- as a finer map
+    /// replaces a coarser one, in the same view. A mask that no longer fits is
+    /// dropped.
+    pub fn set_grid(&mut self, line: i32, x: &[f64], y: &[f64], values: &[f64]) -> Result<()> {
+        grid_fits(x, y, values)?;
+        // SAFETY: each slice is as long as its count, and copied in the call.
+        check(unsafe {
+            sys::plotcore_set_grid(
+                self.raw(),
+                line,
+                x.as_ptr(),
+                x.len() as i64,
+                y.as_ptr(),
+                y.len() as i64,
+                values.as_ptr(),
+            )
+        })
+    }
+
+    /// Veil the tiles of the map `line` that `mask` marks, a flag a value, in
+    /// `colour` -- or hatch them in it -- as where a model extrapolates is
+    /// veiled; `None` clears it.
+    pub fn set_grid_mask(
+        &mut self,
+        line: i32,
+        mask: Option<&[bool]>,
+        colour: Rgba,
+        hatch: bool,
+    ) -> Result<()> {
+        let bytes: Vec<u8> =
+            mask.map_or_else(Vec::new, |m| m.iter().map(|&d| u8::from(d)).collect());
+        let pointer = if mask.is_some() { bytes.as_ptr() } else { std::ptr::null() };
+        // SAFETY: copied.
+        check(unsafe {
+            sys::plotcore_set_grid_mask(
+                self.raw(),
+                line,
+                pointer,
+                bytes.len() as i64,
+                colour.into(),
+                i32::from(hatch),
+            )
+        })
     }
 
     /// A scatter that arrives in pieces: `append_points`, then `finish_line`.
@@ -2436,6 +2527,30 @@ mod tests {
         assert_eq!(reading.element, 40);
         assert_eq!(reading.y_text, "4\u{2013}6");
         assert!(figure.add_band(&[0.0, 1.0], &[1.0], "short").is_err());
+    }
+
+    #[test]
+    fn a_map_is_an_image_of_tiles_read_as_the_value_under_the_pointer() {
+        let mut figure = Figure::new();
+        let values = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+        let line = figure.add_grid(&[0.0, 1.0, 2.0], &[0.0, 10.0], &values, "map").unwrap();
+        assert_eq!(figure.line_kind(line), LineKind::Grid);
+        figure.set_size(800.0, 500.0, 1.0).unwrap();
+        figure.set_bool("legend", false).unwrap();
+        let mask = [true, false, false, false, false, false];
+        figure.set_grid_mask(line, Some(&mask), Rgba::new(0.5, 0.5, 0.5, 1.0), true).unwrap();
+        let scene = figure.scene().unwrap();
+        assert_eq!(scene.lines[0].kind, LineKind::Grid);
+        assert!(scene.lines[0].image.is_some() && scene.lines[0].runs.is_empty());
+        let [x, y] = figure.pixel_at(1.2, 9.0, None).unwrap();
+        figure.hover(x, y).unwrap();
+        let reading = figure.scene().unwrap().reading.unwrap();
+        assert_eq!(reading.element, 4);
+        assert_eq!(reading.value, 4.0);
+        figure.set_grid(line, &[0.0, 2.0], &[0.0, 10.0], &[1.0, 2.0, 3.0, 4.0]).unwrap();
+        figure.set_grid_mask(line, None, Rgba::default(), false).unwrap();
+        assert!(figure.add_grid(&[0.0, 1.0], &[0.0], &[1.0], "short").is_err());
+        assert!(figure.add_grid(&[1.0, 0.0], &[0.0], &[1.0, 2.0], "back").is_err());
     }
 
     #[test]

@@ -750,7 +750,9 @@ struct DrawnLine
     std::vector<long long> markerElements;
     /// ...and where, in the data's own units, for the host `values` is for.
     std::vector<Point> markerValues;
-    /// A scatter drawn as an image of the pane, in place of markers.
+    /// A scatter drawn as an image of the pane, in place of markers; a map,
+    /// which is never drawn otherwise -- a host that asks for no images is
+    /// handed nothing of one.
     std::optional<PaneImage> image;
     /// An area -- a histogram's bars, a band -- filled in `fill`, under every line: a
     /// host paints every line's area first, and then every line. As
@@ -1336,7 +1338,7 @@ private:
         Span x;
         double xPositive = 0.0;
         LineKind kind = LineKind::Line;
-        /// A scatter's values, which the colour axis runs over.
+        /// A scatter's values or a map's, which the colour axis runs over.
         LineExtent values;
     };
     std::vector<Drawn> drawn_;

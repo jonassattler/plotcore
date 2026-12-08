@@ -21,6 +21,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace plotcore;
@@ -184,7 +185,8 @@ static_assert(static_cast<int>(LineKind::Line) == PLOTCORE_LINE &&
               static_cast<int>(LineKind::Points) == PLOTCORE_POINTS &&
               static_cast<int>(LineKind::Path) == PLOTCORE_PATH &&
               static_cast<int>(LineKind::Bins) == PLOTCORE_BINS &&
-              static_cast<int>(LineKind::Band) == PLOTCORE_BAND);
+              static_cast<int>(LineKind::Band) == PLOTCORE_BAND &&
+              static_cast<int>(LineKind::Grid) == PLOTCORE_GRID);
 
 bool isRamp(std::string_view name)
 {
@@ -796,6 +798,83 @@ plotcore_status plotcore_add_band(plotcore_figure* figure, const double* low, co
         if (line != nullptr) {
             *line = index;
         }
+        return PLOTCORE_OK;
+    });
+}
+
+namespace {
+
+/// Why a map's nodes and values will not do, or nothing when they will.
+const char* gridFault(const double* x, int64_t xCount, const double* y, int64_t yCount,
+                      const double* values)
+{
+    if (xCount < 0 || yCount < 0 || (xCount > 0 && x == nullptr) || (yCount > 0 && y == nullptr) ||
+        (xCount > 0 && yCount > 0 && values == nullptr)) {
+        return "a map needs its nodes and its values";
+    }
+    if (yCount > 0 && xCount > std::numeric_limits<int64_t>::max() / yCount) {
+        return "a map of more values than can be counted";
+    }
+    for (const auto& [nodes, count] : {std::pair{x, xCount}, std::pair{y, yCount}}) {
+        for (int64_t i = 0; i < count; ++i) {
+            if (!std::isfinite(nodes[i]) || (i > 0 && !(nodes[i] > nodes[i - 1]))) {
+                return "a map's nodes are finite and ascending";
+            }
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+plotcore_status plotcore_add_grid(plotcore_figure* figure, const double* x, int64_t x_count,
+                                  const double* y, int64_t y_count, const double* values,
+                                  const char* name, int32_t* line)
+{
+    PLOTCORE_NEED(figure)
+    if (const char* fault = gridFault(x, x_count, y, y_count, values)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, fault);
+    }
+    return guarded([&] {
+        const int index = figure->figure.plot().addGrid(x, x_count, y, y_count, values,
+                                                        name != nullptr ? name : "");
+        if (line != nullptr) {
+            *line = index;
+        }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_grid(plotcore_figure* figure, int32_t line, const double* x,
+                                  int64_t x_count, const double* y, int64_t y_count,
+                                  const double* values)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (figure->figure.plot().kind(line) != LineKind::Grid) {
+        return fail(PLOTCORE_ERROR_STATE, "only a map is a grid of values");
+    }
+    if (const char* fault = gridFault(x, x_count, y, y_count, values)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, fault);
+    }
+    return guarded([&] {
+        figure->figure.plot().setGrid(line, x, x_count, y, y_count, values);
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_set_grid_mask(plotcore_figure* figure, int32_t line, const uint8_t* mask,
+                                       int64_t count, plotcore_rgba colour, int32_t hatch)
+{
+    PLOTCORE_NEED_LINE(figure, line)
+    if (figure->figure.plot().kind(line) != LineKind::Grid) {
+        return fail(PLOTCORE_ERROR_STATE, "only a map's tiles are masked");
+    }
+    if (mask != nullptr && count > 0 && count != figure->figure.plot().length(line)) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "a mask is a flag a value of the map");
+    }
+    return guarded([&] {
+        figure->figure.plot().setGridMask(line, mask, mask != nullptr ? count : 0, colourOf(colour),
+                                          hatch != 0);
         return PLOTCORE_OK;
     });
 }

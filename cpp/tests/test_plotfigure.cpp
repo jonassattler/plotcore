@@ -9,6 +9,7 @@
 
 #include "plotcore/Figure.hpp"
 #include "plotcore/Format.hpp"
+#include "plotcore/Palettes.hpp"
 #include "plotcore/Plot.hpp"
 #include "plotcore/Ticks.hpp"
 
@@ -6330,4 +6331,285 @@ TEST_CASE("a band runs along a line's x: its own time, and a time that doubles b
     CHECK(doubled.lines.front().ringValues.front().size() == 8);
     CHECK_THROWS_AS(figure.plot().setLineReader(0, LineReader{}), std::logic_error);
     CHECK(figure.plot().sampleAt(0, 1) == std::optional<Point>(Point(30.0, 2.0)));
+}
+
+// --- maps ---------------------------------------------------------------------------
+
+namespace {
+
+/// A figure of one map of `nx` by `ny` nodes, x from 0 by 1 and y from 0 by
+/// 2, the value at (i, j) being i + 10 j, with no legend.
+Figure mapOf(int nx, int ny)
+{
+    std::vector<double> xs(static_cast<std::size_t>(nx));
+    std::vector<double> ys(static_cast<std::size_t>(ny));
+    std::vector<double> values;
+    for (int i = 0; i < nx; ++i) {
+        xs[static_cast<std::size_t>(i)] = i;
+    }
+    for (int j = 0; j < ny; ++j) {
+        ys[static_cast<std::size_t>(j)] = 2.0 * j;
+        for (int i = 0; i < nx; ++i) {
+            values.push_back(i + 10.0 * j);
+        }
+    }
+    Figure figure;
+    figure.plot().addGrid(xs.data(), nx, ys.data(), ny, values.data(), "map");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.legend = false;
+    figure.setSettings(settings);
+    return figure;
+}
+
+/// The four bytes of `image` at the pane point `at`, or none off it.
+std::optional<std::array<int, 4>> pixelOf(const PaneImage& image, Point at, double ratio = 1.0)
+{
+    const auto c = static_cast<long long>(std::floor((at.x() - image.at.x) * ratio));
+    const auto r = static_cast<long long>(std::floor((at.y() - image.at.y) * ratio));
+    if (c < 0 || r < 0 || c >= image.width || r >= image.height) {
+        return std::nullopt;
+    }
+    const std::size_t k = (static_cast<std::size_t>(r) * static_cast<std::size_t>(image.width) +
+                           static_cast<std::size_t>(c)) *
+                          4;
+    return std::array<int, 4>{image.rgba[k], image.rgba[k + 1], image.rgba[k + 2],
+                              image.rgba[k + 3]};
+}
+
+/// What `colour` is as premultiplied bytes.
+std::array<int, 4> bytesOf(const Rgba& colour)
+{
+    const auto byte = [](double value) { return static_cast<int>(std::lround(value * 255.0)); };
+    return {byte(colour.red * colour.alpha), byte(colour.green * colour.alpha),
+            byte(colour.blue * colour.alpha), byte(colour.alpha)};
+}
+
+} // namespace
+
+TEST_CASE("a map is an image of tiles round its nodes, coloured through the colour axis",
+          "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    CHECK(figure.plot().kind(0) == LineKind::Grid);
+    CHECK(figure.plot().length(0) == 12);
+    // It spans its nodes, and its outer tiles reach half a step past them.
+    const Scene scene = figure.scene();
+    CHECK(scene.x.low == 0.0);
+    CHECK(scene.x.high == 3.0);
+    CHECK(scene.y.low <= 0.0);
+    CHECK(scene.y.high >= 4.0);
+    const DrawnLine& map = scene.lines.front();
+    CHECK(map.kind == LineKind::Grid);
+    REQUIRE(map.image.has_value());
+    CHECK(map.runs.empty());
+    CHECK(map.markers.empty());
+    // The colour axis runs over the values, 0 to 23, and its bar is drawn.
+    REQUIRE(scene.colourAxis.has_value());
+    CHECK(scene.colourAxis->window.low == 0.0);
+    CHECK(scene.colourAxis->window.high == 23.0);
+    const std::vector<Rgba> viridis = ramp("viridis").value();
+    const auto at = [&](double x, double y) {
+        return pixelOf(*map.image, figure.pixelAt(x, y).value());
+    };
+    // The nodes on the pane's corners are on its edge: their tiles are read
+    // just inside it.
+    CHECK(at(0.2, 0.2) == bytesOf(rampColor(viridis, 0.0)));
+    CHECK(at(2.8, 3.8) == bytesOf(rampColor(viridis, 1.0)));
+    // Each tile is one colour to its edge, half way to the next node.
+    CHECK(at(1.45, 2.9) == bytesOf(rampColor(viridis, 11.0 / 23.0)));
+    CHECK(at(1.55, 3.1) == bytesOf(rampColor(viridis, 22.0 / 23.0)));
+    // Nothing past the outer tiles, which reach half a step past the nodes.
+    FigureSettings wider = figure.settings();
+    wider.fitXLow = -1.0;
+    wider.fitXHigh = 4.0;
+    wider.fitYLow = -2.0;
+    wider.fitYHigh = 6.0;
+    figure.setSettings(wider);
+    figure.resetView();
+    const Scene wide = figure.scene();
+    const auto past = pixelOf(*wide.lines.front().image, figure.pixelAt(-0.7, 0.0).value());
+    CHECK((!past.has_value() || (*past)[3] == 0));
+    CHECK(pixelOf(*wide.lines.front().image, figure.pixelAt(-0.3, 0.0).value()) ==
+          bytesOf(rampColor(viridis, 0.0)));
+    // A host that asks for no images is handed nothing of it.
+    SceneRequest request;
+    request.geometry.images = false;
+    CHECK_FALSE(figure.scene(request).lines.front().image.has_value());
+}
+
+TEST_CASE("a map's NaN is not drawn, or drawn in colourMissing", "[grid][figure]")
+{
+    const double xs[] = {0.0, 1.0};
+    const double ys[] = {0.0, 1.0};
+    const double values[] = {1.0, std::numeric_limits<double>::quiet_NaN(), 2.0, 3.0};
+    Figure figure;
+    figure.plot().addGrid(xs, 2, ys, 2, values, "holes");
+    figure.setSize(800.0, 500.0);
+    const auto hole = [&] {
+        const Scene scene = figure.scene();
+        return pixelOf(*scene.lines.front().image, figure.pixelAt(0.8, 0.2).value()).value();
+    };
+    CHECK(hole() == std::array<int, 4>{0, 0, 0, 0});
+    FigureSettings settings = figure.settings();
+    settings.colourMissing = Rgba::of(1.0, 0.0, 0.0, 1.0);
+    figure.setSettings(settings);
+    CHECK(hole() == std::array<int, 4>{255, 0, 0, 255});
+}
+
+TEST_CASE("on a logarithmic axis a map's tiles meet at the nodes' geometric means",
+          "[grid][figure]")
+{
+    const double xs[] = {-1.0, 1.0, 10.0, 100.0};
+    const double ys[] = {0.0, 1.0};
+    const double values[] = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0};
+    Figure figure;
+    figure.plot().addGrid(xs, 4, ys, 2, values, "logarithmic");
+    figure.setSize(800.0, 500.0);
+    FigureSettings settings = figure.settings();
+    settings.xLog = true;
+    settings.xLogBase = 10.0;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene scene = figure.scene();
+    CHECK(scene.x.low == Approx(1.0));
+    CHECK(scene.x.high == Approx(100.0));
+    // The node at or below zero has no tile there; the one at 10 is as wide as
+    // the one at 100 on the pane.
+    const Point one = figure.pixelAt(1.0, 0.0).value();
+    const Point ten = figure.pixelAt(10.0, 0.0).value();
+    const Point hundred = figure.pixelAt(100.0, 0.0).value();
+    CHECK(ten.x() - one.x() == Approx(hundred.x() - ten.x()));
+    // Each tile ends half way, on the pane, to the next node.
+    const DrawnLine& map = scene.lines.front();
+    REQUIRE(map.image.has_value());
+    const Point justBefore = figure.pixelAt(std::sqrt(10.0), 0.0).value();
+    const auto colourAt = [&](double dx) {
+        return pixelOf(*map.image, Point(justBefore.x() + dx, justBefore.y())).value();
+    };
+    CHECK(colourAt(-1.0) != colourAt(1.0));
+    CHECK(colourAt(-1.0) == colourAt(-20.0));
+    CHECK(colourAt(1.0) == colourAt(20.0));
+    figure.hover(ten.x(), ten.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.element == 2);
+    CHECK(read.reading.value == 2.0);
+}
+
+TEST_CASE("a map is read as the value under the pointer, and a line over it where nearer",
+          "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    const double lineY[] = {5.0, 5.0, 5.0, 5.0};
+    figure.plot().addLine(lineY, 4, "over");
+    figure.resetView();
+    (void)figure.scene();
+    const Point tile = figure.pixelAt(2.2, 2.3).value();
+    figure.hover(tile.x(), tile.y());
+    const Scene read = figure.scene();
+    REQUIRE(read.reading.valid);
+    CHECK(read.reading.line == 0);
+    CHECK(read.reading.element == 1 * 4 + 2);
+    CHECK(read.reading.x == 2.0);
+    CHECK(read.reading.y == 2.0);
+    CHECK(read.reading.value == 12.0);
+    CHECK_FALSE(read.reading.valueText.empty());
+    // Near the line over the map, the line is read.
+    const Point near = figure.pixelAt(2.0, 5.0).value();
+    figure.hover(near.x(), near.y() + 4.0);
+    CHECK(figure.scene().reading.line == 1);
+    // A window of x fits y to every row of tiles.
+    figure.leave();
+    figure.setXView(1.0, 2.0);
+    const Scene fitted = figure.scene();
+    CHECK(fitted.y.low <= 0.0);
+    CHECK(fitted.y.high >= 4.0);
+    CHECK(figure.plot().sampleAt(0, 6) == std::optional<Point>(Point(2.0, 2.0)));
+}
+
+TEST_CASE("a finer map replaces a coarser one in place, and a mask veils or hatches its tiles",
+          "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    LineSettings own = figure.lineSettings(0);
+    own.width = 3.0;
+    figure.setLineSettings(0, own);
+    std::vector<std::uint8_t> mask(12, 0);
+    mask[0] = 1;
+    const Rgba grey = Rgba::of(0.5, 0.5, 0.5, 1.0);
+    figure.plot().setGridMask(0, mask.data(), 12, grey, false);
+    (void)figure.scene();
+    const Point corner = figure.pixelAt(0.2, 0.2).value();
+    const auto first = [&](const Scene& scene) {
+        return pixelOf(*scene.lines.front().image, corner).value();
+    };
+    CHECK(first(figure.scene()) == bytesOf(grey));
+    CHECK_THROWS_AS(figure.plot().setGridMask(0, mask.data(), 5, grey), std::invalid_argument);
+    // Hatched: stripes in the mask's colour across the tile, and the tile's
+    // own colour between them.
+    figure.plot().setGridMask(0, mask.data(), 12, grey, true);
+    const Scene hatched = figure.scene();
+    const PaneImage& image = *hatched.lines.front().image;
+    int striped = 0;
+    int bare = 0;
+    for (int dx = -6; dx <= 6; ++dx) {
+        const std::array<int, 4> p = pixelOf(image, Point(corner.x() + dx, corner.y())).value();
+        striped += p == bytesOf(grey) ? 1 : 0;
+        bare += p == bytesOf(rampColor(ramp("viridis").value(), 0.0)) ? 1 : 0;
+    }
+    CHECK(striped >= 2);
+    CHECK(bare >= 6);
+    // Over the same nodes' span, the view and the settings stay, and the mask
+    // that no longer fits goes.
+    figure.setViewRange(0.5, 2.5, 0.5, 3.5);
+    std::vector<double> xs(8);
+    std::vector<double> ys(6);
+    std::vector<double> values(48, 1.0);
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        xs[i] = static_cast<double>(i) * 3.0 / 7.0;
+    }
+    for (std::size_t j = 0; j < ys.size(); ++j) {
+        ys[j] = static_cast<double>(j) * 4.0 / 5.0;
+    }
+    xs.back() = 3.0;
+    ys.back() = 4.0;
+    figure.plot().setGrid(0, xs.data(), 8, ys.data(), 6, values.data());
+    const Scene finer = figure.scene();
+    CHECK(finer.x.low == 0.5);
+    CHECK(finer.x.high == 2.5);
+    CHECK(figure.plot().length(0) == 48);
+    CHECK(figure.plot().name(0) == "map");
+    CHECK(figure.lineSettings(0).width == 3.0);
+    CHECK(figure.plot().drawGrid(0)->mask.empty());
+    CHECK_THROWS_AS(figure.plot().setGrid(0, xs.data(), 8, ys.data(), 6, nullptr),
+                    std::invalid_argument);
+    const double back[] = {1.0, 0.0};
+    CHECK_THROWS_AS(figure.plot().setGrid(0, back, 2, ys.data(), 1, values.data()),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(figure.plot().setLineTime(0, xs.data(), 8), std::logic_error);
+}
+
+TEST_CASE("a map on a flipped pane is turned with it", "[grid][figure]")
+{
+    Figure figure = mapOf(4, 3);
+    FigureSettings settings = figure.settings();
+    settings.flipped = true;
+    figure.setSettings(settings);
+    figure.resetView();
+    const Scene scene = figure.scene();
+    const DrawnLine& map = scene.lines.front();
+    REQUIRE(map.image.has_value());
+    const std::vector<Rgba> viridis = ramp("viridis").value();
+    const auto at = [&](double x, double y) {
+        return pixelOf(*map.image, figure.pixelAt(x, y).value());
+    };
+    CHECK(at(0.2, 0.2) == bytesOf(rampColor(viridis, 0.0)));
+    CHECK(at(2.8, 0.2) == bytesOf(rampColor(viridis, 3.0 / 23.0)));
+    CHECK(at(0.2, 3.8) == bytesOf(rampColor(viridis, 20.0 / 23.0)));
+    // Its tiles' x runs down the pane.
+    CHECK(figure.pixelAt(3.0, 0.0)->y() < figure.pixelAt(0.0, 0.0)->y());
+    const Point tile = figure.pixelAt(1.0, 4.0).value();
+    figure.hover(tile.x(), tile.y());
+    CHECK(figure.scene().reading.value == 21.0);
 }

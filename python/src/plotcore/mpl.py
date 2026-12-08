@@ -166,6 +166,16 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
     points = 72.0 / ax.figure.dpi
     area = scene.area
     for line in scene.lines:
+        if line.kind == LineKind.GRID:
+            # Its image, as a dense scatter's is painted; a map is never
+            # anything else. Its swatch is the middle of the colour axis's map.
+            _points(scene, line, ax, area, points, flipped)
+            if line.line in entries:
+                stops = palette(figure.settings["colourMap"]) or palette("viridis")
+                swatch = Patch(facecolor=stops[len(stops) // 2], edgecolor="none",
+                               label=names[line.line])
+                handles.append(swatch)
+            continue
         if line.kind == LineKind.POINTS:
             _points(scene, line, ax, area, points, flipped)
             if line.line in entries:

@@ -46,6 +46,7 @@
 #include "plotcore/Projection.hpp"
 #include "plotcore/Scatter.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -79,7 +80,8 @@ struct DrawnColumns
 
 /// What a line is: elements along an x the plot gives them, points that each
 /// carry an x of their own, points drawn as a stroke in the order given, a
-/// histogram's bins, or the area between two curves along a line's x.
+/// histogram's bins, the area between two curves along a line's x, or a map
+/// of values on a grid of nodes.
 enum class LineKind
 {
     Line,
@@ -87,6 +89,7 @@ enum class LineKind
     Path,
     Bins,
     Band,
+    Grid,
 };
 
 /// A path's points, in the order they are drawn: an x and a y each, NaN in
@@ -103,6 +106,22 @@ struct BinCounts
 {
     std::span<const double> edges;
     std::span<const double> counts;
+};
+
+/// A map of values: a value a node of the grid `x` by `y`, each axis's nodes
+/// finite and ascending, the values along x first -- the value at (x[i], y[j])
+/// is values[j * x.size() + i], a row of the map a y, as an image is held --
+/// NaN for none. A node is the middle of its tile. `mask` is empty or a flag a
+/// value: the tiles it marks are veiled in `maskColour`, or hatched in it.
+/// Borrowed from the source, on the terms of drawPoints.
+struct GridValues
+{
+    std::span<const double> x;
+    std::span<const double> y;
+    std::span<const double> values;
+    std::span<const std::uint8_t> mask;
+    Rgba maskColour;
+    bool hatch = false;
 };
 
 /// A place along a band: its x, and the two curves there -- one sample's, with
@@ -227,9 +246,10 @@ public:
         (void)line;
         return LineKind::Line;
     }
-    /// What a scatter's points are coloured by, as an extent: the colour axis
-    /// is drawn against these, as the y axis is against `extent`. Asked once
-    /// per scatter per frame; not finite for one with no values.
+    /// What a scatter's points or a map's tiles are coloured by, as an extent:
+    /// the colour axis is drawn against these, as the y axis is against
+    /// `extent`. Asked once per line per frame; not finite for one with no
+    /// values.
     [[nodiscard]] virtual LineExtent valueExtent(int line) const
     {
         (void)line;
@@ -258,6 +278,12 @@ public:
     }
     /// A histogram's bins, or nothing for a line that is not one.
     [[nodiscard]] virtual std::optional<BinCounts> drawBins(int line) const
+    {
+        (void)line;
+        return std::nullopt;
+    }
+    /// A map's grid and values, or nothing for a line that is not one.
+    [[nodiscard]] virtual std::optional<GridValues> drawGrid(int line) const
     {
         (void)line;
         return std::nullopt;
