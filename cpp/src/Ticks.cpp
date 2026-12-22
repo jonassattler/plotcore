@@ -559,6 +559,28 @@ std::vector<double> factorsBetween(double low, double high, double factor)
     return found;
 }
 
+namespace {
+
+/// Whether the numbers of an axis along the foot, `span` over `extent` pixels,
+/// are read as one each: a digit is some six tenths of the face across, and
+/// between two of them there is a character's room. Each pair by its own two
+/// lengths, as the 0 between -20000 and 20000 leaves room that they do not.
+bool standApart(const TickSet& set, double span, double extent, const TickStyle& style)
+{
+    const double character = 0.6 * style.fontPixels;
+    for (std::size_t i = 1; i < set.values.size(); ++i) {
+        const double apart = std::abs(set.values[i] - set.values[i - 1]) / span * extent;
+        const auto characters =
+            static_cast<double>(set.texts[i].text.size() + set.texts[i - 1].text.size());
+        if (apart < (characters / 2.0 + 1.0) * character) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 // The values an axis is numbered at, what each one says, and every value
 // it carries a tick at whether numbered or not.
 //
@@ -574,7 +596,8 @@ std::vector<double> factorsBetween(double low, double high, double factor)
 // linear steps is ruled and read in them too.
 //
 // `extent` is the length of the axis on the pane, which is what decides
-// how many numbers it has room for; see logTickRoom.
+// how many numbers it has room for; see logTickRoom, and standApart for a
+// linear axis.
 TickSet tickValues(double low, double high, bool logarithmic, double base, double extent,
                    bool vertical, const TickStyle& style)
 {
@@ -598,10 +621,24 @@ TickSet tickValues(double low, double high, bool logarithmic, double base, doubl
         set.fallback = located.linear;
         return set;
     }
-    set.values = ticksBetween(low, high, niceStep(high - low, style.target));
-    for (const double v : set.values) {
-        const std::string text = labelFor(v, low, high);
-        set.texts.push_back(TickLabel{text, "", text});
+    const auto numbered = [&](double target) {
+        set.values = ticksBetween(low, high, niceStep(high - low, target));
+        set.texts.clear();
+        for (const double v : set.values) {
+            const std::string text = labelFor(v, low, high);
+            set.texts.push_back(TickLabel{text, "", text});
+        }
+    };
+    numbered(style.target);
+    // Up the side the numbers are one above the other, and eight fit any pane
+    // there is something to see in. Along the foot they are beside one
+    // another, and in a pane a hundred pixels wide -1.00 and -0.50 ran into
+    // one number: so fewer are asked for until they stand apart. One wide
+    // enough for them is numbered as it ever was.
+    for (double target = style.target;
+         !vertical && target > 1.0 && !standApart(set, std::abs(high - low), extent, style);) {
+        target -= 1.0;
+        numbered(target);
     }
     set.ticks = set.values;
     return set;

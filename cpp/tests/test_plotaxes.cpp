@@ -297,6 +297,32 @@ TEST_CASE("only a number above one is a base", "[axes][log]")
     REQUIRE(baseFor("tau", 7.0) == 10.0);
 }
 
+TEST_CASE("the numbers along the foot of a linear axis never run into one another", "[linear]")
+{
+    // A scatter in a pane a hundred pixels wide: five numbers of it were
+    // written over one another, and three stand apart.
+    CHECK(joined(tickValues(-1.1, 1.1, false, 10.0, 112.0, false)) == "-1.00 0.00 1.00");
+    // Up the side they are one above the other, and as many as they were.
+    CHECK(joined(tickValues(-1.1, 1.1, false, 10.0, 112.0, true)) == "-1.00 -0.50 0.00 0.50 1.00");
+    // So they are along a pane with the room for them.
+    CHECK(joined(tickValues(-1.1, 1.1, false, 10.0, 400.0, false)) == "-1.00 -0.50 0.00 0.50 1.00");
+
+    for (double span = 1e-7; span < 1e12; span *= 1.7) {
+        for (const double low : {0.0, -0.4 * span, 12.3, -40000.0}) {
+            for (const double extent : {40.0, 110.0, 250.0, 600.0}) {
+                CAPTURE(span, low, extent);
+                const TickSet found = tickValues(low, low + span, false, 10.0, extent, false);
+                for (std::size_t i = 1; i < found.texts.size(); ++i) {
+                    const double apart = (found.values[i] - found.values[i - 1]) / span * extent;
+                    const auto characters = static_cast<double>(found.texts[i].text.size() +
+                                                                found.texts[i - 1].text.size());
+                    CHECK(apart > 6.0 * characters / 2.0);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("an axis of seconds is written as a clock", "[clock]")
 {
     using plotcore::clockText;
