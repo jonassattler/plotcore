@@ -58,6 +58,7 @@
 #include "plotcore/Projection.hpp"
 #include "plotcore/Ticks.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>

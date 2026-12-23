@@ -14,6 +14,7 @@
 #include "plotcore/Scatter.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <iterator>
@@ -546,8 +547,7 @@ void Figure::setXView(double x0, double x1)
     // The window as the axis clips it first: y is fitted to what is drawn,
     // not to what was asked for past the end of the lines.
     camera_.setViewRange(x0, x1, camera_.viewMinY(), camera_.viewMaxY());
-    const double low = camera_.viewMinX();
-    const double high = camera_.viewMaxX();
+    const Span common{camera_.viewMinX(), camera_.viewMaxX()};
     LineSource& lines = source();
     lines.setPaneColumns(
         columnsOf((settings_.flipped ? lay.area.height : lay.area.width) * pixelRatio_));
@@ -565,7 +565,6 @@ void Figure::setXView(double x0, double x1)
             yMax = std::max(yMax, v);
         }
     };
-    const Span common{low, high};
     for (std::size_t k = 0; k < drawn_.size(); ++k) {
         if (!commonLine(static_cast<int>(k))) {
             continue;
@@ -610,7 +609,7 @@ void Figure::setXView(double x0, double x1)
         return;
     }
     const Span y = padded(yMin, yMax, settings_.yLog, settings_.yLogBase);
-    camera_.setViewRange(low, high, y.low, y.high);
+    camera_.setViewRange(common.low, common.high, y.low, y.high);
 }
 
 void Figure::removeLine(int line)
