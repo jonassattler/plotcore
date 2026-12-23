@@ -204,6 +204,11 @@ struct PlotLine
     /// axis and keeps its scale: its window is a share of the common one in
     /// the common one's positions.
     bool ownYLog = false;
+    /// The same of x: whether the line is drawn against an x axis of its own,
+    /// and that axis's window, on the view's own scale.
+    bool ownX = false;
+    double xMin = 0.0;
+    double xMax = 1.0;
     /// Whether each sample's value is held to the next one's x (stepRuns). A
     /// run that ends at a missing sample then reaches that sample's x, and a
     /// sample alone between two missing ones is a tread rather than nothing.
@@ -559,8 +564,8 @@ struct AxisMapping
 
 /// The view `line` is drawn in: `view` itself, unless the line has a y axis
 /// of its own, and then `view` with that axis's linear window in place of its
-/// y. See PlotLine::ownY. The x half is never touched -- every line shares the
-/// one x axis whatever its y.
+/// y, or an x axis of its own, and then that one's in place of its x. See
+/// PlotLine::ownY and PlotLine::ownX.
 [[nodiscard]] PlotView lineView(const PlotLine& line, const PlotView& view);
 
 /// One unbroken stroke. A line with two gaps in it is three runs.

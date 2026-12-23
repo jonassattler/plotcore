@@ -189,6 +189,33 @@ def test_an_axis_of_its_own_is_a_twin_with_that_window():
     assert np.nanmax(twins[0].get_lines()[0].get_ydata()) == pytest.approx(1e6 + 999)
 
 
+@pytest.mark.parametrize("flipped", [False, True])
+@pytest.mark.parametrize("own_y", [False, True])
+def test_an_x_axis_of_its_own_is_a_twin_the_other_way(flipped, own_y):
+    figure = plotcore.Figure()
+    figure.settings["flipped"] = flipped
+    figure.add_line(np.arange(1000.0), "common")
+    line = figure.line(figure.add_line(5.0 + np.arange(501.0), "own"))
+    figure.set_line_index_axis(1, 100.0, 0.5)
+    line.settings["ownXAxis"] = True
+    line.settings["ownAxis"] = own_y
+    line.settings["xAxisLabel"] = "Frequency [Hz]"
+    fig = MplFigure()
+    ax = mpl.draw(figure, fig.add_subplot(111), size=(640, 400))
+    twins = [a for a in fig.axes if a is not ax]
+    assert len(twins) == (2 if own_y else 1)
+    twin = twins[-1]
+    along, name = ((twin.get_ylim, twin.get_ylabel) if flipped
+                   else (twin.get_xlim, twin.get_xlabel))
+    across, common = ((twin.get_xlim, ax.get_xlim) if flipped else (twin.get_ylim, ax.get_ylim))
+    assert along() == pytest.approx((100.0, 350.0))
+    assert name() == "Frequency [Hz]"
+    assert (across() == pytest.approx(common())) is (not own_y)
+    data = twin.get_lines()[0]
+    assert np.nanmax(data.get_ydata() if flipped else data.get_xdata()) == pytest.approx(350.0)
+    assert (ax.get_ylim() if flipped else ax.get_xlim()) == pytest.approx((0.0, 999.0))
+
+
 def test_the_live_view_is_moved_by_the_figure_s_gestures():
     figure = plotcore.Figure()
     figure.add_line(spiked(100_000, 77_777), "spiked")

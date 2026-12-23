@@ -66,6 +66,8 @@ constexpr double kUnevenColumns = 4.0;
 struct Plot::Line
 {
     std::string name;
+    /// The window of an x axis of its own (setLineView).
+    std::optional<Span> view;
     long long length = 0;
     bool finished = false;
     LineKind kind = LineKind::Line;
@@ -1649,6 +1651,12 @@ void Plot::setPaneColumns(int columns)
 
 void Plot::setView(double xLow, double xHigh, bool xLog)
 {
+    if (lineViews_) {
+        for (const std::unique_ptr<Line>& line : lines_) {
+            line->view.reset();
+        }
+        lineViews_ = false;
+    }
     if (!std::isfinite(xLow) || !std::isfinite(xHigh) || !(xHigh > xLow)) {
         viewSet_ = false;
         return;
@@ -1657,6 +1665,22 @@ void Plot::setView(double xLow, double xHigh, bool xLog)
     viewHigh_ = xHigh;
     xLog_ = xLog;
     viewSet_ = true;
+}
+
+void Plot::setLineView(int line, double xLow, double xHigh)
+{
+    if (std::isfinite(xLow) && std::isfinite(xHigh) && xHigh > xLow) {
+        at(line).view = Span{xLow, xHigh};
+        lineViews_ = true;
+    }
+}
+
+std::optional<Span> Plot::viewOf(const Line& line) const
+{
+    if (line.view.has_value()) {
+        return line.view;
+    }
+    return viewSet_ ? std::optional<Span>(Span{viewLow_, viewHigh_}) : std::nullopt;
 }
 
 LineExtent Plot::extent(int line) const
@@ -1828,7 +1852,8 @@ void Plot::foldCloser(Line& line) const
 {
     double low = 0.0;
     double high = 0.0;
-    if (!viewSet_ || !positionsOf(line, viewLow_, viewHigh_, low, high)) {
+    const std::optional<Span> view = viewOf(line);
+    if (!view.has_value() || !positionsOf(line, view->low, view->high, low, high)) {
         line.window.reset();
         return;
     }
@@ -1936,13 +1961,14 @@ bool Plot::foldUneven(Line& line, long long bucket) const
 {
     const TimeBase* time = timeOf(line);
     // No finer than the pyramid's base there is nothing to fold a column from.
-    if (!viewSet_ || time == nullptr || bucket <= drawnOf(line).baseBucket() ||
+    const std::optional<Span> view = viewOf(line);
+    if (!view.has_value() || time == nullptr || bucket <= drawnOf(line).baseBucket() ||
         !timeSorted(line, *time)) {
         return false;
     }
     double low = 0.0;
     double high = 0.0;
-    if (!positionsOf(line, viewLow_, viewHigh_, low, high)) {
+    if (!positionsOf(line, view->low, view->high, low, high)) {
         return false;
     }
     const long long count = std::min<long long>(drawnOf(line).length, timeCount(line, *time));
@@ -1954,9 +1980,9 @@ bool Plot::foldUneven(Line& line, long long bucket) const
     // that stopped, a fast stretch and then a slow one, a pause -- the bucket
     // is sized by the many, and the few are drawn a straight stroke across as
     // much of the pane as a bucket of them takes.
-    const double widest = kUnevenColumns * (viewHigh_ - viewLow_) / columns_;
+    const double widest = kUnevenColumns * (view->high - view->low) / columns_;
     const auto xAt = [&](long long i) {
-        return std::clamp(timeAt(line, *time, i, false), viewLow_, viewHigh_);
+        return std::clamp(timeAt(line, *time, i, false), view->low, view->high);
     };
     bool uneven = false;
     double before = to >= from ? xAt(from) : 0.0;
@@ -1975,7 +2001,7 @@ bool Plot::foldUneven(Line& line, long long bucket) const
     // are those of columnGridFor, which a pan does not move, and half a pane
     // more either side.
     const std::optional<ColumnGrid> pane =
-        columnGridFor(viewLow_, viewHigh_, xLog_, 10.0, columns_);
+        columnGridFor(view->low, view->high, xLog_, 10.0, columns_);
     if (!pane.has_value()) {
         return false;
     }
@@ -2020,17 +2046,18 @@ bool Plot::foldUneven(Line& line, long long bucket) const
 
 bool Plot::foldLog(Line& line) const
 {
-    if (!xLog_ || !viewSet_) {
+    const std::optional<Span> view = viewOf(line);
+    if (!xLog_ || !view.has_value()) {
         return false;
     }
     const TimeBase* time = timeOf(line);
     const int mode = time != nullptr ? 1 : 0;
     if (line.foldArmed && line.foldTime == time &&
-        line.grid.serves(startOf(line), stepOf(line), mode, columns_, viewLow_, viewHigh_)) {
+        line.grid.serves(startOf(line), stepOf(line), mode, columns_, view->low, view->high)) {
         return true;
     }
     line.foldArmed = false;
-    line.grid.remake(startOf(line), stepOf(line), mode, columns_, viewLow_, viewHigh_);
+    line.grid.remake(startOf(line), stepOf(line), mode, columns_, view->low, view->high);
     if (!line.grid.columns.has_value()) {
         return false;
     }
@@ -2040,7 +2067,7 @@ bool Plot::foldLog(Line& line) const
         // the fold's edges and xs are then exact.
         double low = 0.0;
         double high = 0.0;
-        if (positionsOf(line, viewLow_, viewHigh_, low, high)) {
+        if (positionsOf(line, view->low, view->high, low, high)) {
             armViewTime(line, static_cast<long long>(low), static_cast<long long>(high) + 1);
         }
     }
@@ -2111,7 +2138,8 @@ PlotLine Plot::drawLine(int line) const
     if (held.window.has_value()) {
         double low = 0.0;
         double high = 0.0;
-        if (positionsOf(held, viewLow_, viewHigh_, low, high) &&
+        const std::optional<Span> view = viewOf(held);
+        if (view.has_value() && positionsOf(held, view->low, view->high, low, high) &&
             held.window->covers(std::clamp(low, 0.0, static_cast<double>(drawnOf(held).length)),
                                 std::clamp(high, 0.0, static_cast<double>(drawnOf(held).length)))) {
             drawn.values = held.closer.data();

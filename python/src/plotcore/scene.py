@@ -213,6 +213,9 @@ class Line:
     shade_colours: np.ndarray = field(default_factory=lambda: np.zeros((0, 4)))
     shades_across: bool = False
     casing: bool = False
+    x_low: float = 0.0
+    x_high: float = 0.0
+    own_x: bool = False
 
     def colours_at(self, at: np.ndarray) -> np.ndarray:
         """What the line is painted in at these heights, or places across, of
@@ -447,6 +450,8 @@ def copy_scene(handle) -> Scene:
                 ring_values.append(_points(pointer, count))
         markers = info.marker_count
         shades = lib.plotcore_scene_line_shade_count(handle, index)
+        x_low, x_high = ctypes.c_double(), ctypes.c_double()
+        own_x = bool(lib.plotcore_scene_line_x(handle, index, x_low, x_high))
         colours = lib.plotcore_scene_line_marker_colours(handle, index)
         elements = lib.plotcore_scene_line_marker_elements(handle, index)
         where = lib.plotcore_scene_line_marker_values(handle, index)
@@ -474,6 +479,9 @@ def copy_scene(handle) -> Scene:
                                 info.marker_count),
                 bars=_points(lib.plotcore_scene_line_bars(handle, index), 2 * bars),
                 bar_values=_points(lib.plotcore_scene_line_bar_values(handle, index), 2 * bars),
+                x_low=x_low.value,
+                x_high=x_high.value,
+                own_x=own_x,
                 y_low=info.y_low,
                 y_high=info.y_high,
                 y_log=bool(info.y_log),

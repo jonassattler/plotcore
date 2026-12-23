@@ -128,6 +128,8 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
     if common:
         _scale(across_scale, y_log, y_base, y0, y1)
     (ax.xaxis if flipped else ax.yaxis).set_visible(common)
+    common_x = any(not line.own_x for line in scene.lines) or not scene.lines
+    (ax.yaxis if flipped else ax.xaxis).set_visible(common_x)
     # An axis the frame leaves out keeps its grid and loses its numbers, its
     # ticks and its name: a bare frame leaves out both.
     full = settings["frame"] == "full"
@@ -165,7 +167,7 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
             axis.set_minor_locator(NullLocator())
 
     handles = []
-    slot = 0
+    slots = {}
     names = {entry.line: entry.name for entry in scene.legend}
     entries = {entry.line: entry for entry in scene.legend}
     points = 72.0 / ax.figure.dpi
@@ -183,13 +185,14 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
             # the colour axis's map.
             _points(scene, line, ax, area, points, flipped, zorder=0.9)
             if line.line in entries:
-                stops = palette(figure.settings["colourMap"]) or palette("viridis")
+                stops = _ramp(figure)
                 swatch = Patch(facecolor=stops[len(stops) // 2], edgecolor="none",
                                label=names[line.line])
                 handles.append(swatch)
             continue
         if line.kind == LineKind.POINTS:
-            _points(scene, line, ax, area, points, flipped)
+            target = _axes_of(figure, line, ax, extra, slots, flipped, y_base, x_base, x_log)
+            _points(scene, line, ax if line.image is not None else target, area, points, flipped)
             if line.line in entries:
                 # The swatch is the scatter's marker in the legend's colour --
                 # ink where its points are coloured by value or their own --
@@ -201,31 +204,7 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
         xs, ys = _joined(line.values)
         if flipped:
             xs, ys = ys, xs
-        if line.own:
-            twin = ax.twiny() if flipped else ax.twinx()
-            extra.append(twin)
-            limits = twin.set_xlim if flipped else twin.set_ylim
-            setter = twin.set_xscale if flipped else twin.set_yscale
-            setter("linear")
-            limits(line.y_low, line.y_high)
-            _scale(setter, line.y_log, y_base, line.y_low, line.y_high)
-            side = "top" if flipped else "right"
-            spine = twin.spines[side]
-            if line.numbered:
-                spine.set_position(("outward", _SPINE * slot))
-                spine.set_color(line.colour[:3])
-                twin.tick_params(axis="x" if flipped else "y", colors=line.colour[:3])
-                label = figure.line(line.line).settings["axisLabel"]
-                if label:
-                    (twin.set_xlabel if flipped else twin.set_ylabel)(label,
-                                                                      color=line.colour[:3])
-                slot += 1
-            else:
-                spine.set_visible(False)
-                (twin.xaxis if flipped else twin.yaxis).set_visible(False)
-            target = twin
-        else:
-            target = ax
+        target = _axes_of(figure, line, ax, extra, slots, flipped, y_base, x_base, x_log)
         if line.ring_values and line.fill[3] > 0.0:
             # Under every line, as a collection is below matplotlib's lines;
             # each stretch one ring, so no seam shows between its bars.
@@ -309,6 +288,46 @@ def _paint(figure: Figure, scene: Scene, ax, extra: list) -> None:
                            labelcolor=chrome.ink[:3])
         legend.set_zorder(10)
     _overlay(figure, scene, ax)
+
+
+def _axes_of(figure: Figure, line, ax, extra: list, slots: dict, flipped: bool,
+             y_base: float, x_base: float, x_log: bool):
+    """The axes `line` is drawn on: `ax`, or for a line on an axis of its own a
+    twin with that window, its spine as many places out as `slots` has of
+    others on its side."""
+    ink = line.colour[:3]
+
+    def twinned(from_, upright: bool, low, high, log, base, numbered, name):
+        # `upright` where the axis stands beside the pane and does not lie on it.
+        twin = from_.twinx() if upright else from_.twiny()
+        extra.append(twin)
+        scale = twin.set_yscale if upright else twin.set_xscale
+        scale("linear")
+        (twin.set_ylim if upright else twin.set_xlim)(low, high)
+        _scale(scale, log, base, low, high)
+        side = "right" if upright else "top"
+        spine, axis = twin.spines[side], twin.yaxis if upright else twin.xaxis
+        spine.set_visible(numbered)
+        axis.set_visible(numbered)
+        if numbered:
+            spine.set_position(("outward", _SPINE * slots.get(side, 0)))
+            spine.set_color(ink)
+            twin.tick_params(axis="y" if upright else "x", colors=ink)
+            if name:
+                (twin.set_ylabel if upright else twin.set_xlabel)(name, color=ink)
+            slots[side] = slots.get(side, 0) + 1
+        return twin
+
+    target = ax
+    if line.own:
+        target = twinned(target, not flipped, line.y_low, line.y_high, line.y_log, y_base,
+                         line.numbered, figure.line(line.line).settings["axisLabel"])
+    if line.own_x:
+        # Of that twin, whose own axis it goes on being drawn against.
+        target = twinned(target, flipped, line.x_low, line.x_high, x_log, x_base,
+                         figure.settings["frame"] == "full",
+                         figure.line(line.line).settings["xAxisLabel"])
+    return target
 
 
 # How long a piece of a line is, in the figure's pixels, that is drawn in one
@@ -448,11 +467,17 @@ def _points(scene: Scene, line, ax, area, points: float, flipped: bool, zorder: 
     return _scattered(ax, xs, ys, line, colours, points, zorder=2)
 
 
+def _ramp(figure: Figure) -> list:
+    """The colours of the colour axis, from low to high unless it is reversed."""
+    name = figure.settings["colourMap"]
+    return figure.colour_stops or palette(name) or palette("viridis")
+
+
 def _colour_bar(figure: Figure, scene: Scene, ax, extra: list) -> None:
     """The colour axis as matplotlib draws one, beside the axes: on an inset,
     so the axes keep the box that is the figure's pane."""
     settings = figure.settings
-    stops = palette(settings["colourMap"]) or palette("viridis")
+    stops = _ramp(figure)
     if settings["colourReversed"]:
         stops = list(reversed(stops))
     axis = scene.colour_axis

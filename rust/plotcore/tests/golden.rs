@@ -291,6 +291,9 @@ fn digest(figure: &Figure, scene: &Scene, index: usize, out: &mut Vec<String>) {
             g(vx),
             g(vy)
         ));
+        if line.own_x {
+            out.push(format!("xwindow {} {}", g(line.x_low), g(line.x_high)));
+        }
         if line.marker_shape != MarkerShape::Circle || !line.marker_filled {
             out.push(format!(
                 "marker {} {} {} {}",
@@ -680,6 +683,7 @@ fn run(script: &str) -> Vec<String> {
                 figure.add_box(x, y, rest(line, 5)).map(drop)
             }
             "text" => figure.add_text(number(w[1]), number(w[2]), rest(line, 3)).map(drop),
+            "point" => figure.add_point(number(w[1]), number(w[2]), rest(line, 3)).map(drop),
             "reference_bool" => figure.set_reference_bool(index(w[1]), w[2], w[3] != "0"),
             "reference_number" => figure.set_reference_number(index(w[1]), w[2], number(w[3])),
             "reference_text" => figure.set_reference_text(index(w[1]), w[2], rest(line, 3)),

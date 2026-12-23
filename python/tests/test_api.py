@@ -179,6 +179,9 @@ def test_settings_are_named_and_read_back_as_written():
     line.settings["scale"] = 2.0
     assert line.settings["ownAxis"] is True
     assert line.settings["axisLabel"] == "volts"
+    assert line.settings["ownXAxis"] is False
+    line.settings["xAxisLabel"] = "seconds"
+    assert line.settings["xAxisLabel"] == "seconds"
     assert line.settings["scale"] == 2.0
     line.colour = (1.0, 0.0, 0.0)
     assert line.colour == (1.0, 0.0, 0.0, 1.0)
@@ -379,6 +382,12 @@ def test_a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page():
     assert x == pytest.approx(figure.view[0]) and y == pytest.approx(figure.view[2])
     assert figure.pixel_at(x, y) == pytest.approx((area.x, area.y + area.height))
     assert figure.data_at(area.x, area.y + area.height, line=1)[1] > 1e6 - 100
+    assert figure.line_view(0) == pytest.approx(tuple(figure.view))
+    figure.line(1).settings["ownXAxis"] = True
+    seen = figure.line_view(1)
+    assert seen[2] > 1e6 - 100 and seen[:2] == pytest.approx(tuple(figure.view)[:2])
+    assert figure.line_view(9) is None
+    assert [line.own_x for line in figure.scene().lines] == [False, True]
     assert figure.data_at(0, 0, line=5) is None
     assert figure.takes_wheel()
     figure.settings["wheelZoom"] = "control"
@@ -849,6 +858,16 @@ def test_the_band_and_the_readout_take_a_host_s_colours(name):
 BLUE, RED = (0.0, 0.0, 1.0, 1.0), (1.0, 0.0, 0.0, 1.0)
 
 
+def test_a_map_is_coloured_in_colours_of_one_s_own():
+    figure = plotcore.Figure()
+    figure.add_grid([0.0, 1.0], [0.0, 1.0], [0.0, 1.0, 2.0, 3.0])
+    assert figure.colour_stops == []
+    figure.colour_stops = [BLUE, RED]
+    assert figure.colour_stops == [BLUE, RED]
+    figure.colour_stops = None
+    assert figure.colour_stops == []
+
+
 def test_a_line_is_coloured_by_what_it_is_at():
     figure = figure_of([0.0, 100.0, 0.0])
     line = figure.line(0)
@@ -872,3 +891,18 @@ def test_a_line_is_coloured_by_what_it_is_at():
     line.value_colours = None
     line.casing = None
     assert len(figure.scene().lines[0].shades) == 0
+
+
+def test_a_point_has_a_tag_and_is_found_under_the_pointer():
+    figure = Figure()
+    figure.set_size(800, 500)
+    figure.add_line([i / 100 for i in range(101)], "ramp")
+    peak = figure.add_point(50, 0.5, "peak", tag=True, note="the highest", marker="diamond",
+                            line=0, ground=(0.0, 0.36, 0.36, 1.0))
+    with pytest.raises(plotcore.Error):
+        peak["line"] = 7
+    figure.scene()
+    x, y = figure.pixel_at(50, 0.5)
+    found, part = figure.reference_at(x, y)
+    assert (found.id, part) == (peak.id, "mark")
+    assert figure.reference_at(-9, -9) is None

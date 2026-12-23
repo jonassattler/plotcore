@@ -179,6 +179,16 @@ public:
     /// The window of x on screen, and whether the axis is logarithmic -- which
     /// decides what a column is.
     virtual void setView(double xLow, double xHigh, bool xLog) = 0;
+    /// The window of one line drawn on an x axis of its own
+    /// (LineSettings::ownXAxis), told after setView, which is of all the
+    /// others and of every line until then. A source that keeps no folds by
+    /// the window has nothing to do.
+    virtual void setLineView(int line, double xLow, double xHigh)
+    {
+        (void)line;
+        (void)xLow;
+        (void)xHigh;
+    }
     /// Where a zoom of x is heading: the x under the pointer and the factor.
     /// Told before the window that zoom makes is, so whatever is read for it
     /// is read towards the pointer rather than towards the middle of the pane.

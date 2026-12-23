@@ -747,6 +747,9 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           steps (off until set: a staircase, each sample's value held to
  *           the next sample's x; the samples are still what is marked, read
  *           and picked)
+ *           ownXAxis (off until set: an x axis of its own, as ownAxis is of
+ *           y, numbered in the line's colour under the pane)
+ *           xAxisClock (that axis is seconds, written as xClock writes them)
  *           valueBar (the colours of plotcore_set_line_value_colours as a bar
  *           beside the numbers of the line's axis)
  *   number  scale shift width (0: the style's lineWidth)
@@ -755,7 +758,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           NaN, as it is until set, for none)
  *           casingWidth (how much wider to either side the edge around its
  *           stroke is, in the colour plotcore_set_line_casing gives; 0 none)
- *   text    axisLabel legendGroup markers ("" the figure's, "on" "off")
+ *   text    axisLabel xAxisLabel legendGroup markers ("" the figure's, "on" "off")
  *           dash ("solid" "dashed" "dotted")
  *           marker ("circle" "square" "diamond" "cross" "plus")
  *   colour  colour (cleared with plotcore_clear_line_colour)
@@ -765,7 +768,7 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *   titlePixels axisNamePixels legendPixels notePixels gapXS gapS gapM gapL
  *   s3 s9 labelMargin accentWidth ruleWidth tickLength exponentRaise
  *   lineWidth markerSize dashLength dashGap dotGap binFill bandFill radius pointerSize
- *   legendSwatch valueBarWidth
+ *   legendSwatch valueBarWidth tagWidth
  *   dragDistance tickTarget denseFactor
  * and the legend's: legendRows (0: as many as fit), legendWidth (the share of
  *   the pane's width it may take, 0.5), legendReach (1: of the figure's,
@@ -842,6 +845,14 @@ PLOTCORE_API plotcore_status plotcore_set_line_value_colours(plotcore_figure* fi
 PLOTCORE_API int64_t plotcore_line_value_colours(const plotcore_figure* figure, int32_t line,
                                                  double* values, plotcore_rgba* colours,
                                                  int64_t capacity);
+/* A ramp of the host's own for the colour axis, in place of the one `colourMap`
+ * names: `count` colours, evenly apart along it. None gives it back to
+ * `colourMap`. */
+PLOTCORE_API plotcore_status plotcore_set_colour_stops(plotcore_figure* figure,
+                                                       const plotcore_rgba* colours, int64_t count);
+/* How many it has; and those, when `colours` has room for `capacity` of them. */
+PLOTCORE_API int64_t plotcore_colour_stops(const plotcore_figure* figure, plotcore_rgba* colours,
+                                           int64_t capacity);
 PLOTCORE_API plotcore_status plotcore_set_line_casing(plotcore_figure* figure, int32_t line,
                                                       plotcore_rgba value);
 PLOTCORE_API plotcore_status plotcore_get_line_casing(const plotcore_figure* figure, int32_t line,
@@ -909,9 +920,10 @@ PLOTCORE_API plotcore_status plotcore_axis_text(const plotcore_figure* figure, i
  * A rule runs across the pane at `value` on axis 0 (x) or 1 (y), at any zoom.
  * A slope is y = y0 + slope (x - x0) across the pane. A box spans x0 to x1 and
  * y0 to y1, and a corner at an infinity leaves it open on that side, its edge
- * there undrawn. A text is written at (x, y). `label`, or null, is written
- * beside a rule at the pane's edge, inside a box's top left corner, or is the
- * text. They are drawn under the lines, after the grid, in faint ink. */
+ * there undrawn. A text is written at (x, y). A point is a marker there, with
+ * its label beside it. `label`, or null, is written beside a rule at the
+ * pane's edge, inside a box's top left corner, or is the text. They are drawn
+ * under the lines, after the grid, in faint ink. */
 PLOTCORE_API plotcore_status plotcore_add_rule(plotcore_figure* figure, int32_t axis, double value,
                                                const char* label, int32_t* id);
 PLOTCORE_API plotcore_status plotcore_add_slope(plotcore_figure* figure, double x0, double y0,
@@ -920,12 +932,28 @@ PLOTCORE_API plotcore_status plotcore_add_box(plotcore_figure* figure, double x0
                                               double y0, double y1, const char* label, int32_t* id);
 PLOTCORE_API plotcore_status plotcore_add_text(plotcore_figure* figure, double x, double y,
                                                const char* text, int32_t* id);
-/* A reference's settings by name. Bools: "inFit" (a fit takes it in) and
- * "over" (drawn over the lines). Numbers: "x0", "y0", "x1", "y1", "slope" and
- * "width" (0 for the style's). Texts: "label", "dash" (solid, dashed, dotted),
- * and "across" and "down" (start, middle, end: how a text stands on its
- * place). Colours: "colour", which a negative alpha gives back to the faint
- * ink, and "fill", a box's inside. */
+PLOTCORE_API plotcore_status plotcore_add_point(plotcore_figure* figure, double x, double y,
+                                                const char* label, int32_t* id);
+/* A reference's settings by name.
+ *   bool    inFit (a fit takes it in) over (drawn over the lines)
+ *           markerFilled (a point's; hollow until set)
+ *           tag (its label on a ground of its own, over everything drawn and
+ *           at a place that no other tag, no point and not the legend is on;
+ *           left out where there is none. Earlier references choose first)
+ *   number  x0 y0 x1 y1 slope width (0: the style's)
+ *           markerSize (how wide a point's marker is; 0: a little more than
+ *           twice the style's)
+ *           labelWidth (how wide its tag may be; 0: the style's tagWidth)
+ *           line (the line whose axes it is read on, with which it moves,
+ *           hides and goes; -1, as until set, for the common axes)
+ *   text    label dash (solid, dashed, dotted)
+ *           across down (start, middle, end: how a text stands on its place)
+ *           marker (a point's, as a line's)
+ *           note (after a tag's label, quieter, cut or left out before it)
+ *   colour  colour (a negative alpha: the faint ink)
+ *           fill (the inside of a box, and of a hollow point)
+ *           ground ink (a tag's; a negative alpha: `colour`, and black or
+ *           white, whichever is read on the ground) */
 PLOTCORE_API plotcore_status plotcore_set_reference_bool(plotcore_figure* figure, int32_t id,
                                                          const char* name, int32_t value);
 PLOTCORE_API plotcore_status plotcore_set_reference_number(plotcore_figure* figure, int32_t id,
@@ -936,6 +964,12 @@ PLOTCORE_API plotcore_status plotcore_set_reference_colour(plotcore_figure* figu
                                                            const char* name, plotcore_rgba value);
 PLOTCORE_API plotcore_status plotcore_remove_reference(plotcore_figure* figure, int32_t id);
 PLOTCORE_API plotcore_status plotcore_clear_references(plotcore_figure* figure);
+/* What of a reference is under (`px`, `py`), within `reach` of its mark: its
+ * number, or -1 for none, and which part of it -- 0 its tag, where the last
+ * scene has it, 1 its mark, 2 the inside of a box. A tag before a mark, a mark
+ * before an inside, and of two marks the nearer. `part` may be null. */
+PLOTCORE_API plotcore_status plotcore_reference_at(plotcore_figure* figure, double px, double py,
+                                                   double reach, int32_t* id, int32_t* part);
 
 /* --- the pane and the gestures, in pane pixels with y down -------------------------------- */
 
@@ -975,6 +1009,11 @@ PLOTCORE_API plotcore_status plotcore_zoom(const plotcore_figure* figure, double
 /* Whether a wheel turned with these modifiers is the figure's: 0 when it is
  * the page's around it, which a host then leaves it to (`wheelZoom`). */
 PLOTCORE_API int32_t plotcore_takes_wheel(const plotcore_figure* figure, int32_t modifiers);
+/* The windows line `line` is seen through -- of its own axes where it is on
+ * such (`ownXAxis`, `ownAxis`), else the common ones, which -1 asks for -- as
+ * x from and to and y from and to, into the four doubles at `view`: 1, or 0 for
+ * a line not drawn. */
+PLOTCORE_API int32_t plotcore_line_view(plotcore_figure* figure, int32_t line, double* view);
 /* The value under the pane pixel (px, py), through the axes as they are drawn,
  * or through line `line`'s own window where it has one (-1 for the common
  * axes): 1 when found, 0 for a line not drawn or a figure with no pane. */
@@ -1122,6 +1161,11 @@ PLOTCORE_API const double* plotcore_scene_line_shades(const plotcore_scene* scen
 PLOTCORE_API const double* plotcore_scene_line_shade_colours(const plotcore_scene* scene,
                                                              int64_t index);
 PLOTCORE_API int32_t plotcore_scene_line_shades_across(const plotcore_scene* scene, int64_t index);
+/* The window a line's x is read in, in `low` and `high`, either of which may be
+ * null; and 1 where that is an x axis of the line's own (`ownXAxis`), 0 where
+ * it is the common one. */
+PLOTCORE_API int32_t plotcore_scene_line_x(const plotcore_scene* scene, int64_t index, double* low,
+                                           double* high);
 /* 1 for the edge around the line that comes after it, which it has the number
  * of: painted as a line is, and not one to name or to read. */
 PLOTCORE_API int32_t plotcore_scene_line_casing(const plotcore_scene* scene, int64_t index);

@@ -1200,6 +1200,334 @@ TEST_CASE("a drawn line carries its points in the data's own units too", "[figur
     }
 }
 
+// --- x axes of their own --------------------------------------------------------
+
+namespace {
+
+/// Two lines over different things: 101 samples a second apart, from 0, and 51
+/// from 100 to 200 -- the second on an x axis of its own, or both.
+Figure overTwo(bool both, bool flipped = false, bool xLog = false)
+{
+    Figure figure = figureOf({ramp(101, 1.0, 1.0), ramp(51, 0.0, 2.0)});
+    figure.plot().setLineIndexAxis(1, 100.0, 2.0);
+    FigureSettings settings = figure.settings();
+    settings.flipped = flipped;
+    settings.xLog = xLog;
+    figure.setSettings(settings);
+    LineSettings own;
+    own.ownXAxis = true;
+    own.xAxisLabel = "Frequency [Hz]";
+    figure.setLineSettings(1, own);
+    if (both) {
+        own.xAxisLabel = "Time [s]";
+        figure.setLineSettings(0, own);
+    }
+    return figure;
+}
+
+} // namespace
+
+TEST_CASE("a line can be drawn against an x axis of its own", "[figure][ownx]")
+{
+    for (const bool flipped : {false, true}) {
+        Figure figure = overTwo(false, flipped);
+        const Scene scene = figure.scene();
+        // The common axis is that of the other line alone.
+        REQUIRE(scene.x.low == Approx(0.0));
+        REQUIRE(scene.x.high == Approx(100.0));
+        REQUIRE(scene.sideAxes.size() == 1);
+        const SceneAxis& axis = scene.sideAxes.front();
+        REQUIRE(axis.ofX);
+        REQUIRE(axis.line == 1);
+        REQUIRE(axis.window.low == Approx(100.0));
+        REQUIRE(axis.window.high == Approx(200.0));
+        REQUIRE(axis.label == "Frequency [Hz]");
+        REQUIRE_FALSE(axis.ticks.values.empty());
+        // Under the pane, or left of a flipped one, and as long as that side.
+        if (flipped) {
+            REQUIRE(axis.box.x + axis.box.width <= scene.area.x);
+            REQUIRE(axis.box.height == Approx(scene.area.height));
+        }
+        else {
+            REQUIRE(axis.box.y >= scene.area.y + scene.area.height);
+            REQUIRE(axis.box.y + axis.box.height <= scene.height);
+            REQUIRE(axis.box.width == Approx(scene.area.width));
+        }
+        // Both lines go from edge to edge, and carry their own x.
+        for (const int line : {0, 1}) {
+            const auto& run = drawnOf(scene, line).values.front();
+            const double from = line == 0 ? 0.0 : 100.0;
+            REQUIRE(run.front().x() == Approx(from).margin(1e-9));
+            REQUIRE(run.back().x() == Approx(from + 100.0));
+            const std::optional<Point> first = figure.pixelAt(from, line == 0 ? 1.0 : 0.0, line);
+            const std::optional<Point> last = figure.pixelAt(from + 100.0, 0.0, line);
+            REQUIRE(first.has_value());
+            REQUIRE(last.has_value());
+            const double start = flipped ? first->y() : first->x();
+            const double end = flipped ? last->y() : last->x();
+            REQUIRE(start == Approx(flipped ? scene.area.y + scene.area.height : scene.area.x));
+            REQUIRE(end == Approx(flipped ? scene.area.y : scene.area.x + scene.area.width));
+        }
+    }
+}
+
+TEST_CASE("an x axis of a line's own is zoomed by the share of the common one", "[figure][ownx]")
+{
+    for (const bool both : {false, true}) {
+        Figure figure = overTwo(both);
+        const Scene whole = figure.scene();
+        // With no line on it the common axis is a nominal one, which is not
+        // numbered, named or ruled.
+        REQUIRE(whole.sideAxes.size() == (both ? 2u : 1u));
+        REQUIRE(whole.xAxis.ticks.values.empty() == both);
+        REQUIRE(whole.xAxis.grid.empty() == both);
+        const double low = both ? 0.25 : 25.0;
+        figure.setViewRange(low, 2.0 * low, 0.0, 50.0);
+        const Scene scene = figure.scene();
+        for (const SceneAxis& axis : scene.sideAxes) {
+            const double from = axis.line == 0 ? 0.0 : 100.0;
+            const auto seen = figure.lineView(axis.line);
+            REQUIRE(seen.has_value());
+            REQUIRE((*seen)[0].low == Approx(from + 25.0));
+            REQUIRE((*seen)[1].high == Approx(50.0));
+            REQUIRE(axis.window.low == Approx(from + 25.0));
+            REQUIRE(axis.window.high == Approx(from + 50.0));
+        }
+        // What is under a place is each line's own there, and back again.
+        const double px = scene.area.x + scene.area.width / 2.0;
+        const double py = scene.area.y + scene.area.height / 2.0;
+        const std::optional<Point> second = figure.dataAt(px, py, 1);
+        REQUIRE(second.has_value());
+        REQUIRE(second->x() == Approx(137.5));
+        const std::optional<Point> back = figure.pixelAt(second->x(), second->y(), 1);
+        REQUIRE(back.has_value());
+        REQUIRE(back->x() == Approx(px));
+        REQUIRE(back->y() == Approx(py));
+    }
+}
+
+TEST_CASE("the share in the window is kept as the last line leaves the common x", "[figure][ownx]")
+{
+    Figure figure = overTwo(false);
+    (void)figure.scene();
+    figure.setViewRange(25.0, 50.0, 0.0, 50.0);
+    const auto seconds = [&] { return drawnOf(figure.scene(), 0).x; };
+    REQUIRE(seconds().low == Approx(25.0));
+    LineSettings own = figure.lineSettings(0);
+    for (const bool alone : {true, false, true}) {
+        own.ownXAxis = alone;
+        figure.setLineSettings(0, own);
+        REQUIRE(seconds().low == Approx(25.0));
+        REQUIRE(seconds().high == Approx(50.0));
+        REQUIRE(drawnOf(figure.scene(), 1).x.low == Approx(125.0));
+    }
+    // And a view that was saved so is put back as it was.
+    Figure other = overTwo(false);
+    (void)other.scene();
+    REQUIRE(other.restore(figure.state()));
+    REQUIRE(drawnOf(other.scene(), 0).x.low == Approx(25.0));
+    REQUIRE(drawnOf(other.scene(), 1).x.high == Approx(150.0));
+}
+
+TEST_CASE("the reading of a line on an x axis of its own is its own x", "[figure][ownx]")
+{
+    Figure figure = overTwo(true);
+    LineSettings clock = figure.lineSettings(0);
+    clock.xAxisClock = true;
+    figure.setLineSettings(0, clock);
+    (void)figure.scene();
+    for (const int line : {0, 1}) {
+        const double x = line == 0 ? 90.0 : 120.0;
+        const double y = line == 0 ? 91.0 : 20.0;
+        const std::optional<Point> at = figure.pixelAt(x, y, line);
+        REQUIRE(at.has_value());
+        const std::optional<Picked> picked = figure.pointAt(at->x(), at->y(), 6.0);
+        REQUIRE(picked.has_value());
+        REQUIRE(picked->line == line);
+        REQUIRE(picked->x == Approx(x));
+        figure.hover(at->x(), at->y());
+        const Scene scene = figure.scene();
+        REQUIRE(scene.reading.valid);
+        REQUIRE(scene.reading.line == line);
+        REQUIRE(scene.reading.x == Approx(x));
+        REQUIRE(scene.reading.at.x() == Approx(at->x()));
+        REQUIRE(scene.reading.xText == (line == 0 ? "1:30" : "120"));
+        // The axis of seconds is written as a clock too, and the other is not.
+        const SceneAxis& seconds = scene.sideAxes.front();
+        REQUIRE(seconds.line == 0);
+        REQUIRE(std::any_of(seconds.ticks.texts.begin(), seconds.ticks.texts.end(),
+                            [](const TickLabel& t) { return t.text.find(':') != t.text.npos; }));
+    }
+}
+
+TEST_CASE("what is marked on a line on an x axis of its own is at its x", "[figure][ownx]")
+{
+    Figure figure = overTwo(false);
+    Reference reference;
+    reference.kind = Reference::Kind::XRule;
+    reference.x0 = 150.0;
+    reference.line = 1;
+    reference.inFit = true;
+    const int id = figure.addReference(reference);
+    const Scene scene = figure.scene();
+    // It is no x of the common axis, which goes on being the first line's.
+    REQUIRE(scene.x.high == Approx(100.0));
+    const double middle = scene.area.x + scene.area.width / 2.0;
+    const auto hit = figure.referenceAt(middle, scene.area.y + scene.area.height / 2.0, 3.0);
+    REQUIRE(hit.has_value());
+    REQUIRE(hit->id == id);
+}
+
+TEST_CASE("x axes of their own are on the figure's scale", "[figure][ownx]")
+{
+    Figure figure = overTwo(true, false, true);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.message.empty());
+    for (const SceneAxis& axis : scene.sideAxes) {
+        REQUIRE(axis.logarithmic);
+        REQUIRE(axis.window.low == Approx(axis.line == 0 ? 1.0 : 100.0));
+    }
+    // Halfway is halfway in decades.
+    const double px = scene.area.x + scene.area.width / 2.0;
+    const std::optional<Point> at = figure.dataAt(px, scene.area.y + 1.0, 1);
+    REQUIRE(at.has_value());
+    REQUIRE(at->x() == Approx(std::sqrt(100.0 * 200.0)));
+}
+
+TEST_CASE("a long line on an x axis of its own is folded for its own window", "[figure][ownx]")
+{
+    // The spike is a single sample of a million, and is only as wide as it is
+    // where the fold is of the part of the line on screen.
+    std::vector<double> values(1'000'000, 0.0);
+    values[600'000] = 1.0;
+    values[600'001] = -1.0;
+    Figure figure = figureOf({ramp(11, 0.0, 0.1), values});
+    figure.plot().setLineIndexAxis(1, 5000.0, 1.0);
+    LineSettings own;
+    own.ownXAxis = true;
+    figure.setLineSettings(1, own);
+    figure.setViewRange(5.9999, 6.0001, -1.0, 1.0);
+    const Scene scene = figure.scene();
+    const auto& runs = drawnOf(scene, 1).values;
+    std::vector<Point> seen;
+    for (const auto& run : runs) {
+        for (const Point& p : run) {
+            if (p.y() != 0.0) {
+                seen.push_back(p);
+            }
+        }
+    }
+    REQUIRE(seen.size() == 2);
+    REQUIRE(seen[0].x() == Approx(605'000.0).epsilon(1e-9));
+    REQUIRE(seen[1].x() == Approx(605'001.0).epsilon(1e-9));
+}
+
+TEST_CASE("every kind of line is drawn on axes of its own as it is alone", "[figure][ownx]")
+{
+    std::vector<double> xs;
+    std::vector<double> ys;
+    for (int i = 0; i < 300; ++i) {
+        xs.push_back(500.0 + 40.0 * std::cos(0.05 * i));
+        ys.push_back(7.0 + 3.0 * std::sin(0.13 * i));
+    }
+    const std::vector<double> edges{500.0, 510.0, 525.0, 530.0, 560.0};
+    const std::vector<double> counts{3.0, 8.0, 0.0, 5.0};
+    const std::vector<double> lows = ramp(200, 3.0, 0.5);
+    const std::vector<double> highs = ramp(200, 5.0, 0.7);
+    const std::vector<double> cells = ramp(12, 0.0, 1.0);
+    const std::vector<double> across{500.0, 510.0, 520.0, 530.0};
+    const std::vector<double> up{1.0, 2.0, 3.0};
+    const auto add = [&](Figure& figure, int kind) {
+        Plot& plot = figure.plot();
+        switch (kind) {
+        case 0:
+            return plot.addLine(ys.data(), 300, "line");
+        case 1:
+            return plot.addPoints(xs.data(), ys.data(), 300, "points");
+        case 2:
+            return plot.addPath(xs.data(), ys.data(), 300, "path");
+        case 3:
+            return plot.addBins(edges.data(), counts.data(), 4, "bins");
+        case 4:
+            return plot.addBand(lows.data(), highs.data(), 200, "band");
+        default:
+            return plot.addGrid(across.data(), 4, up.data(), 3, cells.data(), "map");
+        }
+    };
+    for (int kind = 0; kind < 6; ++kind) {
+        for (const bool flipped : {false, true}) {
+            CAPTURE(kind, flipped);
+            Figure alone = figureOf({});
+            Figure beside = figureOf({ramp(50, 0.0, 1.0)});
+            const int first = add(alone, kind);
+            const int second = add(beside, kind);
+            LineSettings own;
+            own.ownAxis = true;
+            own.ownXAxis = true;
+            beside.setLineSettings(second, own);
+            for (Figure* figure : {&alone, &beside}) {
+                FigureSettings settings = figure->settings();
+                settings.frame = FrameKind::Bare;
+                settings.flipped = flipped;
+                settings.legend = false;
+                settings.colourBar = false;
+                figure->setSettings(settings);
+                // The same share of each one's whole.
+                const Scene all = figure->scene();
+                const double wide = all.x.high - all.x.low;
+                figure->setViewRange(all.x.low + 0.2 * wide, all.x.low + 0.7 * wide, all.y.low,
+                                     all.y.high);
+            }
+            const Scene one = alone.scene();
+            const Scene two = beside.scene();
+            const DrawnLine& a = drawnOf(one, first);
+            const DrawnLine& b = drawnOf(two, second);
+            REQUIRE(b.ownX);
+            REQUIRE_FALSE(a.ownX);
+            REQUIRE(b.x.low == Approx(a.x.low));
+            REQUIRE(b.x.high == Approx(a.x.high));
+            const auto same = [](const std::vector<Point>& p, const std::vector<Point>& q) {
+                REQUIRE(p.size() == q.size());
+                for (std::size_t i = 0; i < p.size(); ++i) {
+                    REQUIRE(q[i].x() == Approx(p[i].x()).margin(1e-6));
+                    REQUIRE(q[i].y() == Approx(p[i].y()).margin(1e-6));
+                }
+            };
+            REQUIRE(a.runs.size() == b.runs.size());
+            for (std::size_t r = 0; r < a.runs.size(); ++r) {
+                same(a.runs[r], b.runs[r]);
+            }
+            same(a.area, b.area);
+            same(a.markers, b.markers);
+            REQUIRE(a.image.has_value() == b.image.has_value());
+            if (a.image.has_value()) {
+                REQUIRE(a.image->rgba == b.image->rgba);
+            }
+            REQUIRE(
+                (a.image.has_value() || !a.markers.empty() || !a.runs.empty() || !a.area.empty()));
+        }
+    }
+}
+
+TEST_CASE("alone, a line has the common x axis whatever it asked for", "[figure][ownx]")
+{
+    Figure figure = overTwo(true);
+    LineSettings hidden = figure.lineSettings(0);
+    hidden.visible = false;
+    figure.setLineSettings(0, hidden);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.sideAxes.empty());
+    REQUIRE(scene.x.low == Approx(100.0));
+    REQUIRE(scene.x.high == Approx(200.0));
+    // And what it asked for is kept, in a view that is saved too.
+    REQUIRE(figure.lineSettings(1).ownXAxis);
+    Figure other = figureOf({ramp(101, 1.0, 1.0), ramp(51, 0.0, 2.0)});
+    REQUIRE(other.state().find("ownXAxis") == std::string::npos);
+    other.restore(figure.state());
+    REQUIRE(other.lineSettings(1).ownXAxis);
+    REQUIRE(other.lineSettings(1).xAxisLabel == "Frequency [Hz]");
+}
+
 // --- a host's own lines ---------------------------------------------------------
 
 namespace {
@@ -4410,6 +4738,48 @@ TEST_CASE("rampColour gives a host the colour axis's colours", "[colour]")
     CHECK(same(*rampColour("inferno", 2.0), stops.back()));
     CHECK_FALSE(rampColour("rainbow", 0.5).has_value());
     CHECK_FALSE(rampColour("inferno", std::nan("")).has_value());
+}
+
+TEST_CASE("a ramp can be colours of the host's own", "[points][figure]")
+{
+    const auto coloured = [](Figure& figure) {
+        std::vector<double> values(100);
+        std::iota(values.begin(), values.end(), 0.0);
+        figure.plot().setPointValues(0, values.data(), 100);
+    };
+    Figure figure = scatterOf(cloud(100, 103));
+    coloured(figure);
+    const auto check = [](Figure& of, const std::vector<Rgba>& stops) {
+        const Scene scene = of.scene();
+        const DrawnLine& dots = scene.lines.front();
+        REQUIRE(dots.markerColours.size() == dots.markers.size());
+        for (std::size_t i = 0; i < dots.markers.size(); ++i) {
+            const double at = static_cast<double>(dots.markerElements[i]) / 99.0;
+            const Rgba expected = rampColor(stops, at);
+            CHECK(dots.markerColours[i].red == Approx(expected.red));
+            CHECK(dots.markerColours[i].blue == Approx(expected.blue));
+        }
+    };
+    check(figure, *ramp("viridis"));
+    const std::vector<Rgba> own{colourOf("#000000"), colourOf("#ff0000"), colourOf("#ffffff")};
+    FigureSettings settings = figure.settings();
+    settings.colourStops = own;
+    figure.setSettings(settings);
+    check(figure, own);
+    const std::string state = figure.state();
+    CHECK(state.find("colourStops") != std::string::npos);
+    Figure other = scatterOf(cloud(100, 103));
+    coloured(other);
+    const std::string before = other.state();
+    CHECK(before.find("colourStops") == std::string::npos);
+    REQUIRE(other.restore(state));
+    CHECK(other.settings().colourStops == own);
+    settings.colourReversed = true;
+    other.setSettings(settings);
+    check(other, {own[2], own[1], own[0]});
+    // A view that says nothing of it has none, whatever the figure had.
+    REQUIRE(other.restore(before));
+    CHECK(other.settings().colourStops.empty());
 }
 
 TEST_CASE("the colour axis is written in a view and read back, and the selection is not",

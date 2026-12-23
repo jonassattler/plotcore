@@ -448,6 +448,11 @@ pub struct DrawnLine {
     pub y_log: bool,
     pub own: bool,
     pub numbered: bool,
+    /// The window its x is read in, and whether that is an x axis of its own
+    /// (`ownXAxis`) rather than the common one.
+    pub x_low: f64,
+    pub x_high: f64,
+    pub own_x: bool,
     pub marker_colours: Vec<Rgba>,
     pub marker_elements: Vec<i64>,
     pub marker_values: Vec<[f64; 2]>,
@@ -586,6 +591,17 @@ pub enum Layer {
     /// What the host drew in the data's units: references and labels at
     /// points. A host whose axes are its own paints it with the overlay.
     Data,
+}
+
+/// What of a reference is under the pointer ([`Figure::reference_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReferencePart {
+    /// Its label, set as a tag.
+    Tag,
+    /// The marker, the rule, the box's edge.
+    Mark,
+    /// A box, away from its edges.
+    Inside,
 }
 
 /// The axis a rule runs across the pane at a value of.
@@ -864,8 +880,13 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
             let colours = sys::plotcore_scene_line_marker_colours(scene, index);
             let elements = sys::plotcore_scene_line_marker_elements(scene, index);
             let image = sys::plotcore_scene_line_image(scene, index);
+            let (mut x_low, mut x_high) = (0.0, 0.0);
+            let own_x = sys::plotcore_scene_line_x(scene, index, &mut x_low, &mut x_high) != 0;
             let mut line = DrawnLine {
                 line: info.line,
+                x_low,
+                x_high,
+                own_x,
                 kind: LineKind::of(info.kind),
                 shades: shades_of(scene, index),
                 shades_across: sys::plotcore_scene_line_shades_across(scene, index) != 0,
@@ -1893,7 +1914,36 @@ impl Figure {
         Ok(id)
     }
 
-    /// A reference's settings by name: `inFit` and `over`.
+    /// A marker at (x, y) in the data's units, with its label beside it, or
+    /// with `tag` on a ground of its own where there is room for it.
+    pub fn add_point(&mut self, x: f64, y: f64, label: &str) -> Result<i32> {
+        let label = c_string(label)?;
+        let mut id = 0;
+        // SAFETY: the label is read for this call only.
+        check(unsafe { sys::plotcore_add_point(self.raw(), x, y, label.as_ptr(), &mut id) })?;
+        Ok(id)
+    }
+
+    /// The reference under (`px`, `py`), within `reach` of its mark, and which
+    /// part of it: a tag before a mark, a mark before the inside of a box, and
+    /// of two marks the nearer. Tags are where the last scene has them.
+    pub fn reference_at(&mut self, px: f64, py: f64, reach: f64) -> Option<(i32, ReferencePart)> {
+        let (mut id, mut part) = (-1, 0);
+        // SAFETY: plain arguments, written to for this call only.
+        let status =
+            unsafe { sys::plotcore_reference_at(self.raw(), px, py, reach, &mut id, &mut part) };
+        check(status).ok()?;
+        let part = match part {
+            0 => ReferencePart::Tag,
+            1 => ReferencePart::Mark,
+            _ => ReferencePart::Inside,
+        };
+        (id >= 0).then_some((id, part))
+    }
+
+    /// A reference's settings by name: `inFit`, `over`, `markerFilled`, and
+    /// `tag`, its label on a ground of its own at a place nothing else is on,
+    /// left out where there is none.
     pub fn set_reference_bool(&mut self, id: i32, name: &str, value: bool) -> Result<()> {
         let name = c_string(name)?;
         // SAFETY: plain arguments.
@@ -1902,15 +1952,18 @@ impl Figure {
         })
     }
 
-    /// `x0`, `y0`, `x1`, `y1`, `slope`, and `width` (0 for the style's).
+    /// `x0`, `y0`, `x1`, `y1`, `slope`, `width`, `markerSize` and
+    /// `labelWidth` (0 for the style's), and `line`, the line whose axes it is
+    /// read on (-1 for the common ones).
     pub fn set_reference_number(&mut self, id: i32, name: &str, value: f64) -> Result<()> {
         let name = c_string(name)?;
         // SAFETY: plain arguments.
         check(unsafe { sys::plotcore_set_reference_number(self.raw(), id, name.as_ptr(), value) })
     }
 
-    /// `label`, `dash` (solid, dashed, dotted), and `across` and `down`
-    /// (start, middle, end: how a text stands on its place).
+    /// `label`, `note` (after a tag's label), `dash` (solid, dashed, dotted),
+    /// `marker` (a point's, as a line's), and `across` and `down` (start,
+    /// middle, end: how a text stands on its place).
     pub fn set_reference_text(&mut self, id: i32, name: &str, value: &str) -> Result<()> {
         let (name, value) = (c_string(name)?, c_string(value)?);
         // SAFETY: plain arguments.
@@ -1919,7 +1972,8 @@ impl Figure {
         })
     }
 
-    /// `colour`, None for the faint ink; `fill`, a box's inside.
+    /// `colour`, None for the faint ink; `fill`, a box's inside; `ground` and
+    /// `ink`, a tag's, None for `colour` and for what is read on it.
     pub fn set_reference_colour(&mut self, id: i32, name: &str, value: Option<Rgba>) -> Result<()> {
         let name = c_string(name)?;
         let value = value.map_or(
@@ -2138,6 +2192,25 @@ impl Figure {
         values.into_iter().zip(inks.into_iter().map(Rgba::from)).collect()
     }
 
+    /// A ramp of the host's own for the colour axis, in place of the one
+    /// `colourMap` names: these colours, evenly apart along it. None gives it
+    /// back to `colourMap`.
+    pub fn set_colour_stops(&mut self, colours: &[Rgba]) -> Result<()> {
+        let inks: Vec<sys::plotcore_rgba> = colours.iter().map(|&ink| ink.into()).collect();
+        // SAFETY: copied, as many as said.
+        check(unsafe {
+            sys::plotcore_set_colour_stops(self.raw(), inks.as_ptr(), inks.len() as i64)
+        })
+    }
+
+    pub fn colour_stops(&self) -> Vec<Rgba> {
+        // SAFETY: asked how many without room for any, then with room for as many.
+        let count = unsafe { sys::plotcore_colour_stops(self.raw(), std::ptr::null_mut(), 0) };
+        let mut inks = vec![sys::plotcore_rgba::default(); count as usize];
+        unsafe { sys::plotcore_colour_stops(self.raw(), inks.as_mut_ptr(), count) };
+        inks.into_iter().map(Rgba::from).collect()
+    }
+
     /// An edge around a line's stroke, so much wider to either side of it, or
     /// none.
     pub fn set_line_casing(&mut self, line: i32, casing: Option<(Rgba, f64)>) -> Result<()> {
@@ -2331,6 +2404,16 @@ impl Figure {
         unsafe { sys::plotcore_takes_wheel(self.raw(), modifiers.0) != 0 }
     }
 
+    /// The windows a line is seen through, as `view` says the common ones: of
+    /// its own axes where it is on such (`ownXAxis`, `ownAxis`). Nothing for a
+    /// line not drawn.
+    pub fn line_view(&mut self, line: i32) -> Option<[f64; 4]> {
+        let mut view = [0.0; 4];
+        // SAFETY: plain arguments and room for the four numbers.
+        let found = unsafe { sys::plotcore_line_view(self.raw(), line, view.as_mut_ptr()) };
+        (found != 0).then_some(view)
+    }
+
     /// The value under the pane pixel (x, y), through the axes as drawn or
     /// through `line`'s own window; nothing for a line not drawn.
     pub fn data_at(&mut self, x: f64, y: f64, line: Option<i32>) -> Option<[f64; 2]> {
@@ -2519,6 +2602,26 @@ mod tests {
         assert_eq!(figure.set_line_bool(7, "visible", true).unwrap_err().status, Status::Range);
         assert_eq!(figure.append_line(0, &[1.0]).unwrap_err().status, Status::State);
         assert_eq!(figure.set_text("title", "a\0b").unwrap_err().status, Status::Argument);
+    }
+
+    #[test]
+    fn a_map_is_coloured_in_colours_of_the_host_s_own() {
+        let mut figure = Figure::new();
+        figure.set_size(400.0, 300.0, 1.0).unwrap();
+        figure.add_grid(&[0.0, 1.0], &[0.0, 1.0], &[0.0, 1.0, 2.0, 3.0], "map").unwrap();
+        let shown = |figure: &mut Figure| {
+            let scene = figure.scene().unwrap();
+            let image = &scene.lines[0].image.as_ref().unwrap().rgba;
+            // The value at the foot, at the left, is the least.
+            image[image.len() - 4 * scene.lines[0].image.as_ref().unwrap().width..][..4].to_vec()
+        };
+        let ramp = shown(&mut figure);
+        let [blue, red] = [Rgba::new(0.0, 0.0, 1.0, 1.0), Rgba::new(1.0, 0.0, 0.0, 1.0)];
+        figure.set_colour_stops(&[blue, red]).unwrap();
+        assert_eq!(figure.colour_stops(), [blue, red]);
+        assert_eq!(shown(&mut figure), [0, 0, 255, 255]);
+        figure.set_colour_stops(&[]).unwrap();
+        assert_eq!(shown(&mut figure), ramp);
     }
 
     #[test]
@@ -2791,6 +2894,26 @@ mod tests {
     }
 
     #[test]
+    fn a_line_on_axes_of_its_own_is_seen_through_those() {
+        let mut figure = figure_of(&[ramp(101, 0.0, 1.0), ramp(101, 1e6, 1.0)]);
+        figure.set_line_index_axis(1, 500.0, 2.0).unwrap();
+        figure.set_line_bool(1, "ownXAxis", true).unwrap();
+        figure.set_line_text(1, "xAxisLabel", "Frequency [Hz]").unwrap();
+        figure.set_line_bool(1, "ownAxis", true).unwrap();
+        figure.scene().unwrap();
+        figure.set_x_view(50.0, 100.0).unwrap();
+        assert_eq!(figure.line_view(0).unwrap(), figure.view());
+        let [x0, x1, y0, y1] = figure.line_view(1).unwrap();
+        assert!((x0 - 600.0).abs() < 1e-9 && (x1 - 700.0).abs() < 1e-9, "{x0} {x1}");
+        assert!(y0 > 1e6 - 100.0 && y1 > y0);
+        assert!(figure.line_view(7).is_none());
+        let scene = figure.scene().unwrap();
+        assert_eq!(scene.lines.iter().map(|l| l.own_x).collect::<Vec<_>>(), [false, true]);
+        assert!((scene.lines[1].x_low - 600.0).abs() < 1e-9);
+        assert!((scene.lines[1].x_high - 700.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn a_pixel_s_value_and_a_value_s_pixel_and_the_wheel_left_to_the_page() {
         let mut figure = figure_of(&[ramp(1000, 0.0, 1.0), ramp(1000, 1e6, 1.0)]);
         figure.set_line_bool(1, "ownAxis", true).unwrap();
@@ -2907,6 +3030,25 @@ mod tests {
         assert_eq!(figure.scene().unwrap().over[0].layer, Layer::Data);
         figure.remove_reference(upper).unwrap();
         assert!(figure.remove_reference(upper).is_err());
+        figure.clear_references().unwrap();
+
+        // A point, its label a tag, on the axes of the line; and found again.
+        let peak = figure.add_point(50.0, 0.5, "peak").unwrap();
+        figure.set_reference_bool(peak, "tag", true).unwrap();
+        figure.set_reference_text(peak, "note", "the highest").unwrap();
+        figure.set_reference_number(peak, "line", 0.0).unwrap();
+        assert!(figure.set_reference_number(peak, "line", 7.0).is_err());
+        let scene = figure.scene().unwrap();
+        let marks = || scene.over.iter().chain(&scene.under).filter(|m| m.layer == Layer::Data);
+        let at = marks().find(|m| m.kind == MarkKind::Marker).unwrap();
+        let tag = marks().find(|m| m.kind == MarkKind::Box).unwrap();
+        let on_tag = [(tag.x0 + tag.x1) / 2.0, tag.y0 + 2.0];
+        let (px, py) = (at.x0, at.y0);
+        assert!(marks().any(|m| m.text == "peak"));
+        assert_eq!(figure.reference_at(px, py, 4.0), Some((peak, ReferencePart::Mark)));
+        let found = figure.reference_at(on_tag[0], on_tag[1], 4.0);
+        assert_eq!(found, Some((peak, ReferencePart::Tag)));
+        assert_eq!(figure.reference_at(-9.0, -9.0, 4.0), None);
         figure.clear_references().unwrap();
         assert_eq!(data(&figure.scene().unwrap()), 0);
     }

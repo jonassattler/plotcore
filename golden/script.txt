@@ -877,3 +877,73 @@ scene
 remove 1
 reset
 scene
+
+# --- references as tags -----------------------------------------------------------
+# Points with a tag each beside them, the tags of rules in lanes, those of
+# stretches at the top and at the right, on the axes of a line of its own; and
+# what is left when there is no room.
+clear
+reset
+line quadratic 201 0.0001 a
+line ramp 201 0 5 b
+line_bool 1 ownAxis 1
+point 50 0.5 first
+point 53 0.5 beside it
+point 60 0.5
+reference_bool 6 tag 1
+reference_bool 7 tag 1
+reference_text 7 note and what there is to say of it
+reference_colour 7 ground 0 0.36 0.36 1
+reference_bool 8 tag 1
+reference_text 8 note a note alone
+reference_text 8 marker diamond
+reference_bool 8 markerFilled 1
+rule 0 100 a rule
+rule 0 104 another
+rule 1 0.25 limit
+box 120 160 -inf inf stretch
+box -inf inf -0.5 -0.25 between
+reference_bool 9 tag 1
+reference_bool 10 tag 1
+reference_bool 11 tag 1
+reference_bool 12 tag 1
+reference_bool 13 tag 1
+reference_number 13 labelWidth 40
+point 150 500 on its own axis
+reference_bool 14 tag 1
+reference_number 14 line 1
+scene
+view 95 110 -1 1
+scene
+reset
+set_bool flipped 1
+scene
+set_bool flipped 0
+remove 1
+scene
+# An x axis of a line's own: two lines over different things, zoomed together,
+# read each at its own x, on a plot turned and on a logarithmic one.
+clear
+reset
+line ramp 201 1 1 seconds
+line quadratic 101 0.01 hertz
+line_index 1 100 2
+line_bool 1 ownXAxis 1
+line_text 1 xAxisLabel Frequency [Hz]
+scene
+view 50 100 0 100
+click_line 1 30 0
+scene
+leave
+line_bool 1 ownAxis 1
+line_bool 0 ownXAxis 1
+line_bool 0 xAxisClock 1
+scene
+set_bool flipped 1
+reset
+scene
+set_bool flipped 0
+set_bool xLog 1
+scene
+set_bool xLog 0
+clear

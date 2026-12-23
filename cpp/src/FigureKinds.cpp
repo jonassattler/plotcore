@@ -656,6 +656,8 @@ void Figure::drawShape(int position, const PlotView& upright, const PlotView& pa
     out.kind = drawn.kind;
     out.colour = ink;
     out.width = width;
+    out.x = Span{view.xMin, view.xMax};
+    out.ownX = window.ownX;
     out.y = Span{view.yMin, view.yMax};
     out.yLogarithmic = view.yLog;
     out.own = window.own;

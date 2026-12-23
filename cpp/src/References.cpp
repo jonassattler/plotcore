@@ -3,6 +3,7 @@
 
 #include "References.hpp"
 
+#include "plotcore/Markers.hpp"
 #include "plotcore/Projection.hpp"
 #include "plotcore/Ticks.hpp"
 
@@ -222,6 +223,37 @@ void write(const std::string& text, Point at, TextItem::Align across, TextItem::
     out.push_back(std::move(mark));
 }
 
+// The box between two places of the upright square, on the pane.
+PaneRect between(const ReferenceFrame& frame, Upright p, Upright q)
+{
+    const Point a = placed(frame, p);
+    const Point b = placed(frame, q);
+    return {std::min(a.x(), b.x()), std::min(a.y(), b.y()), std::abs(b.x() - a.x()),
+            std::abs(b.y() - a.y())};
+}
+
+// The label of `reference` as a tag of what stands at `of`, or none where it
+// is not one: a note without a label is what the tag says.
+void tagged(int id, const Reference& reference, const ReferenceFrame& frame, Tag::Place place,
+            const PaneRect& of, std::vector<Tag>& tags)
+{
+    if (!reference.tag || (reference.label.empty() && reference.note.empty())) {
+        return;
+    }
+    Tag tag;
+    tag.id = id;
+    tag.label = reference.label.empty() ? reference.note : reference.label;
+    tag.note = reference.label.empty() ? std::string() : reference.note;
+    tag.place = place;
+    tag.of = of;
+    tag.ground = reference.ground.value_or(inkOf(reference, frame));
+    tag.ink = reference.ink.value_or(inkOn(tag.ground));
+    tag.leader = inkOf(reference, frame);
+    tag.leaderWidth = frame.ruleWidth;
+    tag.widest = reference.labelWidth > 0.0 ? reference.labelWidth : frame.tagWidth;
+    tags.push_back(std::move(tag));
+}
+
 bool inside(double fraction)
 {
     return fraction >= 0.0 && fraction <= 1.0;
@@ -230,8 +262,8 @@ bool inside(double fraction)
 // A rule across the pane, at `at` along one axis. Its label stands at the
 // end of it -- the top of a rule that runs up the pane, the right of one that
 // runs across -- beside it and inside the pane.
-void rule(const Reference& reference, const ReferenceFrame& frame, bool alongX, double at,
-          std::vector<Mark>& out)
+void rule(int id, const Reference& reference, const ReferenceFrame& frame, bool alongX, double at,
+          std::vector<Mark>& out, std::vector<Tag>& tags)
 {
     if (!inside(at)) {
         return;
@@ -243,7 +275,12 @@ void rule(const Reference& reference, const ReferenceFrame& frame, bool alongX, 
     const PaneRect& a = frame.area;
     // Up the pane: an x rule upright, a y rule flipped.
     const bool upward = alongX != frame.flipped;
-    if (upward) {
+    if (reference.tag) {
+        tagged(id, reference, frame, upward ? Tag::Place::Top : Tag::Place::Right,
+               alongX ? between(frame, {at, 0.0}, {at, 1.0}) : between(frame, {0.0, at}, {1.0, at}),
+               tags);
+    }
+    else if (upward) {
         write(reference.label, {end.x() + frame.gap, a.y + frame.gap}, TextItem::Align::Start,
               TextItem::Align::Start, inkOf(reference, frame), out);
     }
@@ -253,7 +290,8 @@ void rule(const Reference& reference, const ReferenceFrame& frame, bool alongX, 
     }
 }
 
-void slope(const Reference& reference, const ReferenceFrame& frame, std::vector<Mark>& out)
+void slope(int id, const Reference& reference, const ReferenceFrame& frame, std::vector<Mark>& out,
+           std::vector<Tag>& tags)
 {
     if (!std::isfinite(reference.x0) || !std::isfinite(reference.y0) ||
         !std::isfinite(reference.slope)) {
@@ -295,7 +333,10 @@ void slope(const Reference& reference, const ReferenceFrame& frame, std::vector<
             }
         }
     }
-    if (last) {
+    if (last && reference.tag) {
+        tagged(id, reference, frame, Tag::Place::Around, between(frame, *last, *last), tags);
+    }
+    else if (last) {
         const Point end = placed(frame, *last);
         const bool low = end.y() > frame.area.y + frame.area.height / 2.0;
         write(reference.label,
@@ -305,7 +346,8 @@ void slope(const Reference& reference, const ReferenceFrame& frame, std::vector<
     }
 }
 
-void box(const Reference& reference, const ReferenceFrame& frame, std::vector<Mark>& out)
+void box(int id, const Reference& reference, const ReferenceFrame& frame, std::vector<Mark>& out,
+         std::vector<Tag>& tags)
 {
     double u0 = along(reference.x0, frame.x);
     double u1 = along(reference.x1, frame.x);
@@ -324,10 +366,14 @@ void box(const Reference& reference, const ReferenceFrame& frame, std::vector<Ma
     const double right = std::min(u1, kHigh);
     const double bottom = std::max(v0, kLow);
     const double top = std::min(v1, kHigh);
-    if (!(left < right) || !(bottom < top)) {
+    // One with no extent across is a line, which has its edge alone; one with
+    // none either way is nothing.
+    const bool wide = left < right;
+    const bool tall = bottom < top;
+    if (!(left <= right) || !(bottom <= top) || (!wide && !tall)) {
         return;
     }
-    if (reference.fill.alpha > 0.0) {
+    if (reference.fill.alpha > 0.0 && wide && tall) {
         const Point p = placed(frame, {left, bottom});
         const Point q = placed(frame, {right, top});
         Mark mark;
@@ -342,16 +388,16 @@ void box(const Reference& reference, const ReferenceFrame& frame, std::vector<Ma
     // Each edge the box has, and only where it lies across the pane: a bound
     // at an infinity is no edge.
     std::vector<std::vector<Upright>> edges;
-    if (std::isfinite(u0)) {
+    if (tall && std::isfinite(u0)) {
         edges.push_back({{u0, bottom}, {u0, top}});
     }
-    if (std::isfinite(u1)) {
+    if (tall && wide && std::isfinite(u1)) {
         edges.push_back({{u1, bottom}, {u1, top}});
     }
-    if (std::isfinite(v0)) {
+    if (wide && std::isfinite(v0)) {
         edges.push_back({{left, v0}, {right, v0}});
     }
-    if (std::isfinite(v1)) {
+    if (wide && tall && std::isfinite(v1)) {
         edges.push_back({{left, v1}, {right, v1}});
     }
     std::vector<std::vector<Upright>> runs;
@@ -366,52 +412,180 @@ void box(const Reference& reference, const ReferenceFrame& frame, std::vector<Ma
     const Point p = placed(frame, {std::max(u0, 0.0), std::max(v0, 0.0)});
     const Point q = placed(frame, {std::min(u1, 1.0), std::min(v1, 1.0)});
     if (std::max(u0, 0.0) < std::min(u1, 1.0) && std::max(v0, 0.0) < std::min(v1, 1.0)) {
+        if (reference.tag) {
+            // A stretch of an axis is a box open the other way.
+            const bool alongX = std::isinf(v0) && std::isinf(v1);
+            const bool alongY = std::isinf(u0) && std::isinf(u1);
+            tagged(id, reference, frame,
+                   alongX == alongY          ? Tag::Place::Within
+                   : alongX != frame.flipped ? Tag::Place::Top
+                                             : Tag::Place::Right,
+                   between(frame, {std::max(u0, 0.0), std::max(v0, 0.0)},
+                           {std::min(u1, 1.0), std::min(v1, 1.0)}),
+                   tags);
+            return;
+        }
         write(reference.label,
               {std::min(p.x(), q.x()) + frame.gap, std::min(p.y(), q.y()) + frame.gap},
               TextItem::Align::Start, TextItem::Align::Start, inkOf(reference, frame), out);
     }
 }
 
-void text(const Reference& reference, const ReferenceFrame& frame, std::vector<Mark>& out)
+void text(int id, const Reference& reference, const ReferenceFrame& frame, std::vector<Mark>& out,
+          std::vector<Tag>& tags)
 {
     const double u = along(reference.x0, frame.x);
     const double v = along(reference.y0, frame.y);
     if (!inside(u) || !inside(v)) {
         return;
     }
+    if (reference.tag) {
+        tagged(id, reference, frame, Tag::Place::Around, between(frame, {u, v}, {u, v}), tags);
+        return;
+    }
     write(reference.label, placed(frame, {u, v}), reference.across, reference.down,
           inkOf(reference, frame), out);
 }
 
+double radiusOf(const Reference& reference, const ReferenceFrame& frame)
+{
+    return (reference.markerSize > 0.0 ? reference.markerSize : frame.markerSize) / 2.0;
+}
+
+void point(int id, const Reference& reference, const ReferenceFrame& frame, std::vector<Mark>& out,
+           std::vector<Tag>& tags)
+{
+    const double u = along(reference.x0, frame.x);
+    const double v = along(reference.y0, frame.y);
+    if (!inside(u) || !inside(v)) {
+        return;
+    }
+    const Point at = placed(frame, {u, v});
+    const Rgba clear = Rgba::of(0.0, 0.0, 0.0, 0.0);
+    Marker marker;
+    marker.shape = reference.marker;
+    marker.filled = reference.markerFilled;
+    marker.radius = radiusOf(reference, frame);
+    marker.edge = reference.width > 0.0 ? reference.width : 2.0 * frame.ruleWidth;
+    const auto drawn = [&](const Marker& of, Rgba ink) {
+        Mark mark;
+        mark.kind = Mark::Kind::Marker;
+        mark.layer = Mark::Layer::Data;
+        mark.clipped = true;
+        mark.from = at;
+        mark.shape = of.shape;
+        mark.radius = of.radius;
+        mark.width = of.edge;
+        mark.fill = of.stroked() ? clear : ink;
+        mark.stroke = of.stroked() ? ink : clear;
+        out.push_back(mark);
+    };
+    const bool open =
+        marker.stroked() && marker.shape != MarkerShape::Cross && marker.shape != MarkerShape::Plus;
+    if (open && reference.fill.alpha > 0.0) {
+        Marker inner = marker;
+        inner.filled = true;
+        drawn(inner, reference.fill);
+    }
+    drawn(marker, inkOf(reference, frame));
+    const double reach = marker.reach();
+    if (reference.tag) {
+        tagged(id, reference, frame, Tag::Place::Around,
+               {at.x() - reach, at.y() - reach, 2.0 * reach, 2.0 * reach}, tags);
+        return;
+    }
+    write(reference.label, {at.x() + reach + frame.gap, at.y()}, TextItem::Align::Start,
+          TextItem::Align::Middle, inkOf(reference, frame), out);
+}
+
 } // namespace
 
-void composeReferences(std::span<const std::pair<int, Reference>> references,
-                       const ReferenceFrame& frame, std::vector<Mark>& under,
-                       std::vector<Mark>& over)
+void composeReference(int id, const Reference& reference, const ReferenceFrame& frame,
+                      std::vector<Mark>& under, std::vector<Mark>& over, std::vector<Tag>& tags)
 {
     if (!(frame.area.width > 0.0) || !(frame.area.height > 0.0)) {
         return;
     }
-    for (const auto& [id, reference] : references) {
-        std::vector<Mark>& out = reference.over ? over : under;
-        switch (reference.kind) {
-        case Reference::Kind::XRule:
-            rule(reference, frame, true, along(reference.x0, frame.x), out);
-            break;
-        case Reference::Kind::YRule:
-            rule(reference, frame, false, along(reference.y0, frame.y), out);
-            break;
-        case Reference::Kind::Slope:
-            slope(reference, frame, out);
-            break;
-        case Reference::Kind::Box:
-            box(reference, frame, out);
-            break;
-        case Reference::Kind::Text:
-            text(reference, frame, out);
-            break;
-        }
+    std::vector<Mark>& out = reference.over ? over : under;
+    switch (reference.kind) {
+    case Reference::Kind::XRule:
+        rule(id, reference, frame, true, along(reference.x0, frame.x), out, tags);
+        break;
+    case Reference::Kind::YRule:
+        rule(id, reference, frame, false, along(reference.y0, frame.y), out, tags);
+        break;
+    case Reference::Kind::Slope:
+        slope(id, reference, frame, out, tags);
+        break;
+    case Reference::Kind::Box:
+        box(id, reference, frame, out, tags);
+        break;
+    case Reference::Kind::Text:
+        text(id, reference, frame, out, tags);
+        break;
+    case Reference::Kind::Point:
+        point(id, reference, frame, out, tags);
+        break;
     }
+}
+
+std::optional<ReferenceNear> referenceNear(const Reference& reference, const ReferenceFrame& frame,
+                                           Point at, double reach)
+{
+    using Part = ReferenceHit::Part;
+    const PaneRect& a = frame.area;
+    if (!(a.width > 0.0) || !(a.height > 0.0) || at.x() < a.x || at.y() < a.y ||
+        at.x() > a.x + a.width || at.y() > a.y + a.height) {
+        return std::nullopt;
+    }
+    // In the upright square, where the pointer is and how many pixels each of
+    // its two sides is.
+    const double wide = frame.flipped ? a.height : a.width;
+    const double tall = frame.flipped ? a.width : a.height;
+    const double u = frame.flipped ? 1.0 - (at.y() - a.y) / a.height : (at.x() - a.x) / a.width;
+    const double v = frame.flipped ? (at.x() - a.x) / a.width : 1.0 - (at.y() - a.y) / a.height;
+    const auto near = [&](double distance, Part part = Part::Mark) -> std::optional<ReferenceNear> {
+        if (!(distance <= reach)) {
+            return std::nullopt;
+        }
+        return ReferenceNear{part, distance};
+    };
+    const double u0 = along(reference.x0, frame.x);
+    const double v0 = along(reference.y0, frame.y);
+    switch (reference.kind) {
+    case Reference::Kind::XRule:
+        return near(std::abs(u - u0) * wide);
+    case Reference::Kind::YRule:
+        return near(std::abs(v - v0) * tall);
+    case Reference::Kind::Point:
+        return near(std::max(0.0, std::hypot((u - u0) * wide, (v - v0) * tall) -
+                                      radiusOf(reference, frame)));
+    case Reference::Kind::Slope: {
+        // As far as the pointer is off it straight up, less what a steep rule
+        // is nearer than that.
+        const auto over = [&](double where) {
+            const double x = valueAt(where, frame.x);
+            return along(reference.y0 + reference.slope * (x - reference.x0), frame.y) * tall;
+        };
+        const double rise = over(u + 0.5 / wide) - over(u - 0.5 / wide);
+        return near(std::abs(v * tall - over(u)) / std::hypot(1.0, rise));
+    }
+    case Reference::Kind::Box: {
+        const double u1 = along(reference.x1, frame.x);
+        const double v1 = along(reference.y1, frame.y);
+        // How far inside each edge, in pixels: negative outside it.
+        const double sides[] = {(u - std::min(u0, u1)) * wide, (std::max(u0, u1) - u) * wide,
+                                (v - std::min(v0, v1)) * tall, (std::max(v0, v1) - v) * tall};
+        const double least = *std::min_element(std::begin(sides), std::end(sides));
+        if (const std::optional<ReferenceNear> edge = near(std::abs(least))) {
+            return edge;
+        }
+        return least > 0.0 ? std::optional<ReferenceNear>({Part::Inside, 0.0}) : std::nullopt;
+    }
+    case Reference::Kind::Text:
+        break;
+    }
+    return std::nullopt;
 }
 
 void referenceExtent(const Reference& reference, std::vector<double>& xs, std::vector<double>& ys)
@@ -429,6 +603,7 @@ void referenceExtent(const Reference& reference, std::vector<double>& xs, std::v
         [[fallthrough]];
     case Reference::Kind::Slope:
     case Reference::Kind::Text:
+    case Reference::Kind::Point:
         xs.push_back(reference.x0);
         ys.push_back(reference.y0);
         break;

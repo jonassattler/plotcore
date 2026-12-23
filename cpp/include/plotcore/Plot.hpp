@@ -251,6 +251,7 @@ public:
     /// The window of x on screen, and whether the axis is logarithmic -- which
     /// decides what a column is.
     void setView(double xLow, double xHigh, bool xLog) override;
+    void setLineView(int line, double xLow, double xHigh) override;
 
     // --- answers ---------------------------------------------------------------
     [[nodiscard]] LineExtent extent(int line) const override;
@@ -336,6 +337,9 @@ private:
     [[nodiscard]] double xOfElement(const Line& line, long long i) const;
     [[nodiscard]] bool positionsOf(const Line& line, double xLow, double xHigh, double& low,
                                    double& high) const;
+    /// The window of x a line is folded for, its own or that of all; none
+    /// before one was told.
+    [[nodiscard]] std::optional<Span> viewOf(const Line& line) const;
     void foldSummary(Line& line) const;
     void foldCloser(Line& line) const;
     [[nodiscard]] bool foldLog(Line& line) const;
@@ -359,6 +363,8 @@ private:
     double viewLow_ = 0.0;
     double viewHigh_ = 0.0;
     bool viewSet_ = false;
+    /// Whether some line was told a window of its own since setView.
+    bool lineViews_ = false;
     bool xLog_ = false;
     bool drawArriving_ = false;
     std::uint64_t generation_ = 1;

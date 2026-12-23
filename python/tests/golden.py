@@ -165,6 +165,8 @@ def digest(figure: Figure, scene: plotcore.Scene, index: int) -> List[str]:
                      f" {len(line.markers)} {_g(sx)} {_g(sy)}")
         out.append(f"window {_g(line.y_low)} {_g(line.y_high)} {int(line.y_log)} {int(line.own)}"
                    f" {int(line.numbered)} {_g(vx)} {_g(vy)}")
+        if line.own_x:
+            out.append(f"xwindow {_g(line.x_low)} {_g(line.x_high)}")
         if line.marker_shape != 0 or not line.marker_filled:
             out.append(f"marker {int(line.marker_shape)} {int(line.marker_filled)}"
                        f" {_g(line.marker_radius)} {_g(line.marker_edge)}")
@@ -387,6 +389,8 @@ def run(script: Path) -> List[str]:
             figure.add_box(float(w[1]), float(w[2]), float(w[3]), float(w[4]), _rest(line, 5))
         elif command == "text":
             figure.add_text(float(w[1]), float(w[2]), _rest(line, 3))
+        elif command == "point":
+            figure.add_point(float(w[1]), float(w[2]), _rest(line, 3))
         elif command == "reference_bool":
             Reference(figure, int(w[1]))[w[2]] = w[3] != "0"
         elif command == "reference_number":

@@ -99,9 +99,9 @@ each define their own targets.
 
 | Path | What it is |
 |---|---|
-| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `TimeBase` (a time base held in even, nudged and explicit stretches, and given back to the bit), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Markers` (the shapes a point is drawn as, and the painter of an image of them), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives), and `Svg` (a scene written as an SVG document). `cpp/src/Json.*`, `cpp/src/Numbers.*`, `cpp/src/Png.*` (the PNG an SVG carries an image in, deflated by plotcore itself), `cpp/src/References.*` (a reference turned into marks), `cpp/src/FigureKinds.cpp` (the shaped kinds drawn, read, picked and fitted) and `cpp/src/FigureLayout.hpp` (what Figure.cpp and FigureKinds.cpp share) are private. |
+| `cpp/include/plotcore/`, `cpp/src/` | `plotcore::core`. The arithmetic: `Projection` (where a sample lands, gaps, the thinning, strokes as triangles), `Levels` (the fold and its seams, and the policy over held runs), `RunLadder` (the runs a host that reads on a thread holds under that policy, and the read it is to make next), `Pyramid` (what every run is folded out of), `TimeBase` (a time base held in even, nudged and explicit stretches, and given back to the bit), `Scatter` (a scatter's point tree, the points a frame draws, picking, and the image of dense ones), `Markers` (the shapes a point is drawn as, and the painter of an image of them), `Budget` (what may be held), `Parallel` (the pool a large fold is spread over). The frame: `Format`, `Ticks`, `Camera`, `Palettes`. Then `LineSource` (what a figure asks of its lines), `Plot` (lines held, and one such source) and `Figure` (the whole plot a host drives), and `Svg` (a scene written as an SVG document). `cpp/src/Json.*`, `cpp/src/Numbers.*`, `cpp/src/Png.*` (the PNG an SVG carries an image in, deflated by plotcore itself), `cpp/src/References.*` (a reference turned into marks), `cpp/src/Tags.*` (where the labels go that may not be on one another), `cpp/src/FigureKinds.cpp` (the shaped kinds drawn, read, picked and fitted) and `cpp/src/FigureLayout.hpp` (what Figure.cpp and FigureKinds.cpp share) are private. |
 | `cpp/bench/` | `plotcore-bench`, what each way of drawing a line costs and how still it holds, over the demos' signals; `plotcore-bench-qt` is the same through the widget, where painting is most of a frame. `plotcore-bench-scatter` (and `-qt`) is the same for scatters, over clouds that tell the walk's cases apart, and with `--grid` a pairs grid of 36 bare figures, what metasim's design view draws. Each `--smoke` is a ctest test, and asserts counts. |
-| `cpp/tests/` | The Catch2 suites: `test_plotprojection`, `test_plotlevels`, `test_plotruns`, `test_plotscatter` (the point tree, against brute force), `test_plotfigure`, `test_plottime` (a time base in stretches, against its values), `test_plotsvg` (a scene written as SVG, its images inflated by a decoder of the test's own), `test_plotaxes` (the rules the viewer's suite held its QML axes to), and `test_plotviewer`, which asks again every question H5Scope's parity suite asked and holds the answers to the ones recorded in `viewer/answers.jsonl`. |
+| `cpp/tests/` | The Catch2 suites: `test_plotprojection`, `test_plotlevels`, `test_plotruns`, `test_plotscatter` (the point tree, against brute force), `test_plotfigure`, `test_plottime` (a time base in stretches, against its values), `test_plotsvg` (a scene written as SVG, its images inflated by a decoder of the test's own), `test_plottags` (the labels of references), `test_plotaxes` (the rules the viewer's suite held its QML axes to), and `test_plotviewer`, which asks again every question H5Scope's parity suite asked and holds the answers to the ones recorded in `viewer/answers.jsonl`. |
 | `cpp/qt/`, `cpp/qt-demo/` | `plotcore::qt`, a `QWidget` over a `Figure`, and the Qt demo. |
 | `c/` | `plotcore.h`, `Figure` as C, built as `plotcore_c`, and `tests/test_capi.c`. |
 | `python/` | The package (`src/plotcore`: `_native.py`, `figure.py`, `scene.py`, `qt.py`, `mpl.py`), its tests, and `pyqt6-demo/` with the demo's pinned `requirements.txt`. |
@@ -262,8 +262,26 @@ a view's state, because it is data the host holds. It reaches a host as marks
 on their own layer, **`Layer::Data`** (clipped to the pane; matplotlib paints
 it as it paints the overlay), dashes already cut, under the lines unless it is
 `over`, and a fit takes it in when it is `inFit`. `cpp/src/References.cpp`
-draws it, in the pane's upright square so a flipped view is one mapping. A host
-may state a window past the lines and have it shown as stated (`viewAsStated`:
+draws it, in the pane's upright square so a flipped view is one mapping. One
+may be a point (a hollow marker), and be on a line's axes instead of the common
+ones (`line`, which goes where the line is moved and scaled to and away with
+it), and its label may be a **tag** (`tag`, with a `note` after it, a `ground`
+and an `ink`): text on a filled ground, over the lines. Tags are placed
+together by `cpp/src/Tags.cpp` so that none is on another, on a marker or on
+the legend, and off the lines where there is room: those of x rules and of
+stretches in lanes at the top, those of y at the right edge, a point's around
+it with a leader. What finds no room loses its note, then its label, never its
+mark. `Figure::referenceAt` says which reference is at a place and whether by
+its tag, its mark or its inside, so a host can say the rest under the pointer.
+All of this is off unless it is set: H5Scope's scenes are what they were. A
+line may be on an **x axis of its own** (`ownXAxis`, with `xAxisLabel` and
+`xAxisClock`), as `ownAxis` has it of y: what the line alone spans on the
+figure's scale of x, seen to the share that the window is of the common axis,
+and numbered in a row under the pane. With no line on the common axis that is a
+nominal one, neither numbered nor ruled. Whatever places something along x asks
+the line's window (`Figure::windowOf`, `lineView` for a host) and not the
+camera, and the source is told it (`LineSource::setLineView`), because a line
+is folded for what is seen of it. A host may state a window past the lines and have it shown as stated (`viewAsStated`:
 figures that share one x are otherwise each clipped to bounds of their own; a
 gesture is clipped either way), draw a line as a staircase (`steps`: the
 corners are the stroke's, put in by `stepRuns` after the line is projected, so

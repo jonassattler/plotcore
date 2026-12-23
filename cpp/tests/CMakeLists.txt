@@ -51,6 +51,12 @@ add_executable(test_plotfigure test_plotfigure.cpp)
 target_link_libraries(test_plotfigure PRIVATE plotcore::core Catch2::Catch2WithMain)
 catch_discover_tests(test_plotfigure)
 
+# --- the tags of references ------------------------------------------------
+# That none is on another, where each stands, and what is under the pointer.
+add_executable(test_plottags test_plottags.cpp)
+target_link_libraries(test_plottags PRIVATE plotcore::core Catch2::Catch2WithMain)
+catch_discover_tests(test_plottags)
+
 # --- a time base held in stretches ----------------------------------------
 # Against the values it was made from: every element, every bisection, its
 # extent, and a line drawn at its elements' own times.

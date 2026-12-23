@@ -13,8 +13,10 @@
 // placed on the pane last, so a flipped view is one mapping and not a second
 // copy of every case.
 
+#include "Tags.hpp"
 #include "plotcore/Figure.hpp"
 
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -45,13 +47,25 @@ struct ReferenceFrame
     double dotGap = 3.0;
     /// How far a label stands off its rule or corner.
     double gap = 2.0;
+    /// How wide a marker and a tag are that do not say.
+    double markerSize = 9.0;
+    double tagWidth = 200.0;
 };
 
-/// Append the marks of every reference, in order, to `under` or to `over`
-/// as each one asks.
-void composeReferences(std::span<const std::pair<int, Reference>> references,
-                       const ReferenceFrame& frame, std::vector<Mark>& under,
-                       std::vector<Mark>& over);
+/// Append the marks of one reference to `under` or to `over`, as it asks, and
+/// its label to `tags` where it is one.
+void composeReference(int id, const Reference& reference, const ReferenceFrame& frame,
+                      std::vector<Mark>& under, std::vector<Mark>& over, std::vector<Tag>& tags);
+
+/// What of a reference is within `reach` of `at`, its tag left out, and how
+/// far from it that is.
+struct ReferenceNear
+{
+    ReferenceHit::Part part = ReferenceHit::Part::Mark;
+    double distance = 0.0;
+};
+[[nodiscard]] std::optional<ReferenceNear>
+referenceNear(const Reference& reference, const ReferenceFrame& frame, Point at, double reach);
 
 /// The values a reference that is `inFit` asks a fit to take in: x's, then
 /// y's. What a logarithmic axis has no place for is left to the caller.

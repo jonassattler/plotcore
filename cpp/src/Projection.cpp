@@ -140,13 +140,19 @@ AxisMapping yMappingOf(const PlotView& view)
 
 PlotView lineView(const PlotLine& line, const PlotView& view)
 {
-    if (!line.ownY) {
+    if (!line.ownY && !line.ownX) {
         return view;
     }
     PlotView own = view;
-    own.yMin = line.yMin;
-    own.yMax = line.yMax;
-    own.yLog = line.ownYLog;
+    if (line.ownY) {
+        own.yMin = line.yMin;
+        own.yMax = line.yMax;
+        own.yLog = line.ownYLog;
+    }
+    if (line.ownX) {
+        own.xMin = line.xMin;
+        own.xMax = line.xMax;
+    }
     return own;
 }
 
@@ -905,14 +911,14 @@ std::optional<NearestSample> nearestSample(std::span<const PlotLine> lines,
     }
     const double w = upright.width;
     const double h = upright.height;
-    const AxisMapping xMap = xMappingOf(pane);
+    AxisMapping xMap = xMappingOf(pane);
     if (!(w > 0.0) || !(h > 0.0) || !xMap.usable || lines.empty() || axes.empty()) {
         return std::nullopt;
     }
     // In the data's own units, through the axis's own scale -- so on a
     // logarithmic axis the pointer resolves to the x it is actually over
     // rather than to the one it would be over if the axis were linear.
-    const double wanted = xMap.valueAt(px / w);
+    double wanted = xMap.valueAt(px / w);
 
     double bestDistance = std::numeric_limits<double>::infinity();
     int bestLine = -1;
@@ -973,8 +979,14 @@ std::optional<NearestSample> nearestSample(std::span<const PlotLine> lines,
         if (line.values == nullptr || line.count <= 0) {
             continue;
         }
-        yMap = yMappingOf(lineView(line, pane));
+        const PlotView view = lineView(line, pane);
+        xMap = xMappingOf(view);
+        yMap = yMappingOf(view);
         current = &line;
+        if (!xMap.usable) {
+            continue;
+        }
+        wanted = xMap.valueAt(px / w);
 
         if (axis.explicitX() || line.xs != nullptr ||
             !(std::abs(line.positionStep * axis.step) > 0.0)) {

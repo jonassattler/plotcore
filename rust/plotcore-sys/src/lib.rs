@@ -618,6 +618,21 @@ unsafe extern "C" {
         text: *const c_char,
         id: *mut i32,
     ) -> plotcore_status;
+    pub fn plotcore_add_point(
+        figure: *mut plotcore_figure,
+        x: c_double,
+        y: c_double,
+        label: *const c_char,
+        id: *mut i32,
+    ) -> plotcore_status;
+    pub fn plotcore_reference_at(
+        figure: *mut plotcore_figure,
+        px: c_double,
+        py: c_double,
+        reach: c_double,
+        id: *mut i32,
+        part: *mut i32,
+    ) -> plotcore_status;
     pub fn plotcore_set_reference_bool(
         figure: *mut plotcore_figure,
         id: i32,
@@ -732,6 +747,16 @@ unsafe extern "C" {
         figure: *const plotcore_figure,
         line: i32,
         values: *mut c_double,
+        colours: *mut plotcore_rgba,
+        capacity: i64,
+    ) -> i64;
+    pub fn plotcore_set_colour_stops(
+        figure: *mut plotcore_figure,
+        colours: *const plotcore_rgba,
+        count: i64,
+    ) -> plotcore_status;
+    pub fn plotcore_colour_stops(
+        figure: *const plotcore_figure,
         colours: *mut plotcore_rgba,
         capacity: i64,
     ) -> i64;
@@ -862,6 +887,7 @@ unsafe extern "C" {
         y: *mut c_double,
     ) -> plotcore_status;
     pub fn plotcore_takes_wheel(figure: *const plotcore_figure, modifiers: i32) -> i32;
+    pub fn plotcore_line_view(figure: *mut plotcore_figure, line: i32, view: *mut c_double) -> i32;
     pub fn plotcore_data_at(
         figure: *mut plotcore_figure,
         px: c_double,
@@ -999,6 +1025,12 @@ unsafe extern "C" {
         scene: *const plotcore_scene,
         index: i64,
     ) -> *const c_double;
+    pub fn plotcore_scene_line_x(
+        scene: *const plotcore_scene,
+        index: i64,
+        low: *mut c_double,
+        high: *mut c_double,
+    ) -> i32;
     pub fn plotcore_scene_line_shade_count(scene: *const plotcore_scene, index: i64) -> i64;
     pub fn plotcore_scene_line_shades(scene: *const plotcore_scene, index: i64) -> *const c_double;
     pub fn plotcore_scene_line_shade_colours(

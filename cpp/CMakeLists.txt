@@ -25,6 +25,7 @@ add_library(plotcore_core
   src/Png.cpp
   src/Scatter.cpp
   src/Svg.cpp
+  src/Tags.cpp
   src/Ticks.cpp
   src/TimeBase.cpp
 )

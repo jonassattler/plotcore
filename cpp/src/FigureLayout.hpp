@@ -7,8 +7,10 @@
 // The figure's own working, which Figure.hpp names and does not lay out: what
 // Figure.cpp and FigureKinds.cpp both draw from, and nothing a host sees.
 
+#include "Tags.hpp"
 #include "plotcore/Figure.hpp"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -57,6 +59,11 @@ struct Figure::LineWindow
     /// extent, or its band.
     double baseLow = 0.0;
     double baseHigh = 1.0;
+    /// Whether the line is on an x axis of its own, and the window of that,
+    /// which is on the figure's own scale of x.
+    bool ownX = false;
+    double xLow = 0.0;
+    double xHigh = 1.0;
 };
 
 /// What a scene's lines leave behind for the rest of it: what the reading
@@ -77,6 +84,8 @@ struct Figure::HeldLines
     std::vector<std::pair<Point, double>> selectionMarks;
     std::vector<int> inked;
     std::vector<Labelled> labelled;
+    /// Where the lines run, while a tag asked.
+    std::optional<TagCells> busy;
 };
 
 /// Everything the frame is laid out from.
@@ -88,6 +97,8 @@ struct Figure::Layout
     TickSet xTicks;
     TickSet yTicks;
     bool common = true;
+    /// The same of x: whether any line is read against the common one.
+    bool commonX = true;
     double tickHeight = 0.0;
     double minorHeight = 0.0;
     double nameHeight = 0.0;
@@ -119,7 +130,13 @@ struct Figure::Layout
     struct Side
     {
         int line = -1;
-        LineWindow window;
+        /// Whether it is the line's x axis; what it runs between, on which
+        /// scale, and whether it is written as a clock.
+        bool ofX = false;
+        Span window;
+        bool logarithmic = false;
+        double base = 10.0;
+        bool clock = false;
         Rgba colour;
         std::string label;
         TickSet ticks;

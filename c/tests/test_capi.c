@@ -235,6 +235,25 @@ static void contract(void)
         }
         CHECK(data > 10);
         plotcore_scene_free(drawn);
+        /* A point on a line's axes, its label a tag; and what is under the
+         * pointer. */
+        int32_t point = -1;
+        int32_t under = -1;
+        int32_t part = -1;
+        CHECK(plotcore_add_point(figure, 500.0, 50.0, "peak", &point) == PLOTCORE_OK);
+        CHECK(point == 2);
+        CHECK(plotcore_set_reference_bool(figure, point, "tag", 1) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_text(figure, point, "note", "the highest") == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_text(figure, point, "marker", "diamond") == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_text(figure, point, "marker", "star") ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_reference_number(figure, point, "markerSize", 9.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "line", 0.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "line", 99.0) == PLOTCORE_ERROR_RANGE);
+        CHECK(plotcore_set_reference_colour(figure, point, "ground", none) == PLOTCORE_OK);
+        CHECK(plotcore_reference_at(figure, -5.0, -5.0, 4.0, &under, &part) == PLOTCORE_OK);
+        CHECK(under == -1);
+        CHECK(plotcore_reference_at(figure, 0.0, 0.0, 4.0, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
         CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_OK);
         CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_ERROR_RANGE);
         CHECK(plotcore_clear_references(figure) == PLOTCORE_OK);
@@ -271,6 +290,11 @@ static void contract(void)
         CHECK(plotcore_scene_line_shade_count(drawn, 99) == 0);
         plotcore_scene_free(drawn);
         CHECK(plotcore_set_line_value_colours(figure, 0, NULL, NULL, 0) == PLOTCORE_OK);
+        CHECK(plotcore_colour_stops(figure, NULL, 0) == 0);
+        CHECK(plotcore_set_colour_stops(figure, NULL, 3) == PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_colour_stops(figure, inks, 3) == PLOTCORE_OK);
+        CHECK(plotcore_colour_stops(figure, colours, 3) == 3 && colours[0].blue == 1.0);
+        CHECK(plotcore_set_colour_stops(figure, NULL, 0) == PLOTCORE_OK);
         CHECK(plotcore_set_line_number(figure, 0, "casingWidth", 0.0) == PLOTCORE_OK);
         CHECK(plotcore_set_line_bool(figure, 0, "valueBar", 0) == PLOTCORE_OK);
     }
@@ -993,6 +1017,12 @@ static void digest(Out* out, plotcore_figure* figure, plotcore_scene* scene, int
             points, (long long)info.triangle_points, (long long)info.marker_count, sx, sy);
         put(out, "window " G " " G " %d %d %d " G " " G "\n", info.y_low, info.y_high, info.y_log,
             info.own, info.numbered, vx, vy);
+        /* Written only where it is the line's own. */
+        double x_low = 0;
+        double x_high = 0;
+        if (plotcore_scene_line_x(scene, i, &x_low, &x_high)) {
+            put(out, "xwindow " G " " G "\n", x_low, x_high);
+        }
         /* Written only where it is not a filled circle, which every line was. */
         if (info.marker_shape != PLOTCORE_MARKER_CIRCLE || !info.marker_filled) {
             put(out, "marker %d %d " G " " G "\n", info.marker_shape, info.marker_filled,
@@ -1698,6 +1728,10 @@ static int runScript(const char* path, Out* out)
         }
         else if (strcmp(command, "text") == 0) {
             status = plotcore_add_text(figure, atof(words[1]), atof(words[2]), rest(line, 3), NULL);
+        }
+        else if (strcmp(command, "point") == 0) {
+            status =
+                plotcore_add_point(figure, atof(words[1]), atof(words[2]), rest(line, 3), NULL);
         }
         else if (strcmp(command, "reference_bool") == 0) {
             status = plotcore_set_reference_bool(figure, atoi(words[1]), words[2], atoi(words[3]));

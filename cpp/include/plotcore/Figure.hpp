@@ -167,6 +167,9 @@ struct FigureStyle
     /// than underneath it. Wrong by a few pixels on a reader who has scaled
     /// their cursor up; wrong by the whole of it if nothing tries.
     double pointerSize = 24.0;
+    /// How wide a reference's label may be where it is set as a tag and says
+    /// nothing of its own (Reference::labelWidth): longer, it is cut.
+    double tagWidth = 200.0;
     /// The legend's swatch: a stroke of line, not a block of colour, because
     /// what it stands for is a stroke (Theme.plotLegendSwatch).
     double legendSwatch = 12.0;
@@ -475,6 +478,9 @@ struct FigureSettings
     /// The colour axis: what a scatter's values are coloured through. A ramp,
     /// the whole of it, low values at its start unless reversed.
     std::string colourMap = "viridis";
+    /// Colours of the host's own in place of a ramp by name, evenly apart along
+    /// it; none, and `colourMap` is what it says.
+    std::vector<Rgba> colourStops;
     bool colourReversed = false;
     bool colourLog = false;
     double colourLogBase = 10.0;
@@ -549,6 +555,16 @@ struct LineSettings
     /// ...and left at its whole extent whatever the zoom.
     bool axisFixed = false;
     std::string axisLabel;
+    /// On an x axis of its own, as `ownAxis` is of y: what the line alone
+    /// spans, on the scale of the figure's x, zoomed by the common axis's
+    /// share and numbered in the line's colour under the pane. For lines that
+    /// are over different things -- one over seconds and one over hertz. These
+    /// three are written into a view's state only while they are set.
+    bool ownXAxis = false;
+    std::string xAxisLabel;
+    /// Whether that axis is seconds, written as a clock (FigureSettings::xClock,
+    /// which is of the common one).
+    bool xAxisClock = false;
     /// Moved and scaled on its axis: its whole window is the window it would
     /// have, shrunk by `scale` about its centre and moved by `shift` -- in the
     /// axis's positions, decades on a logarithmic one.
@@ -745,7 +761,9 @@ struct Mark
 /// one, and it is no line: no legend row, no picking, no reading. It is not
 /// written into a view's state either, because it is data the host holds.
 ///
-/// It is drawn on the common axes, as a line on no axis of its own is.
+/// It is drawn on the common axes, as a line on no axis of its own is, unless
+/// it names a line: then it is read on that line's axes, wherever the line is
+/// moved to, and is there while the line is.
 struct Reference
 {
     enum class Kind
@@ -764,6 +782,9 @@ struct Reference
         Box,
         /// `label`, written at (x0, y0) and aligned by `across` and `down`.
         Text,
+        /// A marker at (x0, y0), `marker` and `markerSize` across, its edge
+        /// `width` wide and its inside `fill`, with `label` beside it.
+        Point,
     };
 
     Kind kind = Kind::YRule;
@@ -792,6 +813,48 @@ struct Reference
     bool inFit = false;
     /// Drawn over the lines rather than under them, after the grid.
     bool over = false;
+    /// A point's marker, and how wide across it is: 0 for a little more than
+    /// twice FigureStyle::markerSize. Hollow unless `markerFilled`.
+    MarkerShape marker = MarkerShape::Circle;
+    bool markerFilled = false;
+    double markerSize = 0.0;
+    /// The label as a tag: on a ground of its own over everything drawn, and
+    /// at a place looked for, on no other tag, no point's marker and not on
+    /// the legend. A rule's stands at its end, one beside another's under it;
+    /// a box's inside it, that of one open above and below at the top of the
+    /// pane; a point's beside it, off the lines where it can be, with a line
+    /// to it. One that finds no room is left out, and what it names stays:
+    /// earlier references choose first.
+    bool tag = false;
+    /// Set after a tag's label, quieter, and cut or left out before it.
+    std::string note;
+    /// The tag's ground: `colour` when none. Its ink: black or white when
+    /// none, whichever is read on the ground.
+    std::optional<Rgba> ground;
+    std::optional<Rgba> ink;
+    /// How wide the tag may be; 0 for FigureStyle::tagWidth.
+    double labelWidth = 0.0;
+    /// The line whose axes it is read on: -1 for the common ones.
+    int line = -1;
+};
+
+/// What a reference is drawn on (References.hpp).
+struct ReferenceFrame;
+
+/// What of a reference is under the pointer.
+struct ReferenceHit
+{
+    enum class Part
+    {
+        Tag,
+        /// The marker, the rule, the box's edge.
+        Mark,
+        /// A box, away from its edges.
+        Inside,
+    };
+
+    int id = -1;
+    Part part = Part::Mark;
 };
 
 /// A picture of part of the pane, in its device pixels.
@@ -893,6 +956,10 @@ struct DrawnLine
     bool own = false;
     /// Whether that window is numbered beside the pane.
     bool numbered = false;
+    /// The window x is read in, and whether it is the line's own
+    /// (LineSettings::ownXAxis) rather than the common axis's.
+    Span x;
+    bool ownX = false;
     /// A line coloured by its values (LineSettings::valueColours): its colour
     /// by height, in the order of `at`, which is an x where `shadesAcross` --
     /// the plot is flipped -- and a y otherwise. Painted in these in place of
@@ -970,6 +1037,8 @@ struct SceneAxis
 {
     /// The line this is the axis of, or -1 for a common one.
     int line = -1;
+    /// Whether that is the line's x axis rather than its y.
+    bool ofX = false;
     /// What it runs between, and on which scale.
     Span window;
     bool logarithmic = false;
@@ -981,8 +1050,9 @@ struct SceneAxis
     /// The digits between two of its numbers, where they are asked for.
     std::vector<MinorNumber> minor;
     /// For an axis of a line's own: the colour it is drawn in, which is its
-    /// line's; its name; and where it stands, in pane pixels -- a column left
-    /// of the pane, or a row under it when the plot is flipped.
+    /// line's; its name; and where it stands, in pane pixels -- of a y axis a
+    /// column left of the pane, or a row under it when the plot is flipped,
+    /// and of an x axis the other of the two.
     Rgba colour;
     std::string label;
     PaneRect box;
@@ -1298,6 +1368,10 @@ public:
     [[nodiscard]] std::string xNumber(double value);
     [[nodiscard]] std::string yNumber(double value);
 
+    /// The windows a line is seen through, of x and of y: those of its own
+    /// axes where it is on such, moved and scaled as it is, and else the common
+    /// ones, which -1 asks for. Nothing for a line that is not drawn.
+    [[nodiscard]] std::optional<std::array<Span, 2>> lineView(int line);
     /// The value under a pane pixel, x and y, through the axes as they are
     /// drawn -- or through the window of `line` where it has one of its own,
     /// for a host that places something by a line's y. Not clamped to the
@@ -1338,6 +1412,10 @@ public:
     void clearReferences();
     /// Every reference's number, in the order they are drawn.
     [[nodiscard]] std::vector<int> referenceIds() const;
+    /// The reference under (`px`, `py`), within `reach` of its mark: a tag
+    /// before a mark, a mark before the inside of a box, and of two marks the
+    /// nearer. Tags are where the last scene has them.
+    [[nodiscard]] std::optional<ReferenceHit> referenceAt(double px, double py, double reach);
     /// Counts every change of any selection, by a gesture or by a call: what a
     /// host compares to know whether to ask again.
     [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }
@@ -1408,7 +1486,25 @@ private:
     /// Where a line is among those drawn, or -1.
     [[nodiscard]] int positionOf(int line) const;
     [[nodiscard]] std::string reason() const;
+    /// What a line is seen through, or with -1 the common axes.
+    struct Seen
+    {
+        Span x;
+        Span y;
+        bool yLog = false;
+    };
+    [[nodiscard]] std::optional<Seen> seenOn(int line) const;
     [[nodiscard]] double commonFraction(double value) const;
+    /// Whether any line drawn is on the common x axis, or none is drawn.
+    [[nodiscard]] bool anyOnCommonX() const;
+    /// The window of x of the line drawn at `position`, which is on an x axis
+    /// of its own.
+    [[nodiscard]] Span xWindowOf(int position) const;
+    /// Tell the source what is on screen: the common window, and those of the
+    /// lines with an x axis of their own.
+    void tellView();
+    /// Have a line projected in its own window, where it has one.
+    static void drawnIn(PlotLine& line, const LineWindow& window);
     /// What a line comes to in a frame.
     struct DrawnStroke;
     [[nodiscard]] Layout layout() const;
@@ -1538,10 +1634,19 @@ private:
         LineKind kind = LineKind::Line;
         /// A scatter's values or a map's, which the colour axis runs over.
         LineExtent values;
+        /// Whether it is on an x axis of its own: asked to be, and not alone.
+        bool ownX = false;
     };
     std::vector<Drawn> drawn_;
     /// The references by number, in the order they were added.
     std::vector<std::pair<int, Reference>> references_;
+    /// Where the last scene has their tags.
+    std::vector<std::pair<int, PaneRect>> tags_;
+    [[nodiscard]] std::vector<std::pair<int, Reference>>::iterator referenceOf(int id);
+    /// What `reference` is drawn on: the common axes, or its line's. None
+    /// when its line is not drawn.
+    [[nodiscard]] std::optional<ReferenceFrame>
+    referenceFrame(const Reference& reference, const PaneRect& area, Rgba ink) const;
     int nextReference_ = 0;
     /// The host's ticks for x and for y, by FigureAxis; none for the axis's own.
     struct NamedTicks
@@ -1559,6 +1664,9 @@ private:
     [[nodiscard]] TickStyle tickStyle() const;
     [[nodiscard]] double widthOf(const TickLabel& label) const;
     Camera camera_;
+    /// Whether some line was on the common x axis when the window was last
+    /// looked at; none before it was, or since one was restored.
+    std::optional<bool> commonX_;
     FigureSettings settings_;
     std::vector<LineSettings> lines_;
     /// What each line's columns last answered, by the line's number: see

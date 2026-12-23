@@ -210,13 +210,16 @@ class _Named:
 
 class Reference:
     """Something drawn in the data's units that is no line -- a rule, a slope,
-    a box, a text -- as Figure.add_rule and the rest return it: no legend row,
+    a box, a text, a point -- as Figure.add_rule and the rest return it: no legend row,
     no picking, no reading, and no part of a view's state.
 
-    Its settings are set by name, `rule["dash"] = "dashed"`: bools "inFit"
-    and "over"; numbers "x0", "y0", "x1", "y1", "slope" and "width"; texts
-    "label", "dash", "across" and "down"; colours "colour" (None for the
-    faint ink) and "fill"."""
+    Its settings are set by name, `rule["dash"] = "dashed"`: bools "inFit",
+    "over", "markerFilled" and "tag", its label on a ground of its own at a
+    place nothing else is on; numbers "x0", "y0", "x1", "y1", "slope",
+    "width", "markerSize", "labelWidth" and "line", the line whose axes it is
+    read on; texts "label", "note", "dash", "marker", "across" and "down";
+    colours "colour" (None for the faint ink), "fill", and a tag's "ground"
+    and "ink"."""
 
     def __init__(self, figure: "Figure", number: int):
         self._figure = figure
@@ -519,6 +522,22 @@ class Figure:
                 self._handle, int(line), out.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
                 count.value, None))
         return out
+
+    @property
+    def colour_stops(self) -> List[Colour]:
+        """A ramp of the host's own for the colour axis, in place of the one the
+        setting `colourMap` names: its colours, evenly apart along it. None
+        gives it back to `colourMap`."""
+        count = int(_lib.plotcore_colour_stops(self._handle, None, 0))
+        colours = (_native.Rgba * count)()
+        _lib.plotcore_colour_stops(self._handle, colours, count)
+        return [(c.red, c.green, c.blue, c.alpha) for c in colours]
+
+    @colour_stops.setter
+    def colour_stops(self, stops: Optional[Sequence[Sequence[float]]]) -> None:
+        stops = list(stops or [])
+        colours = (_native.Rgba * len(stops))(*(_rgba(colour) for colour in stops))
+        _check(_lib.plotcore_set_colour_stops(self._handle, colours, len(stops)))
 
     def add_grid(self, x, y, values, name: str = "") -> int:
         """Copy a map in: a value a node of the grid `x` by `y`, each axis's
@@ -875,6 +894,24 @@ class Figure:
         return self._added(lambda out: _lib.plotcore_add_text(
             self._handle, float(x), float(y), _encode(text), out), settings)
 
+    def add_point(self, x: float, y: float, label: str = "", **settings) -> Reference:
+        """A marker at (x, y) in the data's units, its label beside it: with
+        `tag=True` on a ground of its own where there is room for it."""
+        return self._added(lambda out: _lib.plotcore_add_point(
+            self._handle, float(x), float(y), _encode(label), out), settings)
+
+    def reference_at(self, px: float, py: float, reach: float = 4.0):
+        """The reference under (px, py), within `reach` of its mark, and which
+        part of it: "tag", "mark", or the "inside" of a box; or None. Tags are
+        where the last scene has them."""
+        number, part = ctypes.c_int32(), ctypes.c_int32()
+        _check(_lib.plotcore_reference_at(
+            self._handle, float(px), float(py), float(reach),
+            ctypes.byref(number), ctypes.byref(part)))
+        if number.value < 0:
+            return None
+        return Reference(self, number.value), ("tag", "mark", "inside")[part.value]
+
     def clear_references(self) -> None:
         _check(_lib.plotcore_clear_references(self._handle))
 
@@ -1022,6 +1059,13 @@ class Figure:
         """Whether a wheel turned with these keys held is the figure's, or the
         page's around it (the setting `wheelZoom`)."""
         return bool(_lib.plotcore_takes_wheel(self._handle, int(modifiers)))
+
+    def line_view(self, line: int) -> Optional[Tuple[float, float, float, float]]:
+        """The windows line `line` is seen through, as `view` says the common
+        ones: of its own axes where it is on such ("ownXAxis", "ownAxis");
+        None for a line not drawn."""
+        view = (ctypes.c_double * 4)()
+        return tuple(view) if _lib.plotcore_line_view(self._handle, int(line), view) else None
 
     def data_at(self, x: float, y: float,
                 line: Optional[int] = None) -> Optional[Tuple[float, float]]:
