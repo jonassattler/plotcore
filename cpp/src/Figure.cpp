@@ -1059,11 +1059,11 @@ TickSet Figure::ticksOn(FigureAxis axis, double extent, bool up, const TickStyle
     const CameraAxis& camera = axis == FigureAxis::X ? camera_.x : camera_.y;
     const auto& named = namedTicks_[axis == FigureAxis::X ? 0 : 1];
     if (!named && axis == FigureAxis::X && settings_.xClock && !camera.logarithmic) {
-        return clockTicks(camera.viewLow(), camera.viewHigh(), extent, up, style);
+        return pointed(clockTicks(camera.viewLow(), camera.viewHigh(), extent, up, style));
     }
     if (!named) {
-        return tickValues(camera.viewLow(), camera.viewHigh(), camera.logarithmic, camera.base,
-                          extent, up, style);
+        return pointed(tickValues(camera.viewLow(), camera.viewHigh(), camera.logarithmic,
+                                  camera.base, extent, up, style));
     }
     // The host's, where the view shows them; and only those, so nothing
     // between them is numbered, ruled or subdivided. Logarithmic as the axis
@@ -1093,10 +1093,10 @@ TickSet Figure::ticksBetween(FigureAxis axis, double low, double high, double ex
     const bool log = x ? settings_.xLog : settings_.yLog;
     const bool up = x == settings_.flipped;
     const TickStyle style = tickStyle();
-    return x && settings_.xClock && !log
-               ? clockTicks(low, high, extent, up, style)
-               : tickValues(low, high, log, x ? settings_.xLogBase : settings_.yLogBase, extent, up,
-                            style);
+    return pointed(x && settings_.xClock && !log
+                       ? clockTicks(low, high, extent, up, style)
+                       : tickValues(low, high, log, x ? settings_.xLogBase : settings_.yLogBase,
+                                    extent, up, style));
 }
 
 TickStyle Figure::tickStyle() const
@@ -1111,8 +1111,30 @@ TickStyle Figure::tickStyle() const
     style.digitHeight = digits(TextRole::Tick);
     style.exponentRise =
         std::max(0.0, style_.exponentRaise + digits(TextRole::TickMinor) - style.digitHeight);
-    style.width = [this](const TickLabel& label) { return widthOf(label); };
+    style.width = [this](const TickLabel& label) { return widthOf(pointed(label)); };
     return style;
+}
+
+std::string Figure::pointed(std::string text) const
+{
+    if (settings_.decimalComma) {
+        std::replace(text.begin(), text.end(), '.', ',');
+    }
+    return text;
+}
+
+TickLabel Figure::pointed(TickLabel label) const
+{
+    return {pointed(std::move(label.base)), pointed(std::move(label.exponent)),
+            pointed(std::move(label.text))};
+}
+
+TickSet Figure::pointed(TickSet ticks) const
+{
+    for (TickLabel& label : ticks.texts) {
+        label = pointed(std::move(label));
+    }
+    return ticks;
 }
 
 double Figure::widthOf(const TickLabel& label) const
@@ -1125,8 +1147,8 @@ std::string Figure::textOn(FigureAxis axis, double value, double low, double hig
 {
     const bool x = axis == FigureAxis::X;
     const bool log = x ? settings_.xLog : settings_.yLog;
-    return x && settings_.xClock && !log ? clockLabel(value, low, high)
-                                         : axisLabel(value, low, high, log);
+    return pointed(x && settings_.xClock && !log ? clockLabel(value, low, high)
+                                                 : axisLabel(value, low, high, log));
 }
 
 Figure::Layout Figure::layout() const
@@ -1203,9 +1225,9 @@ Figure::Layout Figure::layout() const
     // the other way round on a flipped pane.
     const auto isRow = [flipped](const Layout::Side& side) { return side.ofX != flipped; };
     const auto ticksOf = [&](const Layout::Side& side, double extent, bool up) {
-        return side.clock ? clockTicks(side.window.low, side.window.high, extent, up, ticks)
-                          : tickValues(side.window.low, side.window.high, side.logarithmic,
-                                       side.base, extent, up, ticks);
+        return pointed(side.clock ? clockTicks(side.window.low, side.window.high, extent, up, ticks)
+                                  : tickValues(side.window.low, side.window.high, side.logarithmic,
+                                               side.base, extent, up, ticks));
     };
     // The colours of the lines read against the common axis, each once: lines
     // of one quantity share a map, and two bars alike say nothing more.
@@ -1306,8 +1328,8 @@ Figure::Layout Figure::layout() const
     double right = full ? s.s9 : s.ruleWidth;
     if (full && settings_.colourBar && colourWindow(lay.colourLow, lay.colourHigh)) {
         lay.colourBar = true;
-        lay.colourTicks = tickValues(lay.colourLow, lay.colourHigh, settings_.colourLog,
-                                     settings_.colourLogBase, areaHeight, true, ticks);
+        lay.colourTicks = pointed(tickValues(lay.colourLow, lay.colourHigh, settings_.colourLog,
+                                             settings_.colourLogBase, areaHeight, true, ticks));
         for (const TickLabel& label : lay.colourTicks.texts) {
             lay.colourWidest = std::max(lay.colourWidest, widthOf(label));
         }
@@ -3439,9 +3461,13 @@ Scene Figure::compose(const SceneRequest& request)
     const double minorWidth = measure_.width("0", TextRole::TickMinor);
     const auto minors = [&](const std::vector<double>& grid, const TickSet& found,
                             const CameraAxis& axis, bool up, double extent) {
-        return minorNumbersOf(settings_.minorNumbers, settings_.grid, grid, found, axis.viewLow(),
-                              axis.viewHigh(), axis.base, extent,
-                              up ? std::ceil(lay.minorHeight) : s.gapS, up ? 0.0 : minorWidth);
+        std::vector<MinorNumber> numbers = minorNumbersOf(
+            settings_.minorNumbers, settings_.grid, grid, found, axis.viewLow(), axis.viewHigh(),
+            axis.base, extent, up ? std::ceil(lay.minorHeight) : s.gapS, up ? 0.0 : minorWidth);
+        for (MinorNumber& number : numbers) {
+            number.text = pointed(std::move(number.text));
+        }
+        return numbers;
     };
     // By axis rather than by side, so that the scene can say which are x's:
     // the axis numbered up the left is y's, or x's when the plot is flipped.
@@ -3767,17 +3793,17 @@ Scene Figure::compose(const SceneRequest& request)
         const bool ownX = windows[static_cast<std::size_t>(taken->position)].ownX;
         const bool clock = (ownX ? read.xAxisClock : settings_.xClock) && !settings_.xLog;
         const auto xReading = [&](double value) {
-            return clock ? clockText(value, 6, true) : readingText(value);
+            return pointed(clock ? clockText(value, 6, true) : readingText(value));
         };
+        const auto yReading = [&](double value) { return pointed(readingText(value)); };
         reading.xText = taken->xRange.has_value() ? xReading(taken->xRange->low) + "\xE2\x80\x93" +
                                                         xReading(taken->xRange->high)
                                                   : xReading(taken->x);
-        reading.yText = taken->yRange.has_value()
-                            ? readingText(taken->yRange->low) + "\xE2\x80\x93" +
-                                  readingText(taken->yRange->high)
-                            : readingText(taken->y);
+        reading.yText = taken->yRange.has_value() ? yReading(taken->yRange->low) + "\xE2\x80\x93" +
+                                                        yReading(taken->yRange->high)
+                                                  : yReading(taken->y);
         if (std::isfinite(taken->mean)) {
-            reading.yText += " (mean " + readingText(taken->mean) + ")";
+            reading.yText += " (mean " + yReading(taken->mean) + ")";
         }
         reading.element = taken->element;
         if (read.colourByValue) {
@@ -3790,9 +3816,9 @@ Scene Figure::compose(const SceneRequest& request)
             reading.value = taken->value;
             double low = 0.0;
             double high = 1.0;
-            reading.valueText = colourWindow(low, high)
-                                    ? axisLabel(taken->value, low, high, settings_.colourLog)
-                                    : readingText(taken->value);
+            reading.valueText = pointed(
+                colourWindow(low, high) ? axisLabel(taken->value, low, high, settings_.colourLog)
+                                        : readingText(taken->value));
         }
         // Clipped to the pane, which answers every way the sample can be off
         // it at once: the rule through an x on screen stays, and the rule and
@@ -4203,14 +4229,15 @@ void Figure::bandReadout(Scene& scene, const Layout& lay) const
     // the same precision, and a reader zooming in is given digits as the
     // ticks close up.
     const auto xNumber = [&](double value) {
-        return settings_.xClock && !settings_.xLog
-                   ? clockLabel(value, cx.viewLow(), cx.viewHigh())
-                   : axisLabel(value, cx.viewLow(), cx.viewHigh(), lay.xTicks.logarithmic);
+        return pointed(settings_.xClock && !settings_.xLog
+                           ? clockLabel(value, cx.viewLow(), cx.viewHigh())
+                           : axisLabel(value, cx.viewLow(), cx.viewHigh(), lay.xTicks.logarithmic));
     };
     const auto yNumber = [&](double value) {
-        return axisLabel(value, cy.viewLow(), cy.viewHigh(), lay.yTicks.logarithmic);
+        return pointed(axisLabel(value, cy.viewLow(), cy.viewHigh(), lay.yTicks.logarithmic));
     };
-    // A corner is two numbers and a comma -- only the x when there is no
+    // A corner is two numbers and a comma, or a semicolon where the numbers
+    // have commas of their own -- only the x when there is no
     // common y axis, whose y is a different number on every line's own, and
     // only the y when there is no common x axis. And
     // only the axis the keys took, when they took one: of the other the band
@@ -4219,7 +4246,8 @@ void Figure::bandReadout(Scene& scene, const Layout& lay) const
     const bool namesX = lay.commonX && bandAxes_ != ZoomAxes::Y;
     const bool namesY = lay.common && bandAxes_ != ZoomAxes::X;
     const auto coordinate = [&](double x, double y) {
-        return (namesX ? xNumber(x) : std::string()) + (namesX && namesY ? ", " : "") +
+        const char* between = settings_.decimalComma ? "; " : ", ";
+        return (namesX ? xNumber(x) : std::string()) + (namesX && namesY ? between : "") +
                (namesY ? yNumber(y) : std::string());
     };
     // A length carries U+2206 INCREMENT, so a lone number against an edge
@@ -4524,17 +4552,18 @@ std::string Figure::xNumber(double value)
 {
     refresh();
     const Layout lay = layout();
-    return settings_.xClock && !settings_.xLog
-               ? clockLabel(value, camera_.x.viewLow(), camera_.x.viewHigh())
-               : axisLabel(value, camera_.x.viewLow(), camera_.x.viewHigh(),
-                           lay.xTicks.logarithmic);
+    return pointed(
+        settings_.xClock && !settings_.xLog
+            ? clockLabel(value, camera_.x.viewLow(), camera_.x.viewHigh())
+            : axisLabel(value, camera_.x.viewLow(), camera_.x.viewHigh(), lay.xTicks.logarithmic));
 }
 
 std::string Figure::yNumber(double value)
 {
     refresh();
     const Layout lay = layout();
-    return axisLabel(value, camera_.y.viewLow(), camera_.y.viewHigh(), lay.yTicks.logarithmic);
+    return pointed(
+        axisLabel(value, camera_.y.viewLow(), camera_.y.viewHigh(), lay.yTicks.logarithmic));
 }
 
 int Figure::lineAt(double px, double py, double reach)
@@ -5157,6 +5186,9 @@ std::string Figure::state(bool withLines) const
     if (settings_.xClock) {
         root.set("xClock", Value::of(true));
     }
+    if (settings_.decimalComma) {
+        root.set("decimalComma", Value::of(true));
+    }
     if (withLines) {
         root.set("lines", std::move(lines));
     }
@@ -5292,6 +5324,7 @@ bool Figure::restore(const std::string& text)
     }
     next.viewAsStated = root.boolOr("viewAsStated", false);
     next.xClock = root.boolOr("xClock", false);
+    next.decimalComma = root.boolOr("decimalComma", false);
     setSettings(next);
 
     if (const json::Value* lines = root.find("lines");

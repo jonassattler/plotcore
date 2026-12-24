@@ -830,6 +830,8 @@ def test_an_overview_is_numbered_as_the_axis_it_is_of():
     assert ticks[4] == (3600.0, "1:00:00")
     assert figure.axis_text("x", 65.25, 0.0, 4.0) == "1:05.250"
     assert figure.ticks_between("x", 1.0, 1.0, 800.0) == []
+    figure.settings["decimalComma"] = True
+    assert figure.axis_text("x", 65.25, 0.0, 4.0) == "1:05,250"
 
 
 def test_steps_the_stated_view_and_a_host_s_ground():

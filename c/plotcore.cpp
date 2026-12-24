@@ -266,6 +266,7 @@ const Field<bool FigureSettings::*> kBools[] = {
     {"colourBar", &FigureSettings::colourBar},
     {"viewAsStated", &FigureSettings::viewAsStated},
     {"xClock", &FigureSettings::xClock},
+    {"decimalComma", &FigureSettings::decimalComma},
 };
 
 const Field<double FigureSettings::*> kNumbers[] = {

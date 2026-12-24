@@ -3238,6 +3238,8 @@ mod tests {
         assert_eq!(ticks[4], "1:00:00");
         assert_eq!(figure.axis_text(Axis::X, 65.25, 0.0, 4.0).unwrap(), "1:05.250");
         assert!(figure.ticks_between(Axis::X, 1.0, 1.0, 800.0).unwrap().is_empty());
+        figure.set_bool("decimalComma", true).unwrap();
+        assert_eq!(figure.axis_text(Axis::X, 65.25, 0.0, 4.0).unwrap(), "1:05,250");
     }
 
     #[test]

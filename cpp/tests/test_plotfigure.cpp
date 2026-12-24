@@ -7963,6 +7963,94 @@ TEST_CASE("a host's colours are the band's and the readout's, and not on a page"
     CHECK(other.settings().readoutInkColour.has_value());
 }
 
+TEST_CASE("numbers have a decimal comma where the host asks for it", "[figure]")
+{
+    // The same figure twice, one with the comma: every text of its scene is
+    // the other's with commas for its points, and nothing else is another.
+    const auto plain = [](std::string text) {
+        std::replace(text.begin(), text.end(), ',', '.');
+        return text;
+    };
+    const std::vector<double> values{0.125, 0.5, 2.25, 0.75};
+    for (const bool clock : {false, true}) {
+        for (const bool log : {false, true}) {
+            Figure point;
+            Figure comma;
+            for (Figure* figure : {&point, &comma}) {
+                figure->setSize(900, 500, 1.0);
+                figure->plot().addLine(values.data(), 4, "v1.5");
+                figure->plot().setLineIndexAxis(0, 0.0, 0.05);
+                FigureSettings settings = figure->settings();
+                settings.xClock = clock;
+                settings.yLog = log;
+                settings.grid = GridMode::Dense;
+                settings.minorNumbers = true;
+                settings.colourBar = true;
+                settings.colourLow = 0.25;
+                settings.colourHigh = 0.75;
+                settings.yLabel = "a.b";
+                settings.decimalComma = figure == &comma;
+                figure->setSettings(settings);
+            }
+            SceneRequest request;
+            request.reading = PinnedSample{0, 0.05, 0.5};
+            const Scene a = point.scene(request);
+            const Scene b = comma.scene(request);
+            std::vector<std::string> pointed;
+            std::vector<std::string> written;
+            for (const auto& [scene, into] : {std::pair{&a, &pointed}, std::pair{&b, &written}}) {
+                for (const auto* marks : {&scene->under, &scene->over}) {
+                    for (const Mark& mark : *marks) {
+                        if (mark.kind == Mark::Kind::Text) {
+                            into->push_back(mark.text.text);
+                        }
+                    }
+                }
+            }
+            REQUIRE(pointed.size() == written.size());
+            int commas = 0;
+            for (std::size_t i = 0; i < written.size(); ++i) {
+                CHECK(plain(written[i]) == plain(pointed[i]));
+                commas += written[i].find(',') != std::string::npos ? 1 : 0;
+                // What the host named is as it named it.
+                if (pointed[i].find("a.b") != std::string::npos ||
+                    pointed[i].find("v1.5") != std::string::npos) {
+                    CHECK(written[i] == pointed[i]);
+                }
+                else {
+                    CHECK(written[i].find('.') == std::string::npos);
+                }
+            }
+            CHECK(commas > 2);
+            CHECK(b.reading.yText == "0,500000");
+            CHECK(b.reading.xText == (clock ? "0,05 s" : "0,050000"));
+            CHECK(comma.xNumber(0.05) != point.xNumber(0.05));
+            CHECK(plain(comma.textOn(FigureAxis::Y, 0.5, 0.0, 1.0)) ==
+                  point.textOn(FigureAxis::Y, 0.5, 0.0, 1.0));
+        }
+    }
+
+    // A host's own ticks are what the host wrote.
+    Figure named;
+    named.setSize(900, 500, 1.0);
+    named.plot().addLine(values.data(), 2, "a");
+    FigureSettings settings = named.settings();
+    settings.decimalComma = true;
+    named.setSettings(settings);
+    named.setTicks(FigureAxis::X, {0.0, 1.0}, {"v1.0", "v1.1"});
+    CHECK(named.scene().xAxis.ticks.texts.at(1).text == "v1.1");
+
+    // Off until set, kept with a view, and off again in one without it.
+    Figure other;
+    CHECK(other.state().find("decimalComma") == std::string::npos);
+    const std::string kept = named.state();
+    REQUIRE(kept.find("\"decimalComma\":true") != std::string::npos);
+    other.restore(kept);
+    CHECK(other.settings().decimalComma);
+    other.restore(Figure().state());
+    CHECK_FALSE(other.settings().decimalComma);
+}
+
 TEST_CASE("a line can be coloured by what it is at", "[figure]")
 {
     const Rgba blue = Rgba::of(0.0, 0.0, 1.0);

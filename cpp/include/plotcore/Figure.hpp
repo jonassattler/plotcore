@@ -531,6 +531,11 @@ struct FigureSettings
     /// steps a clock is read in (Ticks.hpp, clockTicks). On a
     /// logarithmic x it is not. Written into a view's state only while on.
     bool xClock = false;
+    /// Whether the numbers a figure writes have a decimal comma: its ticks, its
+    /// readings and a band's corners, as most of Europe writes them. Only what
+    /// is read is written so, and never what a host named; a view's state is
+    /// JSON and has points. Written into a view's state only while on.
+    bool decimalComma = false;
 };
 
 /// What a line coloured by its values is drawn in where it is at one
@@ -1664,6 +1669,11 @@ private:
     /// host's measure says of a digit and of a number.
     [[nodiscard]] TickStyle tickStyle() const;
     [[nodiscard]] double widthOf(const TickLabel& label) const;
+    /// Numbers as they are read: with a comma before their decimals where
+    /// that is set (FigureSettings::decimalComma).
+    [[nodiscard]] std::string pointed(std::string text) const;
+    [[nodiscard]] TickLabel pointed(TickLabel label) const;
+    [[nodiscard]] TickSet pointed(TickSet ticks) const;
     Camera camera_;
     /// Whether some line was on the common x axis when the window was last
     /// looked at; none before it was, or since one was restored.
