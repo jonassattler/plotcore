@@ -442,8 +442,8 @@ TEST_CASE("a closer read below the base takes the element after it, for its last
         return true;
     });
     plot.setPaneColumns(256);
-    // A thousand elements across a run of 512 buckets: a bucket of four, finer
-    // than the base and coarser than the elements.
+    // A thousand elements across a run of 1024 buckets, four to a column: a
+    // bucket of two, finer than the base and coarser than the elements.
     plot.setView(4000.0, 5000.0, false);
     const PlotLine closer = plot.drawLine(line);
     REQUIRE(closer.summarised);
@@ -452,10 +452,10 @@ TEST_CASE("a closer read below the base takes the element after it, for its last
     const auto first = static_cast<long long>(closer.positionStart);
     REQUIRE(askedFirst == first);
     const long long span = askedCount - 1; // the run, and its seam after it
-    REQUIRE(span == 4 * 512);
+    REQUIRE(span == 2 * 1024);
     std::vector<double> want;
     std::vector<double> wantAt;
-    plotcore::reduceBucketsLocated(values.data() + first, span, 4, first, want, wantAt,
+    plotcore::reduceBucketsLocated(values.data() + first, span, 2, first, want, wantAt,
                                    values[static_cast<std::size_t>(first + span)]);
     REQUIRE(closer.count == static_cast<long long>(want.size()));
     for (std::size_t i = 0; i < want.size(); ++i) {
@@ -1569,13 +1569,30 @@ public:
     }
     void focus(const GestureFocus& focus) override { focused.push_back(focus); }
     void clearFocus() override { ++cleared; }
-    PlotLine drawLine(int line) const override { return plot_.drawLine(of(line)); }
+    PlotLine drawLine(int line) const override
+    {
+        ++draws;
+        drawn.push_back(line);
+        return plot_.drawLine(of(line));
+    }
     PlotAxis drawAxis(int line) const override { return plot_.drawAxis(of(line)); }
+    std::uint64_t generation() const override { return tell ? plot_.generation() : 0; }
+    std::uint64_t lineGeneration(int line) const override
+    {
+        return tell ? plot_.lineGeneration(of(line)) : 0;
+    }
+    std::uint64_t lineId(int line) const override
+    {
+        return tell ? plot_.lineId(of(line)) : static_cast<std::uint64_t>(line) + 1;
+    }
 
     int seriesOffset = 0;
     mutable int extents = 0;
     mutable int xExtents = 0;
+    mutable int draws = 0;
+    mutable std::vector<int> drawn;
     int news = 0;
+    bool tell = false;
     std::vector<GestureFocus> focused;
     int cleared = 0;
 
@@ -2543,7 +2560,7 @@ TEST_CASE("a y zoom folds nothing", "[bars]")
     REQUIRE(closer != whole);
 }
 
-TEST_CASE("a window of more columns than samples is stroked", "[bars]")
+TEST_CASE("a window of more columns than samples bars the occupied columns", "[bars]")
 {
     const std::vector<double> values = walk(100000);
     Barred barred(values);
@@ -2553,11 +2570,14 @@ TEST_CASE("a window of more columns than samples is stroked", "[bars]")
 
     figure.setViewRange(1000.0, 1100.0, y0, y1);
     Scene scene = figure.scene();
-    REQUIRE(scene.lines[0].bars.empty());
-    REQUIRE_FALSE(scene.lines[0].runs.empty());
+    REQUIRE_FALSE(scene.lines[0].bars.empty());
+    REQUIRE(scene.lines[0].runs.empty());
+    REQUIRE(scene.lines[0].bars.size() <
+            2 * static_cast<std::size_t>(std::ceil(scene.area.width)));
 
-    // ...and back to bars the moment every column holds an element again, with
-    // no frame in between that draws from what was kept for the other window.
+    // ...and every column is a bar again the moment every column holds an
+    // element, with no frame in between that draws from what was kept for the
+    // other window.
     figure.setViewRange(1000.0, 5000.0, y0, y1);
     scene = figure.scene();
     REQUIRE_FALSE(scene.lines[0].bars.empty());
@@ -2633,15 +2653,27 @@ TEST_CASE("a time base decides what a column holds", "[bars]")
         REQUIRE(scene.lines[0].bars.empty());
         REQUIRE_FALSE(scene.lines[0].runs.empty());
     }
-    SECTION("a pause longer than a column is stroked, because a stroke crosses it")
+    SECTION("a pause longer than a column stays empty, and the occupied columns stay bars")
     {
         std::vector<double> paused = time;
         for (std::size_t i = count / 2; i < count; ++i) {
             paused[i] += 5000.0;
         }
         const Scene scene = timed(paused);
-        REQUIRE(scene.lines[0].bars.empty());
-        REQUIRE_FALSE(scene.lines[0].runs.empty());
+        const std::vector<Point>& bars = scene.lines[0].bars;
+        REQUIRE_FALSE(bars.empty());
+        REQUIRE(scene.lines[0].runs.empty());
+        const double pauseFrom = paused[count / 2 - 1];
+        const double pauseTo = paused[count / 2];
+        const double x0 = figure.camera().viewMinX();
+        const double x1 = figure.camera().viewMaxX();
+        const double from =
+            scene.area.x + (pauseFrom - x0) / (x1 - x0) * scene.area.width + 2.0;
+        const double to = scene.area.x + (pauseTo - x0) / (x1 - x0) * scene.area.width - 2.0;
+        REQUIRE(to > from);
+        for (std::size_t c = 0; c < bars.size(); c += 2) {
+            REQUIRE_FALSE((bars[c].x() >= from && bars[c].x() < to));
+        }
     }
 }
 
@@ -2717,6 +2749,34 @@ TEST_CASE("on a display of two, a stroke is two device columns and a bar is one"
     // Two device columns tall at the step: as wide as the flat stretches are
     // thick, so a steep part of a line is not thinner than a level one.
     REQUIRE(tall == 2);
+}
+
+TEST_CASE("a stroke of one and a half stays one column of bars", "[bars]")
+{
+    // The viewer draws at 1.5. Rounding that up to two columns made every
+    // folded peak a bar twice as wide, which looked like pixel bars simply
+    // drawn thicker.
+    std::vector<double> values(400000, 0.0);
+    for (std::size_t i = 200000; i < values.size(); ++i) {
+        values[i] = 1.0;
+    }
+    Barred barred(values);
+    LineSettings own;
+    own.width = 1.5;
+    barred.figure.setLineSettings(barred.line, own);
+    const Scene scene = barred.figure.scene();
+    const std::vector<Point>& bars = scene.lines[0].bars;
+    int tall = 0;
+    for (std::size_t c = 0; c < bars.size(); c += 2) {
+        const double height = bars[c + 1].y() - bars[c].y();
+        if (height > 50.0) {
+            ++tall;
+        }
+        else {
+            REQUIRE(height == Approx(1.5));
+        }
+    }
+    REQUIRE(tall == 1);
 }
 
 TEST_CASE("past a line's share of the vertices a line is stroked", "[bars]")
@@ -2868,7 +2928,7 @@ TEST_CASE("on a logarithmic y axis, a bar is what the fold can place", "[bars]")
     }
 }
 
-TEST_CASE("on a logarithmic x axis, bars are drawn only where every column holds a sample",
+TEST_CASE("on a logarithmic x axis, bars are drawn on the columns that hold a sample",
           "[bars]")
 {
     const std::vector<double> values = walk(2000000);
@@ -2879,12 +2939,14 @@ TEST_CASE("on a logarithmic x axis, bars are drawn only where every column holds
     const double y0 = barred.figure.camera().viewMinY();
     const double y1 = barred.figure.camera().viewMaxY();
 
-    SECTION("decades of it leave the sparse end with columns of nothing, so it is stroked")
+    SECTION("decades of it leave the sparse end with empty columns, and bars on the rest")
     {
         barred.figure.setViewRange(1.0, 1000000.0, y0, y1);
         const Scene scene = barred.figure.scene();
-        REQUIRE(scene.lines[0].bars.empty());
-        REQUIRE_FALSE(scene.lines[0].runs.empty());
+        REQUIRE_FALSE(scene.lines[0].bars.empty());
+        REQUIRE(scene.lines[0].runs.empty());
+        REQUIRE(scene.lines[0].bars.size() <
+                2 * static_cast<std::size_t>(std::ceil(scene.area.width)));
     }
     SECTION("an octave high on the axis is dense all the way across")
     {
@@ -3785,6 +3847,19 @@ TEST_CASE("a logarithmic x axis is a stroke where it is sparse and bars where it
     REQUIRE(line.bars.back().x() >= scene.area.x + scene.area.width - 2.0);
     // ...and the stroke comes up to them.
     REQUIRE(insideABar(line, line.runs.back().back()));
+}
+
+TEST_CASE("a dense oscillation stays bars where neighbouring columns differ in height",
+          "[adaptive]")
+{
+    std::vector<double> values(400000);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = std::sin(static_cast<double>(i) * 0.7);
+    }
+    Adaptive adaptive(values);
+    const Scene scene = adaptive.figure.scene();
+    REQUIRE_FALSE(scene.lines[0].bars.empty());
+    REQUIRE(scene.lines[0].runs.empty());
 }
 
 TEST_CASE("a hole in a band is a hole, with no stroke across it", "[adaptive]")
@@ -6326,6 +6401,71 @@ TEST_CASE("an emphasised line is drawn last, wide and whole, and dims nothing el
     CHECK(listed.legend.front().line == 0);
 }
 
+TEST_CASE("a front line is drawn last at its own width, and a held line is not folded again",
+          "[figure][highlight]")
+{
+    Figure figure = figureOf({{0.0, 1.0, 0.0, 1.0}, {1.0, 0.0, 1.0, 0.0}});
+    const Scene before = figure.scene();
+    REQUIRE(before.lines.size() == 2);
+    const double width = before.lines.front().width;
+    const std::uint64_t stamp1 = before.lines.back().stamp;
+    REQUIRE(stamp1 != 0);
+
+    LineSettings own = figure.lineSettings(0);
+    own.front = true;
+    own.casing = Rgba::of(1.0, 1.0, 1.0);
+    own.casingWidth = 0.75;
+    figure.setLineSettings(0, own);
+    const Scene after = figure.scene();
+    REQUIRE(after.lines.size() == 3);
+    CHECK(after.lines.back().line == 0);
+    CHECK_FALSE(after.lines.back().casing);
+    CHECK(after.lines.back().width == Approx(width));
+    CHECK(after.lines[after.lines.size() - 2].casing);
+    const auto held = std::find_if(after.lines.begin(), after.lines.end(),
+                                   [](const DrawnLine& line) { return line.line == 1; });
+    REQUIRE(held != after.lines.end());
+    CHECK(held->stamp == stamp1);
+    CHECK(held->triangles == before.lines.back().triangles);
+
+    own.front = false;
+    own.casingWidth = 0.0;
+    figure.setLineSettings(0, own);
+    const Scene again = figure.scene();
+    REQUIRE(again.lines.size() == 2);
+    CHECK(again.lines.front().line == 0);
+    CHECK(again.lines.back().line == 1);
+}
+
+TEST_CASE("highlighting or adding a line folds only the lines that changed", "[figure][generation]")
+{
+    const std::vector<double> first = walk(40000);
+    const std::vector<double> second = walk(40000, 13);
+    Plot plot;
+    plot.addLine(first.data(), static_cast<long long>(first.size()), "line 0");
+    plot.addLine(second.data(), static_cast<long long>(second.size()), "line 1");
+    CountingSource source(plot);
+    source.tell = true;
+    Figure figure = figureOver(source);
+    (void)figure.scene();
+    REQUIRE(source.draws == 2);
+
+    LineSettings own = figure.lineSettings(0);
+    own.front = true;
+    own.casing = Rgba::of(1.0, 1.0, 1.0);
+    own.casingWidth = 0.75;
+    figure.setLineSettings(0, own);
+    source.drawn.clear();
+    (void)figure.scene();
+    CHECK(source.drawn == std::vector<int>{0});
+
+    const std::vector<double> third = walk(1000, 7);
+    plot.addLine(third.data(), static_cast<long long>(third.size()), "line 2");
+    source.drawn.clear();
+    (void)figure.scene();
+    CHECK(std::find(source.drawn.begin(), source.drawn.end(), 2) != source.drawn.end());
+}
+
 TEST_CASE("a focus on a line held coarser than its elements and with no reader rings nothing",
           "[figure][selection]")
 {
@@ -7897,6 +8037,54 @@ TEST_CASE("a host's ground is the figure's, and the pane's may be another")
     CHECK(other.settings().groundColour.has_value());
 }
 
+TEST_CASE("a side axis stands where its order puts it, and one without an order after those",
+          "[figure]")
+{
+    Figure figure = figureOf({ramp(100, 0.0, 1.0), ramp(100, 10.0, 1.0), ramp(100, -4.0, 0.5),
+                              ramp(100, 3.0, 2.0)});
+    for (const int line : {1, 2, 3}) {
+        LineSettings own = figure.lineSettings(line);
+        own.ownAxis = true;
+        figure.setLineSettings(line, own);
+    }
+    // Left to right, as they stand beside the pane.
+    const auto standing = [&] {
+        const Scene scene = figure.scene();
+        std::vector<SceneAxis> sides = scene.sideAxes;
+        std::sort(sides.begin(), sides.end(),
+                  [](const SceneAxis& a, const SceneAxis& b) { return a.box.x < b.box.x; });
+        std::vector<int> lines;
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            if (i > 0) {
+                CHECK(sides[i - 1].box.x + sides[i - 1].box.width <= sides[i].box.x + 0.5);
+            }
+            lines.push_back(sides[i].line);
+        }
+        return lines;
+    };
+    CHECK(standing() == std::vector<int>{1, 2, 3});
+
+    const auto order = [&](int line, int at) {
+        LineSettings own = figure.lineSettings(line);
+        own.axisOrder = at;
+        figure.setLineSettings(line, own);
+    };
+    order(3, 1);
+    order(2, 2);
+    // Line 1 has no order, and comes after the two that have.
+    CHECK(standing() == std::vector<int>{3, 2, 1});
+
+    const std::string saved = figure.state();
+    CHECK(saved.find("\"axisOrder\":2") != std::string::npos);
+    order(3, 0);
+    order(2, 0);
+    CHECK(standing() == std::vector<int>{1, 2, 3});
+    CHECK(figure.state().find("axisOrder") == std::string::npos);
+    REQUIRE(figure.restore(saved));
+    CHECK(figure.lineSettings(3).axisOrder == 1);
+    CHECK(standing() == std::vector<int>{3, 2, 1});
+}
+
 TEST_CASE("lines of one axis group share a side axis and its window", "[figure]")
 {
     Figure figure = figureOf({ramp(100, 0.0, 1.0), ramp(100, 10.0, 1.0), ramp(100, -4.0, 0.5)});
@@ -8386,6 +8574,28 @@ TEST_CASE("a line drawn as bars is coloured as its stroke is", "[figure]")
     }
 }
 
+TEST_CASE("an edge around folded bars reaches past their sides as well as their ends", "[figure][bars]")
+{
+    Barred barred(walk(40000));
+    LineSettings line = barred.figure.lineSettings(barred.line);
+    line.casing = Rgba::of(1.0, 1.0, 1.0);
+    line.casingWidth = 0.75;
+    barred.figure.setLineSettings(barred.line, line);
+    const Scene scene = barred.figure.scene();
+    REQUIRE(scene.lines.size() == 2);
+    const DrawnLine& edge = scene.lines[0];
+    const DrawnLine& drawn = scene.lines[1];
+    REQUIRE(edge.casing);
+    REQUIRE_FALSE(drawn.casing);
+    REQUIRE(edge.bars.size() == drawn.bars.size());
+    REQUIRE(drawn.bars.size() >= 4);
+    CHECK(edge.bars.front().x() < drawn.bars.front().x());
+    CHECK(edge.bars[1].x() > drawn.bars[1].x());
+    CHECK(edge.bars.front().y() < drawn.bars.front().y());
+    CHECK(edge.bars[1].y() > drawn.bars[1].y());
+    CHECK(edge.bars.back().x() > drawn.bars.back().x());
+}
+
 TEST_CASE("an edge around a line is the line again, wider and under it", "[figure]")
 {
     Figure figure = figureOf({{0.0, 4.0, 1.0}, {3.0, 2.0, 1.0}});
@@ -8409,6 +8619,28 @@ TEST_CASE("an edge around a line is the line again, wider and under it", "[figur
     CHECK(edge.runs == drawn.runs);
     CHECK(edge.markers.empty());
     CHECK(edge.triangles.size() == drawn.triangles.size());
+}
+
+TEST_CASE("an edge around a line with markers has those markers, larger", "[figure]")
+{
+    Figure figure = figureOf({{0.0, 4.0, 1.0}, {3.0, 2.0, 1.0}});
+    FigureSettings settings = figure.settings();
+    settings.markers = true;
+    figure.setSettings(settings);
+    LineSettings line = figure.lineSettings(1);
+    line.casing = Rgba::of(1.0, 1.0, 1.0);
+    line.casingWidth = 0.5;
+    figure.setLineSettings(1, line);
+    const Scene scene = figure.scene();
+    REQUIRE(scene.lines.size() == 3);
+    const DrawnLine& edge = scene.lines[1];
+    const DrawnLine& drawn = scene.lines[2];
+    REQUIRE(edge.casing);
+    REQUIRE_FALSE(drawn.casing);
+    REQUIRE_FALSE(drawn.markers.empty());
+    CHECK(edge.markers == drawn.markers);
+    CHECK(edge.markerRadius == Approx(drawn.markerRadius + 0.5));
+    CHECK(edge.colour == line.casing);
 }
 
 TEST_CASE("many lines drawn at once are the lines drawn one after another", "[figure][parallel]")
@@ -8497,4 +8729,224 @@ TEST_CASE("many lines drawn at once are the lines drawn one after another", "[fi
         }
     }
     CHECK(many.plot().columnsFolded() == apart.columnsFolded());
+}
+
+TEST_CASE("a pointer in a filled bar reads that line, on its nearer envelope", "[figure][adaptive]")
+{
+    // A dense noisy line fills the pane; a quiet line runs through the middle.
+    // The nearest sample of the quiet line can sit closer to a point in the
+    // fill than either edge of the noisy envelope.
+    Figure figure = figureOf({noisy(8000, 40.0), ramp(8000, 0.0, 0.0)});
+    FigureSettings settings = figure.settings();
+    settings.drawing = LineDrawing::Adaptive;
+    settings.cursor = true;
+    settings.legend = false;
+    figure.setSettings(settings);
+    const Scene drawn = figure.scene();
+    const DrawnLine& filled = drawnOf(drawn, 0);
+    REQUIRE(filled.bars.size() >= 4);
+    const Point& top = filled.bars[filled.bars.size() / 2];
+    const Point& foot = filled.bars[filled.bars.size() / 2 + 1];
+    const double midX = (top.x() + foot.x()) / 2.0;
+    const double midY = (top.y() + foot.y()) / 2.0;
+    REQUIRE(std::abs(foot.y() - top.y()) > 16.0);
+
+    figure.hover(midX, midY);
+    const Reading reading = figure.scene().reading;
+    REQUIRE(reading.valid);
+    CHECK(reading.line == 0);
+    const double toTop = std::abs(reading.at.y() - std::min(top.y(), foot.y()));
+    const double toFoot = std::abs(reading.at.y() - std::max(top.y(), foot.y()));
+    CHECK(std::min(toTop, toFoot) < 2.0);
+
+    const std::optional<Picked> picked = figure.pointAt(midX, midY, 8.0);
+    REQUIRE(picked.has_value());
+    CHECK(picked->line == 0);
+}
+
+TEST_CASE("what is read in a filled bar is the sample at its mark, the low one below and the high "
+          "one above",
+          "[figure][adaptive]")
+{
+    // The sample nearest along x was read at the edge, whatever its height:
+    // the golden script had the mark on a band's lower edge and the number of
+    // its top, 100 where -100 was drawn.
+    Figure figure = figureOf({noisy(8000, 40.0)});
+    FigureSettings settings = figure.settings();
+    settings.drawing = LineDrawing::Adaptive;
+    settings.cursor = true;
+    settings.legend = false;
+    figure.setSettings(settings);
+    const Scene drawn = figure.scene();
+    const DrawnLine& filled = drawnOf(drawn, 0);
+    REQUIRE(filled.bars.size() >= 4);
+    const Point& a = filled.bars[filled.bars.size() / 2];
+    const Point& b = filled.bars[filled.bars.size() / 2 + 1];
+    const double midX = (a.x() + b.x()) / 2.0;
+    const double top = std::min(a.y(), b.y());
+    const double foot = std::max(a.y(), b.y());
+    REQUIRE(foot - top > 16.0);
+
+    const auto readAt = [&](double y) {
+        figure.hover(midX, y);
+        const Reading reading = figure.scene().reading;
+        REQUIRE(reading.valid);
+        REQUIRE(reading.element >= 0);
+        // The number is the number of the place the mark is at.
+        const std::optional<Point> there = figure.pixelAt(reading.x, reading.y, 0);
+        REQUIRE(there.has_value());
+        CHECK(there->x() == Catch::Approx(reading.at.x()).margin(1e-6));
+        CHECK(there->y() == Catch::Approx(reading.at.y()).margin(1e-6));
+        const std::optional<Picked> picked = figure.pointAt(midX, y, 8.0);
+        REQUIRE(picked.has_value());
+        CHECK(picked->element == reading.element);
+        return reading;
+    };
+    const Reading low = readAt(foot - 3.0);
+    const Reading high = readAt(top + 3.0);
+    CHECK(low.y < high.y);
+    CHECK(std::abs(low.at.y() - foot) < 2.0);
+    CHECK(std::abs(high.at.y() - top) < 2.0);
+    CHECK(low.element != high.element);
+}
+
+namespace {
+
+/// A figure whose pane is `columns` wide, over `values`.
+Figure figureAcross(const std::vector<double>& values, double columns)
+{
+    Figure figure = figureOf({values}, columns + 60.0, 600.0);
+    double width = columns + 60.0;
+    for (int i = 0; i < 8 && figure.scene().area.width != columns; ++i) {
+        width += columns - figure.scene().area.width;
+        figure.setSize(width, 600.0);
+    }
+    REQUIRE(figure.scene().area.width == columns);
+    return figure;
+}
+
+/// Every point of the line's stroke, in the order it is drawn.
+std::vector<Point> strokeOf(const Scene& scene)
+{
+    std::vector<Point> points;
+    for (const auto& run : drawnOf(scene, 0).runs) {
+        points.insert(points.end(), run.begin(), run.end());
+    }
+    return points;
+}
+
+} // namespace
+
+TEST_CASE("spikes two columns apart are each drawn to the foot between them", "[figure][fold]")
+{
+    // The egui demo's walk, flat so that nothing here is random: a million
+    // samples with one standing out every 997th. At 532 elements a column a
+    // spike comes every 1.9 columns. The run was folded in buckets of up to
+    // two columns -- here the whole line's summary, 2.4 columns a bucket --
+    // and a bucket is two points, its least and its greatest in the order
+    // they came: a quarter of the spikes were gone, and 79 of the rest were
+    // joined peak to peak, a plateau where the line was at its foot.
+    std::vector<double> values(1'000'000, 0.0);
+    for (std::size_t i = 996; i < values.size(); i += 997) {
+        values[i] = 500.0;
+    }
+    Figure figure = figureAcross(values, 770.0);
+    const double span = 409446.0;
+    figure.setXView(500000.0 - span / 2.0, 500000.0 + span / 2.0);
+    const Scene scene = figure.scene();
+    const std::vector<Point> stroke = strokeOf(scene);
+    REQUIRE(stroke.size() > 2);
+
+    const auto [top, foot] = std::minmax_element(
+        stroke.begin(), stroke.end(), [](const Point& a, const Point& b) { return a.y() < b.y(); });
+    const double middle = (top->y() + foot->y()) / 2.0;
+    int peaks = 0;
+    int joined = 0;
+    double widest = 0.0;
+    for (std::size_t i = 0; i < stroke.size(); ++i) {
+        const bool high = stroke[i].y() < middle;
+        peaks += high ? 1 : 0;
+        if (i > 0 && high && stroke[i - 1].y() < middle) {
+            ++joined;
+            widest = std::max(widest, std::abs(stroke[i].x() - stroke[i - 1].x()));
+        }
+    }
+    // Every spike in the window, and none run into the next: two in one
+    // bucket are a column apart at most, which no eye tells from one.
+    CHECK(peaks >= static_cast<int>(span / 997.0) - 1);
+    CHECK(joined <= 2);
+    CHECK(widest <= 1.0);
+}
+
+TEST_CASE("a run of exactly two buckets a column is drawn as it was folded", "[figure][fold]")
+{
+    // A pane 768 wide is twelve of kColumnQuantum, so its columns are the
+    // source's. At 256 elements a column a bucket is 128, four values a
+    // column -- and the values at the run's ends made it a handful more than
+    // the projection draws value for value, so it folded them again, eight to
+    // a bucket: buckets two columns wide at 256.0 and one at 256.1.
+    std::vector<double> values(1 << 20);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = std::sin(static_cast<double>(i) * 0.37) * (1.0 + static_cast<double>(i % 211));
+    }
+    Figure figure = figureAcross(values, 768.0);
+    for (const double perColumn : {128.0, 255.9, 256.0, 256.1, 300.0, 512.0}) {
+        INFO(perColumn << " elements a column");
+        figure.setXView(300000.0, 300000.0 + perColumn * 768.0);
+        const std::size_t points = strokeOf(figure.scene()).size();
+        // Two points a bucket, and a bucket no wider than a column.
+        CHECK(points >= 2 * 768);
+        CHECK(points <= 4 * 768 + 8);
+    }
+}
+
+TEST_CASE("what is read is a sample of the line: its own x, and the y it has there",
+          "[figure][adaptive][fold]")
+{
+    // What is drawn is rounded to the device, a bar a column and a mark a
+    // pixel. What is read is not: the number beside the pointer is a value
+    // the line has, at the x it is said to have it at, however many samples a
+    // column stands for and whichever bucket the summary folded it into.
+    std::vector<double> values(1'000'000);
+    std::uint32_t state = 12345;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        state = state * 1103515245u + 12345u;
+        values[i] = static_cast<double>((state >> 16) & 0x7fff) / 327.67 - 50.0;
+        if (i % 997 == 996) {
+            values[i] += 500.0;
+        }
+    }
+    Figure figure = figureAcross(values, 770.0);
+    FigureSettings settings = figure.settings();
+    settings.drawing = LineDrawing::Adaptive;
+    settings.cursor = true;
+    settings.legend = false;
+    figure.setSettings(settings);
+
+    int read = 0;
+    for (const double span : {1'000'000.0, 409'446.0, 197'120.0, 98'560.0, 30'000.0, 3'000.0, 300.0}) {
+        INFO(span << " samples across the pane");
+        figure.setXView(500'000.0 - span / 2.0, 500'000.0 + span / 2.0);
+        const Scene drawn = figure.scene();
+        const PaneRect area = drawn.area;
+        for (double px = area.x + 3.0; px < area.x + area.width; px += 23.0) {
+            for (const double part : {0.05, 0.3, 0.5, 0.7, 0.95}) {
+                figure.hover(px, area.y + area.height * part);
+                const Reading reading = figure.scene().reading;
+                if (!reading.valid) {
+                    continue;
+                }
+                REQUIRE(reading.element >= 0);
+                REQUIRE(reading.element < static_cast<long long>(values.size()));
+                ++read;
+                CHECK(reading.x == static_cast<double>(reading.element));
+                CHECK(reading.y == values[static_cast<std::size_t>(reading.element)]);
+                // And it is the sample under the pointer, to the column.
+                const double perColumn = span / area.width;
+                const double under = 500'000.0 - span / 2.0 + (px - area.x) * perColumn;
+                CHECK(std::abs(reading.x - under) <= std::max(2.0 * perColumn, 8.0));
+            }
+        }
+    }
+    CHECK(read > 500);
 }

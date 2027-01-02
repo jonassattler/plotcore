@@ -58,7 +58,7 @@ extern "C" {
 
 /* Bumped whenever a declaration below changes meaning or layout. A binding
  * compares it with plotcore_abi_version() before it calls anything else. */
-#define PLOTCORE_ABI_VERSION 6
+#define PLOTCORE_ABI_VERSION 7
 
 typedef enum plotcore_status
 {
@@ -231,6 +231,17 @@ typedef struct plotcore_rect
     double width;
     double height;
 } plotcore_rect;
+
+/* One y axis of a scene: the common one (`line` -1) or a line's own.
+ * `box` is in pane pixels, y down. */
+typedef struct plotcore_y_axis
+{
+    int32_t line;
+    int32_t group;
+    double low;
+    double high;
+    plotcore_rect box;
+} plotcore_y_axis;
 
 /* One drawn line. Its geometry is fetched with plotcore_scene_line_points. */
 typedef struct plotcore_line_info
@@ -750,6 +761,9 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  * One line:
  *   bool    visible ownAxis axisFixed pickable legend emphasised
  *   bool    markerFilled colourByValue
+ *           front (off until set: drawn last, over the other lines, at its
+ *           own width and with its casing; emphasised draws it at the
+ *           accent's width)
  *           steps (off until set: a staircase, each sample's value held to
  *           the next sample's x; the samples are still what is marked, read
  *           and picked)
@@ -766,6 +780,11 @@ PLOTCORE_API int64_t plotcore_held_bytes(const plotcore_figure* figure);
  *           stroke is, in the colour plotcore_set_line_casing gives; 0 none)
  *           xFactor xOffset yFactor yOffset (drawn value = value * factor +
  *           offset; 1 and 0 until set; xFactor of 0 is refused)
+ *           axisGroup (0 until set: lines with ownAxis and one group above
+ *           0 share one side axis and what they span together)
+ *           axisOrder (0 until set: where the line's side axis stands among
+ *           the others, the least at the left; those at 0 come after, in
+ *           the order of the lines)
  *   text    axisLabel xAxisLabel legendGroup markers ("" the figure's, "on" "off")
  *           dash ("solid" "dashed" "dotted")
  *           marker ("circle" "square" "diamond" "cross" "plus")
@@ -1182,6 +1201,9 @@ PLOTCORE_API int32_t plotcore_scene_line_x(const plotcore_scene* scene, int64_t 
 /* 1 for the edge around the line that comes after it, which it has the number
  * of: painted as a line is, and not one to name or to read. */
 PLOTCORE_API int32_t plotcore_scene_line_casing(const plotcore_scene* scene, int64_t index);
+/* What this drawing of the line is at: a host that keeps its shapes paints
+ * them again while this is what it was. */
+PLOTCORE_API uint64_t plotcore_scene_line_stamp(const plotcore_scene* scene, int64_t index);
 PLOTCORE_API const int64_t* plotcore_scene_line_marker_elements(const plotcore_scene* scene,
                                                                 int64_t index);
 PLOTCORE_API const double* plotcore_scene_line_marker_values(const plotcore_scene* scene,
@@ -1218,6 +1240,11 @@ PLOTCORE_API int32_t plotcore_scene_band(const plotcore_scene* scene, plotcore_r
 PLOTCORE_API int32_t plotcore_scene_colour_axis(const plotcore_scene* scene, double* low,
                                                 double* high, int32_t* logarithmic,
                                                 plotcore_rect* bar);
+/* The y axes the scene numbered: the common one while it is numbered, then
+ * each line's own, in the order they stand beside the pane. */
+PLOTCORE_API int64_t plotcore_scene_y_axis_count(const plotcore_scene* scene);
+PLOTCORE_API plotcore_status plotcore_scene_y_axis(const plotcore_scene* scene, int64_t index,
+                                                   plotcore_y_axis* out);
 
 #ifdef __cplusplus
 }

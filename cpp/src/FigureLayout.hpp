@@ -81,6 +81,13 @@ struct Figure::LineWindow
 struct Figure::HeldLines
 {
     std::uint64_t generation = 0;
+    std::uint64_t viewStamp = 0;
+    /// The pane and the common view the lines were drawn in. One line's
+    /// setting can move either -- an axis of its own widens the gutter, a
+    /// line that leaves the common axis changes what that one fits -- and
+    /// then every line is drawn again, whatever its own stamp says.
+    PaneRect area;
+    std::array<double, 4> view{};
     SceneOptions geometry;
     std::vector<PlotLine> projected;
     std::vector<PlotAxis> axes;
@@ -91,6 +98,25 @@ struct Figure::HeldLines
     std::vector<Labelled> labelled;
     /// Where the lines run, while a tag asked.
     std::optional<TagCells> busy;
+    /// One line's drawing, kept while that line, its settings and the view
+    /// are what they were. Found by the line's id, which stays when others
+    /// are added or removed.
+    struct One
+    {
+        std::uint64_t id = 0;
+        std::uint64_t dataGeneration = 0;
+        std::uint64_t lineStamp = 0;
+        PlotLine projected;
+        PlotAxis axis;
+        LineWindow window;
+        /// The colour it was drawn in, which the lines around it decide too.
+        Rgba colour;
+        std::vector<DrawnLine> drawn;
+        LegendEntry legend;
+        std::optional<ColumnMemory> columns;
+        TransformCopy transform;
+    };
+    std::vector<One> ones;
 };
 
 /// Everything the frame is laid out from.
@@ -136,6 +162,7 @@ struct Figure::Layout
     {
         int line = -1;
         int group = 0;
+        int order = 0;
         /// Whether it is the line's x axis; what it runs between, on which
         /// scale, and whether it is written as a clock.
         bool ofX = false;

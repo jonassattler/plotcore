@@ -476,6 +476,9 @@ pub struct DrawnLine {
     /// The edge around the line after this one (`set_line_casing`), which it
     /// has the number of: painted as a line is, and not a line to read.
     pub casing: bool,
+    /// What this drawing of the line is at: a host that keeps the shapes of a
+    /// line paints them again while this is what it was.
+    pub stamp: u64,
 }
 
 /// The colour of a line coloured by its values at one height of the pane.
@@ -732,6 +735,17 @@ pub struct Reading {
     pub value_text: String,
 }
 
+/// One y axis of a scene: the common one (`line` -1) or a line's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct YAxis {
+    pub line: i32,
+    pub group: i32,
+    pub low: f64,
+    pub high: f64,
+    /// Where it stands, in pane pixels with y down.
+    pub rect: Rect,
+}
+
 /// One frame, owned: nothing in it refers to the library.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
@@ -758,6 +772,9 @@ pub struct Scene {
     pub band: Option<Rect>,
     /// The colour bar, while it is drawn.
     pub colour_axis: Option<ColourAxis>,
+    /// The y axes the scene numbered: the common one while it is numbered,
+    /// then each line's own, in the order they stand beside the pane.
+    pub y_axes: Vec<YAxis>,
     /// What the lines are at, and whether they were left out because they
     /// are the ones the request said it holds ([`SceneRequest::lines_held`]):
     /// then `lines` is empty, and the host paints the ones it kept.
@@ -891,6 +908,7 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
                 shades: shades_of(scene, index),
                 shades_across: sys::plotcore_scene_line_shades_across(scene, index) != 0,
                 casing: sys::plotcore_scene_line_casing(scene, index) != 0,
+                stamp: sys::plotcore_scene_line_stamp(scene, index),
                 marker_colours: if colours.is_null() || markers == 0 {
                     Vec::new()
                 } else {
@@ -1023,6 +1041,18 @@ unsafe fn copy_scene(scene: *const sys::plotcore_scene) -> Scene {
             axis.log = log != 0;
             axis.bar = bar.into();
             out.colour_axis = Some(axis);
+        }
+        for index in 0..sys::plotcore_scene_y_axis_count(scene) {
+            let mut axis = sys::plotcore_y_axis::default();
+            if sys::plotcore_scene_y_axis(scene, index, &mut axis) == sys::PLOTCORE_OK {
+                out.y_axes.push(YAxis {
+                    line: axis.line,
+                    group: axis.group,
+                    low: axis.low,
+                    high: axis.high,
+                    rect: axis.box_.into(),
+                });
+            }
         }
         out
     }
@@ -2585,6 +2615,55 @@ mod tests {
         figure.set_size(800.0, 500.0, 1.0).unwrap();
         figure.set_bool("legend", false).unwrap();
         figure
+    }
+
+    #[test]
+    fn a_scene_names_the_y_axes_it_numbered() {
+        let mut one = figure_of(&[ramp(20, 0.0, 1.0)]);
+        let scene = one.scene().unwrap();
+        assert_eq!(scene.y_axes.len(), 1);
+        assert_eq!(scene.y_axes[0].line, -1);
+        assert!(scene.y_axes[0].rect.width > 0.0);
+        assert!(scene.y_axes[0].rect.x + scene.y_axes[0].rect.width <= scene.area.x + 0.5);
+
+        let mut two = figure_of(&[ramp(20, 0.0, 1.0), ramp(20, 10.0, 1.0)]);
+        two.set_line_bool(0, "ownAxis", true).unwrap();
+        two.set_line_bool(1, "ownAxis", true).unwrap();
+        let scene = two.scene().unwrap();
+        assert_eq!(scene.y_axes.len(), 2);
+        assert!(scene.y_axes.iter().all(|axis| axis.line >= 0));
+        assert!(
+            scene.y_axes[0].rect.x + scene.y_axes[0].rect.width <= scene.y_axes[1].rect.x + 0.5
+        );
+        assert!(scene.y_axes[1].rect.x + scene.y_axes[1].rect.width <= scene.area.x + 0.5);
+    }
+
+    #[test]
+    fn a_front_line_is_drawn_last_and_a_side_axis_stands_where_its_order_puts_it() {
+        let mut figure = figure_of(&[ramp(20, 0.0, 1.0), ramp(20, 10.0, 1.0), ramp(20, -4.0, 0.5)]);
+        assert!(!figure.line_bool(0, "front").unwrap());
+        assert_eq!(figure.scene().unwrap().lines.last().unwrap().line, 2);
+        figure.set_line_bool(0, "front", true).unwrap();
+        assert!(figure.line_bool(0, "front").unwrap());
+        assert_eq!(figure.scene().unwrap().lines.last().unwrap().line, 0);
+        assert!(figure.state().unwrap().contains("\"front\":true"));
+        figure.set_line_bool(0, "front", false).unwrap();
+        assert!(!figure.state().unwrap().contains("front"));
+
+        figure.set_line_bool(1, "ownAxis", true).unwrap();
+        figure.set_line_bool(2, "ownAxis", true).unwrap();
+        let standing = |figure: &mut Figure| -> Vec<i32> {
+            let mut axes = figure.scene().unwrap().y_axes;
+            axes.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+            // Line 0 is on the common axis, which stands nearest the pane.
+            assert_eq!(axes.pop().map(|axis| axis.line), Some(-1));
+            axes.iter().map(|axis| axis.line).collect()
+        };
+        assert_eq!(standing(&mut figure), [1, 2]);
+        figure.set_line_number(2, "axisOrder", 1.0).unwrap();
+        assert_eq!(figure.line_number(2, "axisOrder").unwrap(), 1.0);
+        assert_eq!(standing(&mut figure), [2, 1]);
+        assert!(figure.state().unwrap().contains("\"axisOrder\":1"));
     }
 
     #[test]

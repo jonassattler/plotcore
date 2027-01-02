@@ -172,6 +172,7 @@ struct Plot::Line
     mutable std::vector<double> barLows;
     mutable std::vector<double> barHighs;
     mutable std::vector<unsigned char> barKinds;
+    mutable std::vector<long long> barCounts;
 
     // A scatter's points: the tree, which is the copy, and is ordered again
     // for other scales when it is asked for them; the points still arriving;
@@ -207,6 +208,11 @@ struct Plot::Line
     std::vector<int> members;
     bool envelope = false;
     bool envelopeMean = false;
+    /// What this line's samples, time and name are at: Figure holds a drawing
+    /// of the line while this is what it was.
+    std::uint64_t dataGeneration = 1;
+    /// Stays with the line while others are added or removed.
+    std::uint64_t id = 0;
     mutable std::optional<ColumnGrid> envelopeGrid;
     mutable std::uint64_t envelopeGeneration = 0;
     mutable std::vector<BandStation> envelopeStations;
@@ -332,6 +338,30 @@ long long Plot::heldDoubles() const
     return held + pointDoubles();
 }
 
+void Plot::note(Line& line)
+{
+    ++generation_;
+    line.dataGeneration = generation_;
+}
+
+void Plot::noteAll()
+{
+    ++generation_;
+    for (const std::unique_ptr<Line>& line : lines_) {
+        line->dataGeneration = generation_;
+    }
+}
+
+std::uint64_t Plot::lineGeneration(int line) const
+{
+    return at(line).dataGeneration;
+}
+
+std::uint64_t Plot::lineId(int line) const
+{
+    return at(line).id;
+}
+
 void Plot::fitAll()
 {
     // The free direction only. A share that has shrunk is honoured at once and
@@ -349,6 +379,7 @@ void Plot::fitAll()
                 line->readTime->stride *= 2;
             }
             line->forget();
+            line->dataGeneration = generation_;
         }
         if (!line->finished || line->pyramid.empty() || line->kind != LineKind::Line) {
             continue;
@@ -357,6 +388,7 @@ void Plot::fitAll()
         (void)fitToBudget(line->pyramid, each);
         if (line->pyramid.baseBucket() != was) {
             line->forget();
+            line->dataGeneration = generation_;
         }
     }
 }
@@ -372,6 +404,8 @@ int Plot::addLine(const double* values, long long count, std::string name)
         line->length = line->pyramid.length;
     }
     line->finished = true;
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     lines_.push_back(std::move(line));
     fitAll();
     return lineCount() - 1;
@@ -396,6 +430,8 @@ int Plot::reserveLine(std::string name)
     ++generation_;
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     lines_.push_back(std::move(line));
     return lineCount() - 1;
 }
@@ -404,6 +440,7 @@ void Plot::beginReservedLine(int line, long long count)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Line || held.finished || held.builder != nullptr) {
         throw std::logic_error("plotcore::Plot: only a reserved line is begun");
     }
@@ -422,6 +459,7 @@ void Plot::appendToLine(int line, const double* values, long long count)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.builder != nullptr) {
         held.builder->add(values, count);
         if (drawArriving_) {
@@ -441,6 +479,7 @@ void Plot::setDrawArriving(bool on)
     for (const std::unique_ptr<Line>& line : lines_) {
         if (line->builder != nullptr) {
             line->forget();
+            line->dataGeneration = generation_;
         }
     }
 }
@@ -460,6 +499,7 @@ void Plot::finishLine(int line)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind == LineKind::Points) {
         if (held.finished) {
             return;
@@ -492,6 +532,7 @@ void Plot::setLineReader(int line, LineReader reader)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Line) {
         throw std::logic_error("plotcore::Plot: only a line reads: every other kind is held whole");
     }
@@ -526,6 +567,8 @@ int Plot::beginPoints(long long count, std::string name)
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Points;
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     line->length = std::max<long long>(count, 0);
     line->arrivingX.reserve(static_cast<std::size_t>(line->length));
     line->arrivingY.reserve(static_cast<std::size_t>(line->length));
@@ -537,6 +580,7 @@ void Plot::appendPoints(int line, const double* x, const double* y, long long co
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Points || held.finished) {
         throw std::logic_error("plotcore::Plot: points go to a scatter still arriving");
     }
@@ -563,6 +607,7 @@ void Plot::setPointValues(int line, const double* values, long long count)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: values go to a finished scatter");
     }
@@ -583,6 +628,7 @@ void Plot::setPointColours(int line, const std::uint8_t* rgba, long long count)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: colours go to a finished scatter");
     }
@@ -601,6 +647,7 @@ void Plot::setPointLabels(int line, std::vector<std::string> labels)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Points || !held.finished) {
         throw std::logic_error("plotcore::Plot: labels go to a finished scatter");
     }
@@ -628,6 +675,8 @@ int Plot::addPath(const double* x, const double* y, long long count, std::string
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Path;
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     line->length = count;
     line->pathX.assign(x, x + count);
     line->pathY.assign(y, y + count);
@@ -677,6 +726,8 @@ int Plot::addBins(const double* edges, const double* counts, long long count, st
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Bins;
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     line->length = count;
     if (count > 0) {
         line->binEdges.assign(edges, edges + count + 1);
@@ -717,6 +768,8 @@ int Plot::addBand(const double* low, const double* high, long long count, std::s
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Band;
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     const long long each = lineBudget() / (lineKindCount() + 2);
     if (count > 0) {
         line->pyramid = pyramidOf(low, count, baseBucketFor(count, each));
@@ -740,6 +793,8 @@ int Plot::addEnvelope(std::span<const int> lines, std::string name, bool mean)
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Band;
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     line->envelope = true;
     line->envelopeMean = mean;
     line->members.assign(lines.begin(), lines.end());
@@ -1055,6 +1110,7 @@ void Plot::setGrid(int line, const double* x, long long xCount, const double* y,
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Grid) {
         throw std::logic_error("plotcore::Plot: only a map is a grid of values");
     }
@@ -1112,6 +1168,8 @@ int Plot::addGrid(const double* x, long long xCount, const double* y, long long 
     auto line = std::make_unique<Line>();
     line->name = std::move(name);
     line->kind = LineKind::Grid;
+    line->dataGeneration = generation_;
+    line->id = nextId_++;
     lines_.push_back(std::move(line));
     try {
         setGrid(lineCount() - 1, x, xCount, y, yCount, values);
@@ -1128,6 +1186,7 @@ void Plot::setGridMask(int line, const std::uint8_t* mask, long long count, Rgba
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Grid) {
         throw std::logic_error("plotcore::Plot: only a map's tiles are masked");
     }
@@ -1210,6 +1269,7 @@ void Plot::setName(int line, std::string name)
 {
     ++generation_;
     at(line).name = std::move(name);
+    at(line).dataGeneration = generation_;
 }
 
 long long Plot::length(int line) const
@@ -1253,6 +1313,7 @@ void Plot::setIndexAxis(double start, double step)
     indexStep_ = step;
     for (const std::unique_ptr<Line>& line : lines_) {
         line->forget();
+        line->dataGeneration = generation_;
     }
 }
 
@@ -1262,6 +1323,7 @@ void Plot::setTime(const double* values, long long count)
     time_ = TimeBase(values, count);
     for (const std::unique_ptr<Line>& line : lines_) {
         line->forget();
+        line->dataGeneration = generation_;
     }
 }
 
@@ -1269,6 +1331,7 @@ void Plot::setLineTime(int line, const double* values, long long count)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.pointed() || held.envelope) {
         throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own, and an "
                                "envelope's its lines'");
@@ -1290,6 +1353,7 @@ void Plot::setLineTimeReader(int line, long long count, LineReader reader)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind != LineKind::Line) {
         throw std::logic_error("plotcore::Plot: only a line reads its time");
     }
@@ -1500,6 +1564,7 @@ void Plot::setLineIndexAxis(int line, double start, double step)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.pointed() || held.envelope) {
         throw std::logic_error("plotcore::Plot: a scatter's or a path's x is its own, and an "
                                "envelope's its lines'");
@@ -1527,6 +1592,7 @@ void Plot::setLineDashed(int line, const std::uint8_t* flags, long long count)
 {
     ++generation_;
     Line& held = at(line);
+    held.dataGeneration = generation_;
     if (held.kind == LineKind::Points) {
         throw std::logic_error("plotcore::Plot: a scatter's points join nothing to dash");
     }
@@ -1681,6 +1747,9 @@ void Plot::setAppetite(Appetite appetite)
     ++generation_;
     appetite_ = appetite;
     fitAll();
+    for (const std::unique_ptr<Line>& line : lines_) {
+        line->dataGeneration = generation_;
+    }
 }
 
 void Plot::setBudgetBytes(long long bytes)
@@ -1688,6 +1757,9 @@ void Plot::setBudgetBytes(long long bytes)
     ++generation_;
     budgetBytes_ = std::max<long long>(bytes, 0);
     fitAll();
+    for (const std::unique_ptr<Line>& line : lines_) {
+        line->dataGeneration = generation_;
+    }
 }
 
 long long Plot::baseBucket(int line) const
@@ -1911,9 +1983,20 @@ void Plot::foldCloser(Line& line) const
     const auto length = static_cast<double>(drawnOf(line).length);
     low = std::clamp(low, 0.0, length);
     high = std::clamp(high, 0.0, length);
-    // The drawn run's resolution, as the viewer's: a run twice the pane, at
-    // the bucket that puts one of them on each column of it.
-    const int buckets = 2 * columns_;
+    // The drawn run: twice the pane, at a bucket no wider than a column of it.
+    //
+    // It was the viewer's resolution, as many buckets as the run has columns,
+    // and bucketFor rounds a bucket up to a power of two: so a bucket was
+    // between one column and two. Each bucket is two points, its least and its
+    // greatest in the order they came, and the stroke from one bucket to the
+    // next joins whichever came last to whichever comes first. Within a
+    // column nobody sees that join. Across two it is a stroke of its own: a
+    // walk with a one-sample spike every 1.9 columns, in buckets 1.9 columns
+    // wide, had 85 of its 410 spikes joined peak to peak, plateaus where the
+    // line was at its foot, and the ground showing between strokes two columns
+    // apart. Twice the buckets puts a bucket between half a column and one,
+    // and the same walk has one such join.
+    const int buckets = 4 * columns_;
     std::optional<PlotWindow> want = windowFor(low, high, drawnOf(line).length, buckets);
     const long long base = drawnOf(line).baseBucket();
     if (!want.has_value()) {
@@ -1927,9 +2010,26 @@ void Plot::foldCloser(Line& line) const
         if (!line.reader) {
             bucket = std::max(bucket, base);
         }
-        // A bucket not much finer is not worth a second fold: the summary's is
-        // the elements by the pane's columns, and not a power of two.
-        if (2 * line.stride < 3 * bucket) {
+        // A bucket no finer is not worth a second fold: the summary's is the
+        // elements by the pane's columns, and not a power of two.
+        //
+        // One up to half as coarse again was let stand too, and that was a
+        // bucket of up to three columns where the run before it had one of a
+        // column and a fifth. A million-sample walk with a spike every 997th
+        // went, in one step of the wheel, from buckets of 512 to the
+        // summary's 1300 at 532 elements a column: its strokes stood two and
+        // a half columns apart with the ground between them, a quarter of its
+        // spikes were gone, and 79 of the rest were joined peak to peak, a
+        // plateau where the line had been at its foot.
+        //
+        // So the summary stands where it is no coarser than the bucket
+        // wanted, and where its own bucket is no wider than a column, which
+        // it is whenever the whole line is on the pane: that is the picture
+        // it was folded for. Its stride is the elements by the columns,
+        // rounded up, so it is asked as that is: the least stride that puts
+        // what is seen on the pane's columns.
+        if (line.stride <= bucket ||
+            static_cast<double>(line.stride - 1) * columns_ < high - low) {
             line.window.reset();
             return;
         }
@@ -2266,6 +2366,7 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
             move(held.barLows);
             move(held.barHighs);
             move(held.barKinds);
+            move(held.barCounts);
             from = along > 0 ? static_cast<int>(kept) : 0;
             to = along > 0 ? grid.count : static_cast<int>(-along);
         }
@@ -2274,13 +2375,15 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
     held.barLows.resize(static_cast<std::size_t>(grid.count));
     held.barHighs.resize(static_cast<std::size_t>(grid.count));
     held.barKinds.resize(static_cast<std::size_t>(grid.count));
+    held.barCounts.resize(static_cast<std::size_t>(grid.count));
 
-    // Asked of every column before any is folded, because one that cannot be
-    // drawn means a stroke and not a bar. A column with no element inside the
-    // line has nothing to draw and a stroke crossing it: that is every column
-    // under a sample a pixel, the sparse end of a logarithmic axis, and a
-    // pause in a time base. One narrower than a base bucket would come out as
-    // that bucket, wider than itself, and its neighbours would too.
+    // Asked of every column before any is folded. An inner column with no
+    // element has nothing to draw and stays empty: a pause in a time base, the
+    // sparse end of a logarithmic axis, a window of more columns than samples.
+    // The occupied columns keep their bars. One that holds elements but fewer
+    // than a base bucket would come out as that bucket, wider than itself, and
+    // its neighbours would too: that column is undrawable, and without
+    // `partial` the line is stroked.
     const long long base = drawnOf(held).baseBucket();
     const auto fresh = static_cast<std::size_t>(to - from);
     std::vector<long long> edges(fresh + 1);
@@ -2290,12 +2393,12 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
     if (approximate) {
         return {};
     }
-    const auto undrawable = [&](long long first, long long last) {
-        return first > 0 && last < count && last - first < base;
+    const auto finer = [&](long long first, long long last) {
+        return first > 0 && last < count && last > first && last - first < base;
     };
     if (!grid.partial) {
         for (std::size_t i = 0; i < fresh; ++i) {
-            if (undrawable(std::min(edges[i], edges[i + 1]), std::max(edges[i], edges[i + 1]))) {
+            if (finer(std::min(edges[i], edges[i + 1]), std::max(edges[i], edges[i + 1]))) {
                 return {};
             }
         }
@@ -2309,9 +2412,10 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
             double low = std::numeric_limits<double>::quiet_NaN();
             double high = low;
             held.barKinds[column] =
-                undrawable(first, last)
+                finer(first, last)
                     ? kColumnThin
                     : (first < last && (first == 0 || last == count) ? kColumnCut : kColumnWhole);
+            held.barCounts[column] = last - first;
             if (first < last && held.barKinds[column] != kColumnThin) {
                 const Extremes found = extremesOver(drawnOf(held), first, last);
                 if (found.found()) {
@@ -2346,6 +2450,7 @@ DrawnColumns Plot::drawColumns(int line, const ColumnGrid& grid) const
     drawn.lows = held.barLows.data();
     drawn.highs = held.barHighs.data();
     drawn.kinds = held.barKinds.data();
+    drawn.counts = held.barCounts.data();
     drawn.count = grid.count;
     return drawn;
 }

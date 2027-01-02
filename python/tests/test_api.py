@@ -26,7 +26,7 @@ def figure_of(*lines, width=800, height=500):
 
 
 def test_the_library_is_the_one_this_package_speaks_to():
-    assert plotcore.abi_version() == 6
+    assert plotcore.abi_version() == 7
     assert plotcore.version() == "0.4.0"
     assert plotcore.palette_names() == ["okabe-ito", "tol bright", "tol muted", "spectrum", "safe"]
     assert plotcore.ramp_names()[1] == "viridis"
@@ -558,6 +558,60 @@ def test_values_colour_the_points_through_a_bar_and_colours_of_their_own_beat_th
     scene = figure.scene()
     assert scene.colour_axis is None
     assert np.allclose(scene.lines[0].marker_colours[:, :3], [1.0, 0.0, 0.0])
+
+
+def test_a_scene_names_the_y_axes_it_numbered():
+    one = figure_of(np.arange(20.0))
+    scene = one.scene()
+    assert [axis.line for axis in scene.y_axes] == [-1]
+    common = scene.y_axes[0].rect
+    assert common.width > 0 and common.x + common.width <= scene.area.x + 0.5
+
+    two = figure_of(np.arange(20.0), np.arange(20.0) + 10.0)
+    two.line(0).settings["ownAxis"] = True
+    two.line(1).settings["ownAxis"] = True
+    scene = two.scene()
+    assert len(scene.y_axes) == 2 and all(axis.line >= 0 for axis in scene.y_axes)
+    first, second = (axis.rect for axis in scene.y_axes)
+    assert first.x + first.width <= second.x + 0.5
+    assert second.x + second.width <= scene.area.x + 0.5
+
+
+def test_a_front_line_is_drawn_last_and_a_side_axis_stands_where_its_order_puts_it():
+    figure = figure_of(np.arange(20.0), np.arange(20.0) + 10.0, np.arange(20.0) * 0.5 - 4.0)
+    assert figure.line(0).settings["front"] is False
+    assert figure.scene().lines[-1].line == 2
+    figure.line(0).settings["front"] = True
+    assert figure.line(0).settings["front"] is True
+    assert figure.scene().lines[-1].line == 0
+    assert '"front":true' in figure.state()
+    figure.line(0).settings["front"] = False
+    assert "front" not in figure.state()
+
+    figure.line(1).settings["ownAxis"] = True
+    figure.line(2).settings["ownAxis"] = True
+
+    def standing():
+        # Line 0 is on the common axis, which stands nearest the pane.
+        axes = sorted(figure.scene().y_axes, key=lambda a: a.rect.x)
+        assert axes[-1].line == -1
+        return [axis.line for axis in axes[:-1]]
+
+    assert standing() == [1, 2]
+    figure.line(2).settings["axisOrder"] = 1
+    assert figure.line(2).settings["axisOrder"] == 1
+    assert standing() == [2, 1]
+    assert '"axisOrder":1' in figure.state()
+
+
+def test_a_line_keeps_its_stamp_while_another_is_highlighted():
+    figure = figure_of(np.arange(200.0), np.arange(200.0) * 2.0)
+    before = {line.line: line.stamp for line in figure.scene().lines}
+    assert all(stamp != 0 for stamp in before.values())
+    figure.line(1).settings["emphasised"] = True
+    after = {line.line: line.stamp for line in figure.scene().lines}
+    assert after[0] == before[0]
+    assert after[1] != before[1]
 
 
 def test_lines_on_the_colour_axis_take_their_values_colour_and_a_missing_one_its_own():

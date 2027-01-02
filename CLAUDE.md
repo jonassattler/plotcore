@@ -155,7 +155,11 @@ answered:
   past half the line's share held as every stride-th element, the run drawn
   read again in `drawLine` -- which a figure asks before `drawAxis`, whose
   axis borrows it -- so a narrow view is the whole time base's picture to
-  the bit. Every picture is a fold of what is held; with no
+  the bit. Every picture is a fold of what is held, in buckets no
+  wider than a column of the pane (`foldCloser`: a run of four buckets to a
+  column of the pane it is twice as wide as, because a bucket is two points
+  and the stroke between two buckets wider than a column is a stroke the line
+  never drew); with no
   reader, a window finer than the base is drawn *at* the base rather than from
   the whole-line summary. Where no run shorter than the line exists but the
   summary is coarser than the pane, the run is the whole line
@@ -212,7 +216,20 @@ answered:
   tell answers 0, and is drawn whole every frame, as the viewer's is), and a
   request naming the lines generation a host kept (`SceneRequest::linesHeld`)
   is answered without its lines (`Scene::linesLeftOut`), the rest laid out as
-  if they were there; `linesDrawn()` counts what a test counts by. Every
+  if they were there; `linesDrawn()` counts what a test counts by. **A line
+  keeps its drawing while it is what it was**: a source says what each line is
+  at and which it is while others come and go (`LineSource::lineGeneration`,
+  `lineId`; the defaults are `generation()` and the line's number), a figure
+  tells a change to the view, the size or a figure setting (`viewStamp_`) from
+  a change to one line's settings (`lineStamp_`), and a line whose three stand
+  is taken from the last scene (`HeldLines::One`) rather than folded again --
+  but only while the count of lines, the pane, the common view and that line's
+  window and colour stand too, because one line's setting moves those for the
+  others, and never a scatter, whose drawing is what says which points are
+  marked. A host is told the same through `DrawnLine::stamp`. The C
+  interface also names the y axes a scene numbered and where each stands
+  (`plotcore_scene_y_axis`, out of `Scene::yAxis` and `sideAxes`), for a host
+  that takes gestures on an axis. Every
   frame shares `kMaxVertices` between its lines (`maxColumnsFor`).
   `state()`/`restore()` write a view as JSON
   (`cpp/src/Json.*`), passing over what they cannot read as the viewer's saved
@@ -308,8 +325,11 @@ rather than by dimming the rest (`selectionStyle`), one element ringed over
 everything (`focusLine`, `focusElement`, which asks the source for the sample
 through `LineSource::sampleAt`), and a line drawn last at the accent's width
 without dimming any other (`emphasised`, per line where `highlighted` is per
-series). A line's points or marked samples are drawn as a circle, square,
-diamond, cross or plus, filled or hollow, at a size of its own (`marker`,
+series), or last at its own width (`front`, which does not thicken a folded
+stroke). A side axis stands where `axisOrder` puts it among the others, and a
+pointer inside a folded bar hits that line (`lineAt`, `pointAt`). A line's
+points or marked samples are drawn as a circle, square, diamond, cross or
+plus, filled or hollow, at a size of its own (`marker`,
 `markerFilled`, `markerSize`), and its legend swatch is that marker:
 `Markers.hpp` says each shape's geometry once, the image of a dense scatter
 paints the same shapes (`paintMarkers`, whose filled circle is the old disc to
@@ -328,14 +348,17 @@ makes two neighbours always touch with nothing joining them. Columns are a
 `ColumnGrid` fixed in x (`Levels.hpp` argues it), so a bar moves a whole device
 pixel at a time, a pan folds only what it uncovers (`Plot::drawColumns`) and a
 y zoom folds nothing. A line falls back to its stroke wherever a bar would be
-untrue or unaffordable: a column inside the line with no element, a column
-finer than the base, a time base that doubles back, a line's share of
-`kMaxVertices` under a column a pixel, a host that did not ask for `FORM_BARS`,
-and a source that does not answer `LineSource::drawColumns`, which is every
-source but `Plot` today, the viewer's included. **Adaptive** asks each column
-which it is, because the ten-million chirp shows both forms failing on one
-line: a column is a bar if it has a body in common with each neighbour and
-neither towers over the other (`filledColumns`). Three things keep that from
+untrue or unaffordable: a column finer than the base, a time base that doubles
+back, a line's share of `kMaxVertices` under a column a pixel, a host that did
+not ask for `FORM_BARS`, and a source that does not answer
+`LineSource::drawColumns`, which is every source but `Plot` today, the
+viewer's included. An inner column with no element stays empty; the occupied
+columns keep their bars. **Adaptive** asks each column which it is, because
+the ten-million chirp shows both forms failing on one line: a column is a bar
+if it has a body in common with each neighbour (`filledColumns`). Two dense
+neighbours with a body stay bars whatever their heights; a short neighbour, or
+a column of at most one sample, still asks that neither towers over the other.
+Three things keep that from
 flickering, and `Levels.hpp` argues each: stretches have a minimum length and
 gaps a minimum width (`denseStretches`, whatever the data does); a column's
 answer depends only on columns near it, and those are folded past the pane's
