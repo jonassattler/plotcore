@@ -246,8 +246,24 @@ void tagged(int id, const Reference& reference, const ReferenceFrame& frame, Tag
     if (!reference.tag || (reference.label.empty() && reference.note.empty())) {
         return;
     }
+    // So many lines under a label are read; the rest is no label's.
+    constexpr std::size_t kMostBelow = 8;
     Tag tag;
     tag.id = id;
+    for (std::size_t at = 0; at < reference.below.size() && tag.below.size() < kMostBelow;) {
+        const std::size_t end = std::min(reference.below.find('\n', at), reference.below.size());
+        if (end > at) {
+            tag.below.push_back(reference.below.substr(at, end - at));
+        }
+        at = end + 1;
+    }
+    tag.edge = reference.edge;
+    tag.edgeWidth = frame.ruleWidth;
+    tag.radius = reference.labelRadius;
+    tag.end = reference.labelEnd;
+    tag.left = reference.labelLeft;
+    tag.right = reference.labelRight;
+    tag.top = reference.labelTop;
     tag.label = reference.label.empty() ? reference.note : reference.label;
     tag.note = reference.label.empty() ? std::string() : reference.note;
     tag.place = place;

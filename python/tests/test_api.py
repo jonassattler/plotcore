@@ -962,6 +962,16 @@ def test_a_point_has_a_tag_and_is_found_under_the_pointer():
     found, part = figure.reference_at(x, y)
     assert (found.id, part) == (peak.id, "mark")
     assert figure.reference_at(-9, -9) is None
+    _, _, width, height = figure.reference_tag(peak)
+    peak["below"] = "50 s"
+    peak["labelEnd"] = 16.0
+    peak["labelRadius"] = 4.0
+    peak["edge"] = (1.0, 0.0, 0.0, 1.0)
+    figure.scene()
+    x, y, wider, taller = figure.reference_tag(peak)
+    assert wider >= width and taller > height
+    found, part = figure.reference_at(x + wider - 2, y + taller - 2)
+    assert (found.id, part) == (peak.id, "tag")
 
 
 def test_a_reader_may_ask_its_figure_and_not_change_it():

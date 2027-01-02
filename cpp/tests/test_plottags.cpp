@@ -163,6 +163,154 @@ TEST_CASE("a tag stands on no other, on no marker and in the pane", "[tags]")
     }
 }
 
+TEST_CASE("a tag has lines under its label, an edge, and room at its end", "[tags]")
+{
+    Figure figure = waving();
+    const int plain = figure.addReference(peak(20.0, 0.0, "plain"));
+    Reference more = peak(60.0, 0.0, "more");
+    more.below = "60 s\n\n0.5 V\n";
+    more.edge = Rgba(1.0, 0.0, 0.0, 1.0);
+    more.labelRadius = 5.0;
+    more.labelEnd = 18.0;
+    const int id = figure.addReference(more);
+    const Scene scene = figure.scene();
+    checkApart(scene);
+    const Drawn one = *tagNamed(scene, "plain");
+    // An empty line is none.
+    const Drawn three = *tagNamed(scene, "more|60 s|0.5 V");
+    CHECK(three.box.height > 2.0 * one.box.height);
+    REQUIRE(three.texts.size() == 3);
+    CHECK(three.texts[0].at.y() < three.texts[1].at.y());
+    CHECK(three.texts[1].at.y() < three.texts[2].at.y());
+    CHECK(three.texts[0].at.x() == three.texts[2].at.x());
+
+    const auto box = [&](const PaneRect& of) {
+        return *std::find_if(scene.over.begin(), scene.over.end(), [&](const Mark& mark) {
+            return mark.kind == Mark::Kind::Box && mark.from.x() == of.x && mark.from.y() == of.y;
+        });
+    };
+    CHECK(box(three.box).radius == 5.0);
+    CHECK(box(three.box).width > 0.0);
+    CHECK(box(one.box).width == 0.0);
+
+    // Where a host finds it, all of it: the room at its end too.
+    const std::optional<PaneRect> at = figure.referenceTag(id);
+    REQUIRE(at);
+    CHECK(at->x == three.box.x);
+    CHECK(at->width == three.box.width);
+    const std::optional<ReferenceHit> end =
+        figure.referenceAt(at->x + at->width - 2.0, at->y + at->height - 2.0, 0.0);
+    REQUIRE(end);
+    CHECK(end->id == id);
+    CHECK(end->part == ReferenceHit::Part::Tag);
+
+    // As wide as the same without that room, and it.
+    more.labelEnd = 0.0;
+    REQUIRE(figure.setReference(id, more));
+    (void)figure.scene();
+    CHECK(figure.referenceTag(id)->width == at->width - 18.0);
+
+    // One that is gone, or was never there, has none.
+    figure.removeReference(plain);
+    CHECK_FALSE(figure.referenceTag(plain));
+    CHECK_FALSE(figure.referenceTag(99));
+}
+
+TEST_CASE("a tag that is held stays where it is while what it says changes", "[tags]")
+{
+    Figure figure = waving();
+    Reference written = peak(50.0, 0.0, "a");
+    written.below = "50 s";
+    const int id = figure.addReference(written);
+    const int beside = figure.addReference(peak(50.5, 0.0, "beside it"));
+    (void)figure.scene();
+    const PaneRect was = *figure.referenceTag(id);
+    for (const bool atLeft : {true, false}) {
+        written.labelLeft = atLeft ? std::optional<double>(was.x) : std::nullopt;
+        written.labelRight = was.x + was.width; // the left one counts, where there are both
+        written.labelTop = was.y;
+        for (const int letters : {1, 12, 40, 3}) {
+            written.label = std::string(static_cast<std::size_t>(letters), 'm');
+            REQUIRE(figure.setReference(id, written));
+            const Scene scene = figure.scene();
+            const PaneRect is = *figure.referenceTag(id);
+            CHECK(is.y == was.y);
+            CHECK(is.height == was.height);
+            if (is.x > scene.area.x) {
+                CHECK(std::abs(atLeft ? is.x - was.x : is.x + is.width - was.x - was.width) < 1e-9);
+            }
+            checkApart(scene);
+        }
+    }
+    // No wider than the pane, however wide it may be.
+    written.labelWidth = 1e6;
+    written.label = std::string(2000, 'm');
+    REQUIRE(figure.setReference(id, written));
+    CHECK(figure.scene().area.width >= figure.referenceTag(id)->width);
+    written.label = "m";
+    // Held outside of the pane it is at its edge.
+    written.labelLeft = 1e9;
+    written.labelTop = -1e9;
+    REQUIRE(figure.setReference(id, written));
+    const Scene scene = figure.scene();
+    const PaneRect is = *figure.referenceTag(id);
+    CHECK(std::abs(is.x + is.width - scene.area.x - scene.area.width) < 1e-9);
+    CHECK(is.y == scene.area.y);
+    // With a side alone it is where there is room, as all others.
+    written.labelTop.reset();
+    REQUIRE(figure.setReference(id, written));
+    checkApart(figure.scene());
+    CHECK(figure.referenceTag(beside));
+}
+
+TEST_CASE("in a narrow pane a tag is at neither side of what it is of, and in the pane", "[tags]")
+{
+    const std::string wide = "as wide as most";
+    for (const double at : {20.0, 50.0, 80.0}) {
+        for (const Reference& of :
+             {tagged(Reference::Kind::XRule, at, 0.0, wide), stretch(at, at + 2.0, wide),
+              tagged(Reference::Kind::YRule, 0.0, 0.5, wide), peak(at, 0.0, wide)}) {
+            Figure figure = waving();
+            figure.setSize(190.0, 300.0);
+            const int id = figure.addReference(of);
+            const Scene scene = figure.scene();
+            const std::optional<PaneRect> is = figure.referenceTag(id);
+            REQUIRE(is);
+            CHECK(is->width > scene.area.width / 2.0);
+            CHECK(is->x >= scene.area.x);
+            CHECK(is->x + is->width <= scene.area.x + scene.area.width);
+            checkApart(scene);
+        }
+    }
+}
+
+TEST_CASE("tall tags among others stand on none of them", "[tags]")
+{
+    Figure figure = waving();
+    for (int i = 0; i < 12; ++i) {
+        Reference tall = peak(40.0 + i * 1.5, 0.2 * (i % 4), "peak " + std::to_string(i));
+        tall.below = i % 2 == 0 ? "a\nb" : "";
+        figure.addReference(tall);
+    }
+    for (const double at : {10.0, 11.0, 12.0, 99.0}) {
+        Reference rule = tagged(Reference::Kind::XRule, at, 0.0, "rule " + std::to_string(at));
+        rule.below = "so many seconds";
+        figure.addReference(rule);
+    }
+    // No more lines than can be read.
+    Reference endless = tagged(Reference::Kind::YRule, 0.0, 0.5, "limit");
+    endless.below = std::string(200, '\n') + "a\nb\nc\nd\ne\nf\ng\nh\ni\nj";
+    figure.addReference(endless);
+    for (const double zoom : {100.0, 20.0, 5.0}) {
+        figure.setViewRange(50.0 - zoom / 2.0, 50.0 + zoom / 2.0, -1.2, 1.2);
+        const Scene scene = figure.scene();
+        checkApart(scene);
+        for (const Drawn& tag : tagsOf(scene)) {
+            CHECK(tag.texts.size() <= 9);
+        }
+    }
+}
+
 TEST_CASE("the tags of rules are flags in lanes at the top, and at the right edge", "[tags]")
 {
     Figure figure = waving();

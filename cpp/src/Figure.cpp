@@ -2900,6 +2900,14 @@ std::optional<ReferenceHit> Figure::referenceAt(double px, double py, double rea
     return hit;
 }
 
+std::optional<PaneRect> Figure::referenceTag(int id) const
+{
+    const auto found =
+        std::find_if(tags_.begin(), tags_.end(), [&](const auto& tag) { return tag.first == id; });
+    // One that was removed since has none any more.
+    return found != tags_.end() && reference(id) ? std::optional(found->second) : std::nullopt;
+}
+
 std::vector<PointRef> Figure::pointsIn(double px0, double py0, double px1, double py1)
 {
     refresh();
@@ -4781,7 +4789,8 @@ Scene Figure::compose(const SceneRequest& request)
             cells.take(scene.legendRect, TagCells::Taken::Tag);
         }
         TagStyle look;
-        look.height = std::ceil(measure_.height(TextRole::Note)) + 2.0 * s.gapXS;
+        look.line = std::ceil(measure_.height(TextRole::Note));
+        look.height = look.line + 2.0 * s.gapXS;
         look.gap = s.gapXS;
         look.pad = s.gapS;
         look.radius = s.radius;

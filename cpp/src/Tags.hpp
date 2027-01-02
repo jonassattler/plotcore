@@ -25,6 +25,7 @@
 #include "plotcore/Figure.hpp"
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -52,6 +53,8 @@ struct Tag
     /// After the label and quieter; the first to be cut, and left out where
     /// there is room for the label only.
     std::string note;
+    /// Under both, a line each.
+    std::vector<std::string> below;
     Place place = Place::Around;
     /// What it is the tag of, as much of it as the pane shows: a rule is a box
     /// of no width, or of no height.
@@ -63,6 +66,19 @@ struct Tag
     double leaderWidth = 1.0;
     /// How wide it may be.
     double widest = 0.0;
+    /// A line around it, as wide as `edgeWidth`.
+    std::optional<Rgba> edge;
+    double edgeWidth = 1.0;
+    /// How round it is, if not as all others.
+    std::optional<double> radius;
+    /// Left free at its right end.
+    double end = 0.0;
+    /// Where it is held: its top, and its left edge or its right one.
+    std::optional<double> left;
+    std::optional<double> right;
+    std::optional<double> top;
+
+    [[nodiscard]] bool held() const { return top && (left || right); }
 };
 
 /// The pane in cells of a few pixels: what is taken, and where the lines run.
@@ -110,7 +126,9 @@ private:
 /// How tags are set.
 struct TagStyle
 {
+    /// Of one with its label only, and what each line under that adds.
     double height = 0.0;
+    double line = 0.0;
     double gap = 2.0;
     double pad = 6.0;
     double radius = 0.0;
@@ -125,8 +143,8 @@ struct PlacedTag
     PaneRect box;
 };
 
-/// Place `tags`, those of rules, stretches and boxes before those of points
-/// and each in the order given, and append their marks to `out`.
+/// Place `tags`, first those that are held, then those of rules, stretches and boxes before those
+/// of points and each in the order given, and append their marks to `out`.
 std::vector<PlacedTag> placeTags(std::span<const Tag> tags, const PaneRect& area, TagCells& cells,
                                  const TagStyle& style, std::vector<Mark>& out);
 

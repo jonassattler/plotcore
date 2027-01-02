@@ -325,6 +325,11 @@ _DECLARATIONS = {
     "plotcore_add_point": (_status, [_figure, c_double, c_double, c_char_p, POINTER(c_int32)]),
     "plotcore_reference_at": (
         _status, [_figure, c_double, c_double, c_double, POINTER(c_int32), POINTER(c_int32)]),
+    "plotcore_reference_tag": (
+        _status,
+        [_figure, c_int32, POINTER(c_double), POINTER(c_double), POINTER(c_double),
+         POINTER(c_double), POINTER(c_int32)],
+    ),
     "plotcore_set_reference_bool": (_status, [_figure, c_int32, c_char_p, c_int32]),
     "plotcore_set_reference_number": (_status, [_figure, c_int32, c_char_p, c_double]),
     "plotcore_set_reference_text": (_status, [_figure, c_int32, c_char_p, c_char_p]),

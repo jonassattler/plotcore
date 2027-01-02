@@ -269,6 +269,29 @@ static void contract(void)
         CHECK(plotcore_reference_at(figure, -5.0, -5.0, 4.0, &under, &part) == PLOTCORE_OK);
         CHECK(under == -1);
         CHECK(plotcore_reference_at(figure, 0.0, 0.0, 4.0, NULL, NULL) == PLOTCORE_ERROR_ARGUMENT);
+        /* A line under its label, an edge, round corners, and room at its end:
+         * as wide as that, and where the scene has it. */
+        CHECK(plotcore_set_reference_text(figure, point, "below", "500 s") == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "labelEnd", 16.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "labelEnd", -1.0) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_reference_number(figure, point, "labelLeft", 90.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "labelTop", 30.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "labelTop", INFINITY) ==
+              PLOTCORE_ERROR_ARGUMENT);
+        CHECK(plotcore_set_reference_number(figure, point, "labelTop", NAN) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "labelRadius", 4.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_number(figure, point, "labelRadius", -1.0) == PLOTCORE_OK);
+        CHECK(plotcore_set_reference_colour(figure, point, "edge", none) == PLOTCORE_OK);
+        double width = -1.0;
+        int32_t placed = -1;
+        CHECK(plotcore_reference_tag(figure, point, NULL, NULL, &width, NULL, &placed) ==
+              PLOTCORE_OK);
+        CHECK(placed == 0 || width > 16.0);
+        CHECK(plotcore_reference_tag(figure, 99, NULL, NULL, NULL, NULL, &placed) == PLOTCORE_OK);
+        CHECK(placed == 0);
+        CHECK(plotcore_reference_tag(figure, point, NULL, NULL, NULL, NULL, NULL) ==
+              PLOTCORE_ERROR_ARGUMENT);
         CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_OK);
         CHECK(plotcore_remove_reference(figure, rule) == PLOTCORE_ERROR_RANGE);
         CHECK(plotcore_clear_references(figure) == PLOTCORE_OK);

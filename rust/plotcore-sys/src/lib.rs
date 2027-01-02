@@ -643,6 +643,15 @@ unsafe extern "C" {
         id: *mut i32,
         part: *mut i32,
     ) -> plotcore_status;
+    pub fn plotcore_reference_tag(
+        figure: *const plotcore_figure,
+        id: i32,
+        x: *mut c_double,
+        y: *mut c_double,
+        width: *mut c_double,
+        height: *mut c_double,
+        placed: *mut i32,
+    ) -> plotcore_status;
     pub fn plotcore_set_reference_bool(
         figure: *mut plotcore_figure,
         id: i32,

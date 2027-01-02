@@ -2287,13 +2287,30 @@ plotcore_status plotcore_set_reference_number(plotcore_figure* figure, int32_t i
         else if (key == "slope") {
             reference.slope = value;
         }
-        else if (key == "width" || key == "markerSize" || key == "labelWidth") {
+        else if (key == "width" || key == "markerSize" || key == "labelWidth" ||
+                 key == "labelEnd") {
             if (!(value >= 0.0) || !std::isfinite(value)) {
                 return fail(PLOTCORE_ERROR_ARGUMENT, "a width is 0 or more");
             }
             (key == "width"        ? reference.width
              : key == "markerSize" ? reference.markerSize
+             : key == "labelEnd"   ? reference.labelEnd
                                    : reference.labelWidth) = value;
+        }
+        else if (key == "labelLeft" || key == "labelRight" || key == "labelTop") {
+            if (std::isinf(value)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, "a place is a number, or none");
+            }
+            (key == "labelLeft"    ? reference.labelLeft
+             : key == "labelRight" ? reference.labelRight
+                                   : reference.labelTop) =
+                std::isnan(value) ? std::nullopt : std::optional<double>(value);
+        }
+        else if (key == "labelRadius") {
+            if (!std::isfinite(value)) {
+                return fail(PLOTCORE_ERROR_ARGUMENT, "a radius is a number");
+            }
+            reference.labelRadius = value < 0.0 ? std::nullopt : std::optional<double>(value);
         }
         else if (key == "line") {
             if (value != -1.0 && !(value >= 0.0 && value < plotcore_line_count(figure))) {
@@ -2321,6 +2338,9 @@ plotcore_status plotcore_set_reference_text(plotcore_figure* figure, int32_t id,
         }
         else if (key == "note") {
             reference.note = value;
+        }
+        else if (key == "below") {
+            reference.below = value;
         }
         else if (key == "marker") {
             if (!markerShapeOf(value, reference.marker)) {
@@ -2356,8 +2376,10 @@ plotcore_status plotcore_set_reference_colour(plotcore_figure* figure, int32_t i
         else if (key == "fill") {
             reference.fill = colourOf(value);
         }
-        else if (key == "ground" || key == "ink") {
-            (key == "ground" ? reference.ground : reference.ink) =
+        else if (key == "ground" || key == "ink" || key == "edge") {
+            (key == "ground" ? reference.ground
+             : key == "ink"  ? reference.ink
+                             : reference.edge) =
                 value.alpha < 0.0 ? std::nullopt : std::optional<Rgba>(colourOf(value));
         }
         else {
@@ -2399,6 +2421,30 @@ plotcore_status plotcore_reference_at(plotcore_figure* figure, double px, double
         if (part != nullptr) {
             *part = hit ? static_cast<int32_t>(hit->part) : 0;
         }
+        return PLOTCORE_OK;
+    });
+}
+
+plotcore_status plotcore_reference_tag(const plotcore_figure* figure, int32_t id, double* x,
+                                       double* y, double* width, double* height, int32_t* placed)
+{
+    PLOTCORE_NEED(figure)
+    if (placed == nullptr) {
+        return fail(PLOTCORE_ERROR_ARGUMENT, "nowhere to write whether there is one");
+    }
+    return guarded([&] {
+        const std::optional<PaneRect> box = figure->figure.referenceTag(id);
+        *placed = box ? 1 : 0;
+        const PaneRect at = box.value_or(PaneRect{});
+        const auto write = [](double* to, double value) {
+            if (to != nullptr) {
+                *to = value;
+            }
+        };
+        write(x, at.x);
+        write(y, at.y);
+        write(width, at.width);
+        write(height, at.height);
         return PLOTCORE_OK;
     });
 }

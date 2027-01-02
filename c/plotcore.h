@@ -976,16 +976,25 @@ PLOTCORE_API plotcore_status plotcore_add_point(plotcore_figure* figure, double 
  *           markerSize (how wide a point's marker is; 0: a little more than
  *           twice the style's)
  *           labelWidth (how wide its tag may be; 0: the style's tagWidth)
+ *           labelRadius (how round its tag is; negative: as the style has it)
+ *           labelEnd (left free at its tag's right end, for a host to put
+ *           something there: plotcore_reference_tag says where that is)
+ *           labelLeft labelRight labelTop (where its tag is held, in pixels
+ *           of the figure: with the top and one of the sides it is there,
+ *           whatever it says, and the others keep off it; NaN, as until set:
+ *           wherever there is room)
  *           line (the line whose axes it is read on, with which it moves,
  *           hides and goes; -1, as until set, for the common axes)
  *   text    label dash (solid, dashed, dotted)
  *           across down (start, middle, end: how a text stands on its place)
  *           marker (a point's, as a line's)
  *           note (after a tag's label, quieter, cut or left out before it)
+ *           below (under a tag's label, a line for each line of it)
  *   colour  colour (a negative alpha: the faint ink)
  *           fill (the inside of a box, and of a hollow point)
  *           ground ink (a tag's; a negative alpha: `colour`, and black or
- *           white, whichever is read on the ground) */
+ *           white, whichever is read on the ground)
+ *           edge (a line around a tag; a negative alpha: none) */
 PLOTCORE_API plotcore_status plotcore_set_reference_bool(plotcore_figure* figure, int32_t id,
                                                          const char* name, int32_t value);
 PLOTCORE_API plotcore_status plotcore_set_reference_number(plotcore_figure* figure, int32_t id,
@@ -1002,6 +1011,12 @@ PLOTCORE_API plotcore_status plotcore_clear_references(plotcore_figure* figure);
  * before an inside, and of two marks the nearer. `part` may be null. */
 PLOTCORE_API plotcore_status plotcore_reference_at(plotcore_figure* figure, double px, double py,
                                                    double reach, int32_t* id, int32_t* part);
+/* Where the last scene has a reference's tag, and in `placed` whether it has
+ * one: 0 where the reference has none, or there was no room for it. What the
+ * box is written to may be null. */
+PLOTCORE_API plotcore_status plotcore_reference_tag(const plotcore_figure* figure, int32_t id,
+                                                    double* x, double* y, double* width,
+                                                    double* height, int32_t* placed);
 
 /* --- the pane and the gestures, in pane pixels with y down -------------------------------- */
 

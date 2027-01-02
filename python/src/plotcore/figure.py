@@ -219,10 +219,11 @@ class Reference:
     Its settings are set by name, `rule["dash"] = "dashed"`: bools "inFit",
     "over", "markerFilled" and "tag", its label on a ground of its own at a
     place nothing else is on; numbers "x0", "y0", "x1", "y1", "slope",
-    "width", "markerSize", "labelWidth" and "line", the line whose axes it is
-    read on; texts "label", "note", "dash", "marker", "across" and "down";
-    colours "colour" (None for the faint ink), "fill", and a tag's "ground"
-    and "ink"."""
+    "width", "markerSize", "labelWidth", "labelRadius", "labelEnd",
+    "labelLeft", "labelRight" and "labelTop", where its tag is held, and
+    "line", the line whose axes it is read on; texts "label", "note", "below", "dash",
+    "marker", "across" and "down"; colours "colour" (None for the faint ink),
+    "fill", and a tag's "ground", "ink" and "edge"."""
 
     def __init__(self, figure: "Figure", number: int):
         self._figure = figure
@@ -922,6 +923,16 @@ class Figure:
         if number.value < 0:
             return None
         return Reference(self, number.value), ("tag", "mark", "inside")[part.value]
+
+    def reference_tag(self, reference: Reference):
+        """Where the last scene has a reference's tag, as (x, y, width, height);
+        None where it has none, or there was no room for it."""
+        box = [ctypes.c_double() for _ in range(4)]
+        placed = ctypes.c_int32()
+        _check(_lib.plotcore_reference_tag(
+            self._handle, reference.id, *(ctypes.byref(side) for side in box),
+            ctypes.byref(placed)))
+        return tuple(side.value for side in box) if placed.value else None
 
     def clear_references(self) -> None:
         _check(_lib.plotcore_clear_references(self._handle))

@@ -48,13 +48,21 @@ struct Set
 {
     std::string label;
     std::string note;
+    std::vector<std::string> below;
     double labelWidth = 0.0;
     double width = 0.0;
 };
 
-Set set(const Tag& tag, const TagStyle& style, bool noted)
+// How tall a tag is: its label, and each line under that.
+double heightOf(const Tag& tag, const TagStyle& style)
 {
-    const double room = std::max(0.0, tag.widest - 2.0 * style.pad);
+    return style.height + style.line * static_cast<double>(tag.below.size());
+}
+
+// What `tag` says, no wider than it may be and than the pane is.
+Set set(const Tag& tag, const TagStyle& style, double pane, bool noted)
+{
+    const double room = std::max(0.0, std::min(tag.widest, pane) - 2.0 * style.pad - tag.end);
     Set out;
     out.label = style.elided(tag.label, room);
     out.labelWidth = std::ceil(style.width(out.label));
@@ -64,7 +72,12 @@ Set set(const Tag& tag, const TagStyle& style, bool noted)
         out.note = style.elided(tag.note, left);
         inner += style.pad + std::ceil(style.width(out.note));
     }
-    out.width = inner + 2.0 * style.pad;
+    out.below.reserve(tag.below.size());
+    for (const std::string& line : tag.below) {
+        out.below.push_back(style.elided(line, room));
+        inner = std::max(inner, std::ceil(style.width(out.below.back())));
+    }
+    out.width = inner + 2.0 * style.pad + tag.end;
     return out;
 }
 
@@ -75,6 +88,11 @@ std::vector<PaneRect> places(const Tag& tag, const PaneRect& a, double w, double
     const PaneRect& of = tag.of;
     const double right = of.x + of.width;
     const double bottom = of.y + of.height;
+    // In a pane so narrow that it is past its edge at either side, as near as
+    // it gets to `x`.
+    const auto inside = [&](double x) { return std::clamp(x, a.x, a.x + a.width - w); };
+    const auto fits = [&](double x) { return x == inside(x); };
+    const bool narrow = w <= a.width;
     switch (tag.place) {
     case Tag::Place::Top: {
         // Off the start of a stretch, or of a rule to its right; off the end,
@@ -85,6 +103,9 @@ std::vector<PaneRect> places(const Tag& tag, const PaneRect& a, double w, double
             const double y = a.y + gap + lane * step;
             out.push_back({of.x, y, w, h});
             out.push_back({right - w, y, w, h});
+            if (narrow && !fits(of.x) && !fits(right - w)) {
+                out.push_back({inside(of.x), y, w, h});
+            }
         }
         break;
     }
@@ -95,6 +116,11 @@ std::vector<PaneRect> places(const Tag& tag, const PaneRect& a, double w, double
         const double second = rule ? of.y : bottom - h;
         const double step = std::max(w + gap, kLeastStep);
         for (double x = a.x + a.width - gap - w; x >= a.x + a.width / 3.0; x -= step) {
+            out.push_back({x, first, w, h});
+            out.push_back({x, second, w, h});
+        }
+        if (narrow && out.empty()) {
+            const double x = inside(a.x + a.width - gap - w);
             out.push_back({x, first, w, h});
             out.push_back({x, second, w, h});
         }
@@ -111,6 +137,12 @@ std::vector<PaneRect> places(const Tag& tag, const PaneRect& a, double w, double
         out.push_back({of.x, bottom + gap, w, h});
         out.push_back({right + gap, of.y, w, h});
         out.push_back({of.x - gap - w, of.y, w, h});
+        if (narrow && !fits(of.x)) {
+            out.push_back({inside(of.x), of.y - gap - h, w, h});
+            out.push_back({inside(of.x), bottom + gap, w, h});
+            // Of one that leaves no room above and below it.
+            out.push_back({inside(of.x), of.y + gap, w, h});
+        }
         break;
     case Tag::Place::Around: {
         const double cx = of.x + of.width / 2.0;
@@ -126,6 +158,12 @@ std::vector<PaneRect> places(const Tag& tag, const PaneRect& a, double w, double
             out.push_back({cx - w / 2.0, bottom + d, w, h});
             out.push_back({right + slant, bottom + slant, w, h});
             out.push_back({of.x - slant - w, bottom + slant, w, h});
+        }
+        if (narrow && !fits(right) && !fits(of.x - w)) {
+            for (const double d : kSteps) {
+                out.push_back({inside(cx - w / 2.0), of.y - h - d, w, h});
+                out.push_back({inside(cx - w / 2.0), bottom + d, w, h});
+            }
         }
         break;
     }
@@ -201,15 +239,20 @@ void draw(const Tag& tag, const Set& set, const PaneRect& box, const TagStyle& s
     ground.from = {box.x, box.y};
     ground.to = {box.x + box.width, box.y + box.height};
     ground.fill = tag.ground;
-    ground.radius = style.radius;
+    ground.radius = tag.radius.value_or(style.radius);
+    if (tag.edge && tag.edgeWidth > 0.0) {
+        ground.stroke = *tag.edge;
+        ground.width = tag.edgeWidth;
+    }
     out.push_back(ground);
+    double middle = box.y + style.height / 2.0;
     const auto write = [&](const std::string& text, double x, Rgba ink) {
         Mark mark;
         mark.kind = Mark::Kind::Text;
         mark.layer = Mark::Layer::Data;
         mark.clipped = true;
         mark.text.text = mark.text.base = text;
-        mark.from = mark.text.at = {x, box.y + box.height / 2.0};
+        mark.from = mark.text.at = {x, middle};
         mark.text.down = TextItem::Align::Middle;
         mark.text.role = TextRole::Note;
         mark.text.colour = ink;
@@ -220,6 +263,10 @@ void draw(const Tag& tag, const Set& set, const PaneRect& box, const TagStyle& s
         Rgba quiet = tag.ink;
         quiet.alpha *= 0.8;
         write(set.note, box.x + 2.0 * style.pad + set.labelWidth, quiet);
+    }
+    for (const std::string& line : set.below) {
+        middle += style.line;
+        write(line, box.x + style.pad, tag.ink);
     }
 }
 
@@ -322,17 +369,18 @@ std::vector<PlacedTag> placeTags(std::span<const Tag> tags, const PaneRect& area
     const auto place = [&](const Tag& tag) {
         // The smallest tag there is, before anything is measured: where the
         // marks are dense that is all most of them cost.
-        if (!best(tag, places(tag, area, style.height, style.height, style.gap), cells)) {
+        const double height = heightOf(tag, style);
+        if (!best(tag, places(tag, area, style.height, height, style.gap), cells)) {
             return;
         }
         ++tried;
         for (const bool noted : {true, false}) {
-            const Set text = set(tag, style, noted);
+            const Set text = set(tag, style, area.width, noted);
             if (noted && !tag.note.empty() && text.note.empty()) {
                 continue; // no room for a note in the tag: the same as without
             }
             const std::optional<PaneRect> box =
-                best(tag, places(tag, area, text.width, style.height, style.gap), cells);
+                best(tag, places(tag, area, text.width, height, style.gap), cells);
             if (box) {
                 cells.take(*box, TagCells::Taken::Tag);
                 draw(tag, text, *box, style, out);
@@ -344,8 +392,27 @@ std::vector<PlacedTag> placeTags(std::span<const Tag> tags, const PaneRect& area
             }
         }
     };
+    for (const Tag& tag : tags) {
+        if (!tag.held() || placed.size() >= kMostTags) {
+            continue;
+        }
+        const Set text = set(tag, style, area.width, true);
+        const double height = heightOf(tag, style);
+        const auto within = [](double at, double from, double room) {
+            return std::max(from, std::min(at, from + room));
+        };
+        const double left = tag.left ? *tag.left : *tag.right - text.width;
+        const PaneRect box{within(left, area.x, area.width - text.width),
+                           within(*tag.top, area.y, area.height - height), text.width, height};
+        cells.take(box, TagCells::Taken::Tag);
+        draw(tag, text, box, style, out);
+        placed.push_back({tag.id, box});
+    }
     for (const bool points : {false, true}) {
         for (const Tag& tag : tags) {
+            if (tag.held()) {
+                continue;
+            }
             if (placed.size() >= kMostTags || tried >= kMostTried) {
                 return placed;
             }

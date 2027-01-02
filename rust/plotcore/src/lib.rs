@@ -1996,6 +1996,26 @@ impl Figure {
         (id >= 0).then_some((id, part))
     }
 
+    /// Where the last scene has a reference's tag, as x, y, width and height:
+    /// None where it has none, or there was no room for it.
+    pub fn reference_tag(&self, id: i32) -> Option<[f64; 4]> {
+        let ([mut x, mut y, mut width, mut height], mut placed) = ([0.0; 4], 0);
+        // SAFETY: plain arguments, written to for this call only.
+        let status = unsafe {
+            sys::plotcore_reference_tag(
+                self.raw(),
+                id,
+                &mut x,
+                &mut y,
+                &mut width,
+                &mut height,
+                &mut placed,
+            )
+        };
+        check(status).ok()?;
+        (placed != 0).then_some([x, y, width, height])
+    }
+
     /// A reference's settings by name: `inFit`, `over`, `markerFilled`, and
     /// `tag`, its label on a ground of its own at a place nothing else is on,
     /// left out where there is none.
@@ -2008,15 +2028,20 @@ impl Figure {
     }
 
     /// `x0`, `y0`, `x1`, `y1`, `slope`, `width`, `markerSize` and
-    /// `labelWidth` (0 for the style's), and `line`, the line whose axes it is
-    /// read on (-1 for the common ones).
+    /// `labelWidth` (0 for the style's), `labelRadius`, how round a tag is
+    /// (negative for the style's), `labelEnd`, what is left free at its right
+    /// end ([`Figure::reference_tag`] says where that is), `labelTop` with
+    /// `labelLeft` or `labelRight`, where a tag is held in pixels of the
+    /// figure whatever it says (NaN for wherever there is room), and `line`,
+    /// the line whose axes it is read on (-1 for the common ones).
     pub fn set_reference_number(&mut self, id: i32, name: &str, value: f64) -> Result<()> {
         let name = c_string(name)?;
         // SAFETY: plain arguments.
         check(unsafe { sys::plotcore_set_reference_number(self.raw(), id, name.as_ptr(), value) })
     }
 
-    /// `label`, `note` (after a tag's label), `dash` (solid, dashed, dotted),
+    /// `label`, `note` (after a tag's label), `below` (under it, a line of
+    /// the tag for each line of it), `dash` (solid, dashed, dotted),
     /// `marker` (a point's, as a line's), and `across` and `down` (start,
     /// middle, end: how a text stands on its place).
     pub fn set_reference_text(&mut self, id: i32, name: &str, value: &str) -> Result<()> {
@@ -2028,7 +2053,8 @@ impl Figure {
     }
 
     /// `colour`, None for the faint ink; `fill`, a box's inside; `ground` and
-    /// `ink`, a tag's, None for `colour` and for what is read on it.
+    /// `ink`, a tag's, None for `colour` and for what is read on it; and
+    /// `edge`, a line around it, None for none.
     pub fn set_reference_colour(&mut self, id: i32, name: &str, value: Option<Rgba>) -> Result<()> {
         let name = c_string(name)?;
         let value = value.map_or(
@@ -3182,7 +3208,32 @@ mod tests {
         let found = figure.reference_at(on_tag[0], on_tag[1], 4.0);
         assert_eq!(found, Some((peak, ReferencePart::Tag)));
         assert_eq!(figure.reference_at(-9.0, -9.0, 4.0), None);
+        let [x, y, width, height] = figure.reference_tag(peak).unwrap();
+        assert_eq!([x, y, x + width, y + height], [tag.x0, tag.y0, tag.x1, tag.y1]);
+
+        // With a line under its label, an edge, round corners and room at its end.
+        figure.set_reference_text(peak, "below", "50 s\n0.5 V").unwrap();
+        figure.set_reference_number(peak, "labelRadius", 4.0).unwrap();
+        figure.set_reference_number(peak, "labelEnd", 16.0).unwrap();
+        assert!(figure.set_reference_number(peak, "labelEnd", -1.0).is_err());
+        let edge = Rgba::new(1.0, 0.0, 0.0, 1.0);
+        figure.set_reference_colour(peak, "edge", Some(edge)).unwrap();
+        let scene = figure.scene().unwrap();
+        let tag = scene.over.iter().find(|m| m.kind == MarkKind::Box).unwrap();
+        assert_eq!((tag.radius, tag.stroke, tag.width > 0.0), (4.0, edge, true));
+        assert!(tag.y1 - tag.y0 > height);
+        assert!(["50 s", "0.5 V"].iter().all(|says| scene.over.iter().any(|m| m.text == *says)));
+        // Held by a corner it is there, whatever it says.
+        let [x, y, width, _] = figure.reference_tag(peak).unwrap();
+        figure.set_reference_number(peak, "labelRight", x + width).unwrap();
+        figure.set_reference_number(peak, "labelTop", y).unwrap();
+        figure.set_reference_text(peak, "label", "the highest peak").unwrap();
+        figure.scene().unwrap();
+        let [left, top, wider, _] = figure.reference_tag(peak).unwrap();
+        assert!(wider > width && top == y && (left + wider - x - width).abs() < 1e-9);
+        assert!(figure.set_reference_number(peak, "labelTop", f64::INFINITY).is_err());
         figure.clear_references().unwrap();
+        assert_eq!(figure.reference_tag(peak), None);
         assert_eq!(data(&figure.scene().unwrap()), 0);
     }
 

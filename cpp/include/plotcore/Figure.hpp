@@ -852,12 +852,31 @@ struct Reference
     bool tag = false;
     /// Set after a tag's label, quieter, and cut or left out before it.
     std::string note;
+    /// Under a tag's label, a line of the tag for each line of it: what the
+    /// label names, in numbers. Never left out, and cut as the label is.
+    std::string below;
     /// The tag's ground: `colour` when none. Its ink: black or white when
     /// none, whichever is read on the ground.
     std::optional<Rgba> ground;
     std::optional<Rgba> ink;
-    /// How wide the tag may be; 0 for FigureStyle::tagWidth.
+    /// How wide the tag may be; 0 for FigureStyle::tagWidth. Never wider than
+    /// the pane.
     double labelWidth = 0.0;
+    /// A line around the tag, inside of it, as wide as a rule. None without.
+    std::optional<Rgba> edge;
+    /// How round the tag's corners are; FigureStyle::radius when none.
+    std::optional<double> labelRadius;
+    /// Left free at the tag's right end, over its whole height, for a host
+    /// that puts something there: Figure::referenceTag says where it is.
+    double labelEnd = 0.0;
+    /// Where the tag is held, in pixels of the figure: its top, and its left
+    /// edge or, where that is none, its right one. It is there then whatever it
+    /// says and whatever else is there, as far as the pane reaches, and the
+    /// others keep off it: for a host that has it written in. With a side or
+    /// the top missing it finds its place as any other.
+    std::optional<double> labelLeft;
+    std::optional<double> labelRight;
+    std::optional<double> labelTop;
     /// The line whose axes it is read on: -1 for the common ones.
     int line = -1;
 };
@@ -1461,6 +1480,9 @@ public:
     /// before a mark, a mark before the inside of a box, and of two marks the
     /// nearer. Tags are where the last scene has them.
     [[nodiscard]] std::optional<ReferenceHit> referenceAt(double px, double py, double reach);
+    /// Where the last scene has the tag of a reference: nothing where it has
+    /// none, or found no room for it.
+    [[nodiscard]] std::optional<PaneRect> referenceTag(int id) const;
     /// Counts every change of any selection, by a gesture or by a call: what a
     /// host compares to know whether to ask again.
     [[nodiscard]] std::uint64_t selectionVersion() const { return selectionVersion_; }

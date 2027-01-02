@@ -290,6 +290,11 @@ stretches in lanes at the top, those of y at the right edge, a point's around
 it with a leader. What finds no room loses its note, then its label, never its
 mark. `Figure::referenceAt` says which reference is at a place and whether by
 its tag, its mark or its inside, so a host can say the rest under the pointer.
+A tag may also have lines `below` its label, an `edge`, a radius of its own, and
+room left free at its end (`labelEnd`) for what a host paints there, which
+`Figure::referenceTag` says the place of: multi-viewer's markers are labels with
+a menu. One that a host has written in is **held** at a corner (`labelTop` with
+`labelLeft` or `labelRight`): it gets wider where it is, and the others keep off it.
 All of this is off unless it is set: H5Scope's scenes are what they were. A
 line may be on an **x axis of its own** (`ownXAxis`, with `xAxisLabel` and
 `xAxisClock`), as `ownAxis` has it of y: what the line alone spans on the
